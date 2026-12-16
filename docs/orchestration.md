@@ -28,16 +28,24 @@ every installed agent starts with it off. On a database made before this round t
 for every agent, including the main one: turn it on by hand.
 
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
-not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
-own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
+not a child, of an agent with Can lead on. A child and a routine run in its own conversation
+never see them, and every call checks this again (refusal `not_lead`). A routine
 step `core.prompt_agent` with `thread: "agent"` (or `thread: "chat"`, a chat with the agent the
 owner picked) is different: its run lands in the agent's own chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
-(`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
-start new work, it calls `work_status` first, with the inputs the routine names, and starts
-nothing new when `go` is false or the call fails. The
-owner's own requests in the chat are never held back by it.
+(`packages/engine/src/orchestration/guide.ts`). The guide is a function of the run's capabilities
+(`RunCapabilities`: `computer`, real git and gh; `repository`, a git checkout). Each line about
+branches, merges, pushing, pull requests, git or gh appears only for a run that has the capability
+it needs. A lead in Scratch gets no stacked children, merges, syncs, review queue or pull requests.
+A lead without a computer is never told to push. The run's own instructions follow the same model
+(`packages/engine/src/runs/instructions.ts`). A computer run in a scratch folder is told nothing
+about a checkout, its branch or pushing, and its context has no pull request line. One of its lines: when a routine wakes the lead to
+start new work, it keeps to the limits the routine's prompt states (the hours, the children a day,
+what may wait on the owner) and starts no more than they allow. The routine itself decides
+whether to wake the lead, with its read steps and branches
+([packages/automations](../packages/automations/README.md#step-types)). The owner's own requests
+in the chat are never held back by it.
 
 Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):
 
@@ -78,8 +86,9 @@ A lead that is working in Scratch (no folder), or that passes `folder: "none"` t
 scratch folder of its own, for research, writing and anything that does not change a repository.
 Its report is the result.
 
-- A lead with no folder of its own can only spawn scratch children. `base` is refused for one
-  (`needs_repository`): there is no branch to start from.
+- A lead with no folder of its own spawns scratch children by default. It gets an independent
+  child only by naming one of its agent's folders in `folder`. `base` and `pr` are refused for a
+  scratch child (`needs_repository`): there is no branch to start from.
 - `merge_child`, `sync_child`, `run_checks` on it and the owner's merge button refuse with
   `no_folder`.
 - When its run succeeds the child is `done`, not `reported`. A `done` child still counts as open,
@@ -106,16 +115,11 @@ that says what to do next; the codes are listed in
 | `spawn` | `agent`, `task`, optional `context`, `title`, `base` (`lead` or `branch`), `folder` (a folder, or `"none"`) | Checks the team line, the limit of live children, the folder and the budget; commits the lead's work (stacked); makes the chat and its copy; sends the task. Does not wait for the child | `{ child, chat, agent, title, kind, branch, state: "queued" }` |
 | `children` | none | The open children and the ten most recently closed | Per child: `state`, `closed`, `branch`, `files`, `lines`, `behind` (commits of the lead's or base branch it lacks), `checks`, `checksStale`, `cost`, `pr`, `note` |
 | `message_child` | `child`, `text` | Writes to the child. A working child reads it after its current run | `{ state, queued }` |
-| `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
+| `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: a child with a folder has its work committed to its branch and its copy removed; a scratch child's scratch folder is removed. The chat is archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
-| `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
-| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
-| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22), `requireGoals` (default false), `requireLead` (default false) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, pull request proposals waiting on an approval, and open pull requests the space's agents opened, drafts left out: a `pr_open` child, a chat's pull request the work watcher still reads (a folder the chat still has, read within a day; merged or closed from any record is final), a published proposal, or a pull request the GitHub plugin's poll tracks whose author is the plugin's own account and whose branch Polvo named (`agent/` or `polvo/`), in a repository the plugin still polls (not paused, last poll not an error and less than a day old); each counted once, an approval card that opens a proposal's pull request together with that proposal, from what Polvo already stored, with no call to GitHub). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner, goals, goalCount, lead }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order. With `requireGoals`, goals come first: unless `work-loop.md` in shared memory has goals (`goals` is `set`), `go` is false and `why` says what to do. `goals` and `goalCount` are always reported. With `requireLead`, the lead comes before the goals: the agent to wake (an automation's: its run's first `core.prompt_agent` step's agent, the space's main agent now when the step holds `"main"`; an agent's: itself) must exist and have Can lead on, or `go` is false and `why` says which. A step that holds `"main"` in a space with no main agent is `missing`, and `why` says the space has no main agent (not that the agent is gone) and where to make one. `lead` is `can_lead`, `cannot_lead`, `missing`, or `unchecked` without `requireLead` |
+| `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: refuses with `independent` and leaves the work on the child's branch; it is never merged into the lead's. No folder: refuses with `no_folder` | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
+| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, when it reports | `{ result, sha, dirty, detail, tail }` |
 | `propose_hire` | `name`, `job`, `instructions`, `harness`, `model`, `skills`, `perRunLimitUsd`, `weeklyLimitUsd`, `gap`, optional `title`, `supersedesId` | Drafts a new agent for the owner's review queue; nothing is created until they approve, and the agent starts with autonomy off, no lead rights, logins or folders. Leads only, from their own chat; at most 3 open hire proposals per space. Answer a sent-back proposal with `supersedesId` | The proposal |
-
-`work_status` is also a kernel tool (registered under `core` by `workStatusHost(deps)`, which reads the goals through the injected `readNote`, on the
-automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
-wakes the lead. Another agent gets it only when it is in the agent's tools.
 
 `spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
 is live until it is closed or its pull request is open. Children cannot spawn.
@@ -142,7 +146,7 @@ to merge it again when it reports.
 ## Hiring an agent
 
 A lead can propose a new agent for its team with `propose_hire` (#177): when the owner asks for
-one, or when work needs a kind of agent the team lacks and no current delegate can do it. The
+one, or when work needs a kind of agent the team lacks and no current teammate can do it. The
 proposal is a change proposal of kind `agent_hire`
 (`apps/api/src/change-proposals/handlers/agent-hire.ts`) and shows in the review queue as a card: the gap it fills first, then the draft (name, description,
 system prompt, harness and model, skills, limits).
@@ -207,8 +211,8 @@ from Slack. For a direct message's own chat it is posted top-level in the direct
 | `failed` | Its last run did not succeed, or a restart stopped it | no |
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
-| `in_review` | Waits for the owner: a review item (stacked), or the pull request approval (independent) | no |
-| `pr_open` | Independent: its pull request is open, or was closed without being merged | when the owner ticks the item off, or by itself once a pull request it opened itself is merged |
+| `in_review` | Waits for the owner: a review item (stacked), or a decision on an independent child's pull request | no |
+| `pr_open` | Independent: its pull request is open and waits for a merge on GitHub | by itself once its pull request is merged, whoever opened it; or when the owner ticks the item off or closes the row |
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
 
@@ -220,11 +224,20 @@ for the child chat's folder (the GitHub plugin's bot opened it, and its head is 
 history, see [github.md](github.md#the-agents-computer-real-git-and-gh)), the child gets its link
 and goes from `reported`, `stopped` or `failed` to `pr_open`; a child that is running, waiting or
 in review gets the link only. Merged, the child closes by itself (state `pr_open`, its branch
-kept). Closed without merging, it stays open in `pr_open` for its lead. The lead hears of the link
-and of the close once. No review item is made: nobody was asked, so there is nothing to tick off,
+kept). Closed without merging, a `pr_open` child goes back to `reported`, still open, for its lead
+(an ended child keeps its state and gets the link). The lead hears of the link and of the close
+once. No review item is made: nobody was asked, so there is nothing to tick off,
 and the Review page stops asking for its pull request. The same check runs at start-up for every
-open independent child. A child that works without asking and opened no pull request still waits
-for one on the Review page.
+open independent child. A child that works without asking and opened no pull request still shows
+in the Review page's queue while it is out.
+
+**A pull request ends the same way** (#499). Its pull request item no longer waits for the
+owner's tick: when the work watcher reads it merged on GitHub
+(directly or through a merge queue), the child closes and the item is resolved (`done`); closed
+without merging, the child goes back to `reported` and the item is resolved too. Until then the
+item is listed under way on the Review page ("Waiting for a merge") and is not counted: an open
+pull request waits for a merge, not for the owner. Done still closes it at once, and so does Close
+on the child's row in the app.
 
 A closed child never runs again. A `done` child is not closed. Its branch is kept, except after a merge. Writing to a child
 directly (as the owner) wakes it again like any chat; it then reports again.
@@ -246,7 +259,7 @@ of these **reasons**, in this order:
 | `agent_config` | `.claude/`, `.cursor/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore` |
 | `lead_choice` | The lead passed `route: "review"` |
 | `owner` | The owner pressed merge on a child that is past a limit |
-| `pull_request` | An independent child's open pull request, to tick off |
+| `pull_request` | An independent child's open pull request, resolved by itself once merged or closed |
 
 Renames are not detected: a moved file counts every line twice (deleted and added) and both paths.
 A binary file counts as one file with 0 lines. `route: "local"` is only a wish; the reasons decide,
@@ -261,7 +274,6 @@ The page is **one queue** for everything that waits on the owner, not only revie
 - merges and pull-request ticks (the items below);
 - finished children that wait to be merged, or that are independent and have changes but no pull
   request yet;
-- [pull request proposals](#pull-request-proposals) that wait for a decision;
 - what the GitHub plugin's review loop leaves for you on GitHub ([github.md](github.md)).
 
 The badge and the sidebar's "needs you" pill read the same count (`count` in `GET /api/review`),
@@ -331,10 +343,9 @@ Finished: Ada.").
 | Independent, with changes, no remote | "… has no remote to push to, so no pull request: its work stays on agent/…" | Close |
 | Didn't finish | "Didn't finish · open its chat to see why" | Close |
 
-"Stopped" replaces "Finished" for a child that was stopped. Open pull request
-does not push: it proposes the child's pull request on the lead chat (see
-[Pull request proposals](#pull-request-proposals)), where the owner approves it. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
-archived, its copy removed, its branch kept. Every row also opens the child's chat.
+"Stopped" replaces "Finished" for a child that was stopped. Close asks first, then drops the
+child (`stop` with `discard: true`): its chat is archived, its copy removed, its branch kept. Every
+row also opens the child's chat.
 
 ## The check command
 
@@ -366,7 +377,6 @@ process. Each one holds a numbered **slot**.
   ones.
 - A run waiting for a slot shows "Queued, N ahead" in its chat (the `run.queue` event). The slot
   meter reads `GET /api/instance/capacity`: `{ max, running, queued }`.
-- A `delegate` helper takes no slot. It runs in its caller's slot with the caller's environment.
 - Each run gets `POLVO_RUN_SLOT` (its slot number) and `POLVO_PORT_BASE` = 20000 + 100 × slot. The
   run owns the 100 ports from there: a test server it starts belongs on them. The workspace
   container's firewall opens exactly that range on loopback to the agents
@@ -498,7 +508,7 @@ use are not counted this way.
 ## Computer runs: the agent's own commits
 
 With the agent's computer on ([security.md](security.md#the-agents-computer)), a lead's computer
-run passes its grants to its children, `delegate` helpers and report wake-ups. Such a run commits
+run passes its grants to its children and report wake-ups. Such a run commits
 with real git in its own copy, so the host takes those commits instead of undoing them:
 
 - **At run end** the agent's commits are adopted (`adoptAgentCommits`) into the chat's branch, in
@@ -510,125 +520,35 @@ with real git in its own copy, so the host takes those commits instead of undoin
   the branch no longer starts from the chat's base, the commits are over 64 MB packed, or the
   copy's `.git` borrows objects from outside it.
 
-A computer lead is not offered the proposal tools. Its guide says merged children go out in its
-own pull request, which it pushes and opens with git and gh, and an independent child pushes and
-opens its own. What a child is told about that follows its own run, not its lead's: each of a
-child's runs decides its computer for itself (its agent's "Work without asking", the egress proxy,
-a restart), and an open child's run gets a short guide for that run. On a computer run an
-independent child is told to push its own branch, open the pull request into the base branch once
-its checks pass, and never merge; on any other run it is told not to push, because its lead
-proposes the pull request. A stacked child is always told not to push, and a no-folder child gets
-no such guide. The task an independent child gets ends with its report and leaves this to its
+A computer lead in a repository is told to push its branch and open its own pull request with git
+and gh. Its merged children go out in that pull request. A lead in a repository without a computer
+is told not to push: the owner opens the pull request from the app. A lead in Scratch is told
+neither. No lead's guide promises what an independent child does: the lead cannot know
+its child's run, so it is told the child opens its own pull request if its run can, and otherwise
+leaves its work on its branch for the owner. What a child is told about that follows its own run, not its lead's: each of a child's runs decides its computer for itself (its
+agent's "Work without asking", the egress proxy, a restart), and an open child's run gets a short
+guide for that run. On a computer run an independent child is told to push its own branch, open the
+pull request into the base branch once its checks pass, and never merge; on any other run it is
+told not to push, because it has no computer. A stacked child is always told not to push, and a
+no-folder child gets no such guide. The task an independent child gets ends with its report and leaves this to its
 run's instructions. The chat's status line and its Changes sheet show those branches and pull requests
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
 **Network** section: the hosts it reached and the ones refused.
 
-## Pull request proposals
+## Pull requests
 
-A **proposal** says: this chat's branch, at this commit, should become a pull request with this
-title and description. Nothing leaves the machine until the owner approves it. Approving pushes the
-branch to `polvo/<name>` and opens the pull request, as a chat's "Open a pull request" always did.
+One way for an agent's work to reach GitHub (#650): the agent works on its own branch in its own
+copy, and opens the pull request itself with `git push` and `gh pr create` on its computer
+([github.md](github.md#the-agents-computer-real-git-and-gh)). There is no proposal to approve in
+the app and no tool for Polvo to run: the owner reviews and merges the pull request on GitHub. The
+engine's and the API's proposals code is gone, and the proposal tables were dropped (tenant
+migration 0051). A proposal still open at the upgrade is dropped; a pull request it
+already opened on GitHub stays open, and the owner reviews and merges it there.
 
-**Where they show.** On the **lead chat**, in a "Pull requests" stack above the message box: one
-row per proposal with its title, source chat, `branch → base`, files and lines, warnings (the merge
-reasons), its state and its buttons (Approve, Reject, View changes, Edit). A chat that is not a
-child shows its own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any
-of it.
-
-**Who proposes.**
-
-- A lead or a root chat's agent, with the tool `propose_pull_request`
-  ([the tools](github.md#what-an-agent-can-do-with-git)).
-- The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
-  message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
-  never suggests one by itself.
-- A child does not propose for itself: its lead does, or the owner presses the button in the
-  child's chat. Either way the proposal lands on the lead.
-- **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
-  the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
-  status line says how many files are uncommitted.
-
-**States.**
-
-| State | Meaning |
-| --- | --- |
-| `proposed` | Waits for the owner |
-| `approved` | The owner said yes. A stacked one waits here until the proposal under it is open |
-| `publishing` | Being pushed and opened |
-| `open` | The pull request exists. New commits on the branch show as unpushed and need an approval to send |
-| `merged`, `closed` | GitHub says so (the watcher reads it). Also `merged` at once, without the watcher, when a first push is refused as not a fast-forward and its commit is already in a pull request of that branch merged into its base: the note says "Already landed in #N", and nothing waits on the owner |
-| `failed` | The push or the open failed; the owner may retry. A first push refused as not a fast-forward names a fresh `polvo/*` branch, and Retry pushes the same commit there; nothing is forced |
-| `rejected`, `withdrawn` | The owner said no; the proposer took it back (only before it is approved) |
-| `blocked` | Stacked, and the pull request under it was closed or withdrawn without merging |
-
-Waiting on the owner: `proposed`, `failed`, `blocked`, and `open` with unpushed commits. A chat has
-one live proposal per folder; proposing again updates it. A lead chat may have 10 live proposals,
-a space 50. Only the chat's main folder is proposed: another folder keeps the old button.
-
-**Stacks.** A stacked child that is still open and has changes is proposed **on top of** its
-lead's proposal: its pull request targets the lead's `polvo/<name>` branch, so GitHub shows only
-the child's changes. If the lead has no proposal yet, one is made for the lead first.
-
-- The upper pull request is published only after the lower one is open.
-- It also waits while the lower one has commits not sent yet.
-- **Approve stack** approves from the bottom up to the row you pressed. Each proposal is still
-  approved for its own commit and text.
-- When the lower pull request is merged, the upper one is retargeted to the next base down. The
-  move is automatic and audited, because it moves no code. See [GitHub](github.md#the-watcher).
-- When the lower one is closed unmerged or withdrawn, the ones on it become `blocked`. Withdraw
-  and propose again with `stack: "none"` to send the work into the base branch, including the lower
-  half's changes.
-- A stacked child with a live proposal cannot also be merged into its lead (`has_proposal`).
-- A merged child cannot be proposed (`merged_into_lead`): its work goes out with the lead's pull
-  request.
-
-**Approving.** The owner's approval holds for the commit and the text the owner saw. The route
-needs `tipSha` and `textVersion` from the card; if the branch or the text moved since, the answer
-is `changed` and nothing goes out. Just before the push the range is measured again: if the base
-moved or the range grew, the proposal goes back to `proposed` with a note and nothing is pushed.
-The reasons are in [security.md](security.md#pull-request-proposals).
-
-**Without asking.** Each folder has **Open pull requests without asking** (Settings › Folders, under
-the folder; off by default). Only the space's owner can switch it, and each change is audited as
-`workspace.open_prs_unasked`. With it on:
-
-- `propose_pull_request` from a run that works without asking is approved by the host at once
-  and published before the tool answers. The answer has the pull request's link, or the error.
-  "Works without asking" is the run's own gate (the agent's "Work without asking", or its plugin's
-  Approvals set to Auto, and every check of
-  [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
-  still waits for you, as above.
-- The approval is the same one yours is: the pinned commit and text, the range measured again
-  before the push, a stacked one after the one under it. The one under it is approved this way
-  only when the same call made it; one that was already waiting for you stays yours, with its
-  card, and the new one waits on it. Only `proposed` rows are approved this way.
-- Your own "Open a pull request" in a chat needs no second click: its card is answered at once in
-  your name and stays in the chat as the record. "Push branch", an extra folder's button and an
-  engine without proposals keep the plain card, which always asks.
-- The chat says "Opened pull request #N without asking, as this folder's settings allow." The audit
-  has `proposal.approve` and `proposal.publish` by `system` with `unasked: true` and who it was
-  for, and `session.pr` with `unasked: true`.
-- A push or open that fails ends `failed`, with the reason in the chat and in the tool's answer.
-  Nothing retries it; you can retry it from its row.
-- New commits on an open pull request still wait for your approval, and Polvo never merges.
-
-**Routes.** All writes are the owner's; reads are for any member.
-
-| Route | What |
-| --- | --- |
-| `GET /api/threads/:id/proposals` | The chat's stack, bottom first: its lead's when it is a child, else its own. Live ones, then the last ten that ended |
-| `POST /api/threads/:id/proposals` | The owner's "Open a pull request". `{ workspaceId?, title?, body?, draft?, stack?: "auto" \| "none" }`. Title and body default to the agent's writeup. Answers 201 |
-| `GET /api/proposals` | Every live proposal of the space |
-| `GET /api/proposals/:id` | One proposal |
-| `PATCH /api/proposals/:id` | `{ title?, body?, draft?, refresh? }`. `refresh` re-reads the branch tip; a moved tip needs a new approval. On an open pull request the change waits for approval |
-| `GET /api/proposals/:id/diff` | "View changes": the diff the owner approves (`baseSha..tipSha`), patches redacted and capped, `truncated` when some are left out |
-| `POST /api/proposals/:id/decision` | `{ decision: "approve" \| "reject" \| "retry", note?, tipSha, textVersion }`. `tipSha` and `textVersion` are required for approve and retry. Answers `{ proposal, outcome }`: `publishing`, `waiting_parent`, `changed` or `rejected` |
-| `POST /api/proposals/:id/approve-stack` | `{ items: [{ id, tipSha, textVersion }] }`, the cards the owner saw. Approves bottom-up and stops at the first that changed |
-| `POST /api/proposals/:id/withdraw` | Takes it back before it is approved. Proposals stacked on it become `blocked` |
-
-A refused request answers `409` with `{ error: { code: "conflict", message, details: { reason } } }`.
-`reason` is a stable code (`no_remote`, `nothing_to_propose`, `merged_into_lead`, `ci_paths`,
-`limit`, `exists`, `blocked` and others); `message` is the sentence the app shows.
+A lead still merges its stacked children into its own branch (`merge_child`), and sends its branch
+out as one pull request. An independent child is refused (`independent`): on a computer run it
+pushes its own branch and opens its own pull request; otherwise its work stays on its branch. The engine's proposals docs are in `docs/plans/pr-proposals*.md`
+for history.
 
 ## Commit and pull request text
 
@@ -708,7 +628,7 @@ the team is drawn without live state and the header says it is trying again.
 
 **Who a run works for**, first match:
 
-1. The agent of its parent run (a `delegate` helper works for its caller).
+1. The agent of its parent run (a run started under another one works for that run's agent).
 2. For a run in a child chat, the agent of the lead's chat.
 3. You, for a run in your own chat.
 
@@ -723,11 +643,10 @@ a deleted agent are never listed as an asker.
 | `GET /api/threads/:id/children` | The lead chat's open children and its ten most recently closed. Each has `files` (unsaved), `commits` (past where it started) and `canOpenPr` (its folder has a remote) |
 | `POST /api/children/:id/merge` | The owner's merge. Answers `{ child, outcome }`: `merged`, `queued`, `conflicts`, `changed`, `waiting` or `in_review`. Owner only. Refuses `nothing_to_merge` for a `done` child |
 | `POST /api/children/:id/stop` | The owner's stop, `{ discard? }`. Owner only |
-| `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, proposals) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
+| `GET /api/review` | The one queue: `entries` (approvals, merges, ready children, GitHub's) with the shared `count`, plus the older `items` and `ready` lists. `open` is the same number as `count` |
 | `GET /api/threads/:id/work` | The work rows of the Changes sheet: one row per folder of the chat and its children with pushed or unpushed work or a pull request (`session_work`) |
 | `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
 | `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
-| `/api/threads/:id/proposals`, `/api/proposals/…` | Pull request proposals: [the table above](#pull-request-proposals) |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
 | `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
 | `POST /api/agents/:id/threads` | New chat |
@@ -745,11 +664,10 @@ a deleted agent are never listed as an asker.
 | Run slots and queue classes | `packages/engine/src/runs/slots.ts`, `runner.ts` |
 | Test databases | `packages/engine/src/testdb/` |
 | Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
-| Pull request proposals: service, publish, stacks, watcher, agent tools | `packages/engine/src/proposals/` |
 | The one review queue | `packages/engine/src/queue/` |
 | Computer runs: the decision, broker, egress log, adopt, Work watcher | `packages/engine/src/runs/computer.ts`, `src/computer/`, `src/sessions/adopt.ts`, `src/work/` |
-| Tables `children`, `review_items`, `pr_proposals` | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts`, `src/repos/proposals.ts` |
-| Routes | `apps/api/src/modules/`: `children/children.routes.ts`, `review/review.routes.ts`, `proposals/proposals.routes.ts`, `threads/threads.routes.ts`, `office/office.routes.ts` |
+| Tables `children`, `review_items` | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts` |
+| Routes | `apps/api/src/modules/`: `children/children.routes.ts`, `review/review.routes.ts`, `threads/threads.routes.ts`, `office/office.routes.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 
 ## Known limits
@@ -759,14 +677,3 @@ copy on disk directly; the merge limits bind the host's merge, not that. A repor
 hostile content can still steer the lead within the limits. These and the homelab firewall's
 exposures are listed, with the planned fix (an OS user and a network namespace per run), in
 [security.md, "Orchestration: accepted risks"](security.md#orchestration-accepted-risks).
-
-Pull request proposals:
-
-- **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
-  second button. To send a stacked child as its own pull request, press "Open a pull request…" in
-  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
-- **A change of base sends an approved child back.** When a lower pull request merges and an
-  approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
-  even when its range got smaller.
-- **Not yet tried against real GitHub, end to end.** The tests use a stand-in GitHub that knows
-  `GET` and `PATCH /pulls/:n`. Read the first stack you send before you merge it.

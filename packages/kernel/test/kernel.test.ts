@@ -63,13 +63,13 @@ describe("events", () => {
   it("delivers on the next microtask, and a failing handler reaches neither the emitter nor the others", async () => {
     const { kernel, log } = rawKernel();
     const seen: string[] = [];
-    kernel.events.on("page.changed", () => {
+    kernel.events.on("automation.changed", () => {
       throw new Error("sync boom");
     });
-    kernel.events.on("page.changed", () => Promise.reject(new Error("async boom")));
-    kernel.events.on("page.changed", (e) => void seen.push(e.pageId));
+    kernel.events.on("automation.changed", () => Promise.reject(new Error("async boom")));
+    kernel.events.on("automation.changed", (e) => void seen.push(e.automationId));
 
-    expect(() => kernel.events.emit("page.changed", { spaceId: "s", pageId: "p1" })).not.toThrow();
+    expect(() => kernel.events.emit("automation.changed", { spaceId: "s", automationId: "p1" })).not.toThrow();
     expect(seen).toEqual([]); // emit returned before any handler ran
     await tick();
     expect(seen).toEqual(["p1"]);
@@ -80,11 +80,11 @@ describe("events", () => {
   it("stops delivering after dispose", async () => {
     const { kernel } = rawKernel();
     const seen: string[] = [];
-    const sub = kernel.events.on("page.changed", (e) => void seen.push(e.pageId));
-    kernel.events.emit("page.changed", { spaceId: "s", pageId: "p1" });
+    const sub = kernel.events.on("automation.changed", (e) => void seen.push(e.automationId));
+    kernel.events.emit("automation.changed", { spaceId: "s", automationId: "p1" });
     void sub.dispose();
     await tick();
-    kernel.events.emit("page.changed", { spaceId: "s", pageId: "p2" });
+    kernel.events.emit("automation.changed", { spaceId: "s", automationId: "p2" });
     await tick();
     expect(seen).toEqual([]); // disposed before delivery: not even the first one
   });
@@ -101,18 +101,18 @@ describe("events", () => {
         provides: [],
       },
       enable(ctx) {
-        ctx.events.on("page.changed", (e) => void seen.push(`${ctx.space.slug}:${e.pageId}`));
+        ctx.events.on("automation.changed", (e) => void seen.push(`${ctx.space.slug}:${e.automationId}`));
       },
     });
     const host = await createTestHost({ plugins: [plugin], space: { slug: "one" } });
     const two = await host.openSpace({ slug: "two" });
-    host.kernel.events.emit("page.changed", { spaceId: host.space.id, pageId: "a" });
-    host.kernel.events.emit("page.changed", { spaceId: two.id, pageId: "b" });
+    host.kernel.events.emit("automation.changed", { spaceId: host.space.id, automationId: "a" });
+    host.kernel.events.emit("automation.changed", { spaceId: two.id, automationId: "b" });
     await tick();
     expect(seen.sort()).toEqual(["one:a", "two:b"]);
 
     await host.kernel.disable(host.space.id, "listener");
-    host.kernel.events.emit("page.changed", { spaceId: host.space.id, pageId: "c" });
+    host.kernel.events.emit("automation.changed", { spaceId: host.space.id, automationId: "c" });
     await tick();
     expect(seen).toHaveLength(2);
     await host.dispose();
@@ -555,6 +555,28 @@ describe("stored state", () => {
     await kernel.dispose();
   });
 
+  it("switching a plugin off and on again keeps its settings", async () => {
+    const sample = createSamplePlugin();
+    const host = await createTestHost({ plugins: [sample.plugin] });
+    const { space, store } = host;
+    await host.kernel.reconfigure(space.id, "sample", { greeting: "hi", loud: true });
+    await host.kernel.disable(space.id, "sample");
+    // Off is the one thing that changed: the saved settings are still in the row.
+    expect(store.rows.get(space.id)?.[0]).toMatchObject({
+      pluginId: "sample",
+      enabled: false,
+      config: { greeting: "hi", loud: true },
+    });
+    await host.kernel.enable(space.id, "sample");
+    expect(store.rows.get(space.id)?.[0]).toMatchObject({
+      enabled: true,
+      config: { greeting: "hi", loud: true },
+    });
+    // The plugin itself reads them again, as defaults fill in what was never saved.
+    expect(sample.contexts.at(-1)!.config).toMatchObject({ greeting: "hi", loud: true, limit: 3 });
+    await host.dispose();
+  });
+
   it("opening a space twice is an error; closing keeps the stored state", async () => {
     const { plugin } = createSamplePlugin({ defaultEnabled: true });
     const { kernel, store } = rawKernel();
@@ -967,14 +989,14 @@ describe("health, actions, secrets, host", () => {
           load: () => void seen.push("host load"),
           enable(ctx) {
             seen.push(`host enable, plugins so far: ${sample.contexts.length}`);
-            ctx.register.tool({ ...echoTool, name: "delegate" });
+            ctx.register.tool({ ...echoTool, name: "host_echo" });
             ctx.onDispose(() => void seen.push("host dispose"));
           },
         },
       ],
     });
     expect(seen).toEqual(["host load", "host enable, plugins so far: 0"]);
-    expect(host.registry.tool("delegate")?.pluginId).toBe("core");
+    expect(host.registry.tool("host_echo")?.pluginId).toBe("core");
     expect(host.kernel.manifests().map((m) => m.id)).toEqual(["sample"]);
     await expect(host.kernel.disable(host.space.id, "core")).rejects.toMatchObject({
       code: "unknown_plugin",

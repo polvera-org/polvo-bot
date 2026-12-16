@@ -1,0 +1,107 @@
+/* The GitHub place (#625). Printed on the page like Settings (its `set-*` rows): rows ruled by the
+   group's hairlines, no card inside a group, no tile behind an icon. Tokens only. Nothing here has
+   its own hover or selected state: links and controls are the kit's, so hover-over-active stays
+   theirs. */
+
+.gh-muted {
+  color: var(--polvo-text-muted);
+}
+
+/* ---- the setup guide: numbered steps printed on the page ---- */
+.gh-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: gh-step;
+  display: grid;
+  gap: var(--polvo-space-4);
+  min-width: 0;
+}
+.gh-step {
+  counter-increment: gh-step;
+  position: relative;
+  display: grid;
+  gap: var(--polvo-space-2);
+  padding-inline-start: var(--polvo-space-6);
+  min-width: 0;
+}
+/* the number in mono, the way labels are set */
+.gh-step::before {
+  content: counter(gh-step);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  width: 24px;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-tight);
+  color: var(--polvo-text-subtle);
+}
+.gh-step__title {
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
+}
+.gh-step__body {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gh-perms {
+  margin: 0;
+  padding-inline-start: var(--polvo-space-5);
+  display: grid;
+  gap: var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.gh-out {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-height: 24px;
+}
+.gh-token {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+
+/* ---- the connection ---- */
+.gh-conn__more {
+  padding-top: 0;
+}
+.gh-conn__note {
+  margin: 0;
+}
+
+/* ---- repositories: one flat row each ---- */
+.gh-search {
+  padding-bottom: var(--polvo-space-2);
+}
+.gh-repo {
+  min-width: 0;
+}
+.gh-repo__name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gh-demo {
+  display: grid;
+  gap: var(--polvo-space-3);
+  padding-top: var(--polvo-space-2);
+}
+
+/* ---- a phone ---- */
+@media (max-width: 767px) {
+  .gh-step {
+    padding-inline-start: var(--polvo-space-5);
+  }
+}

@@ -17,6 +17,8 @@ harness ([docs/architecture.md](docs/architecture.md#voice-calls)).
 2. [docs/coding-standards.md](docs/coding-standards.md): the rules the code follows.
 3. [docs/patterns.md](docs/patterns.md): recipes for the common jobs, with files to copy from.
 4. The README of the package you are about to change.
+5. [docs/conversation-context.md](docs/conversation-context.md), before you change memory, `system.md`
+   or what a run's prompt carries: it affects every agent conversation.
 
 `docs/plans/`, `docs/research/`, `docs/design/` and `docs/reviews/` are build history. Read them
 for background; do not treat them as current instructions, and do not edit them.
@@ -192,7 +194,6 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
 | `apps/web` (the app) | 4410 |
 | `apps/api` | 4420 |
 | MCP tool proxy, loopback only | 4421 |
-| Published pages and previews | 4430 |
 | Voice listener for ElevenLabs, only when `POLVO_VOICE_URL` is set | 4440 |
 
 The development stack's Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md)

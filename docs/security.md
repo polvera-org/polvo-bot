@@ -347,7 +347,6 @@ row is written in the transaction that creates the agent.
 | A routine that asks the main agent, in a space with none: the catalog lead | the person installing it | on for the owner, off for a member |
 | Updating or resetting a routine that needs an agent the space lacks | the person updating | on for the owner, off for a member |
 | Switching a plugin on that installs its routines (`installOnEnable`) | the person switching it | on for the owner, off for a member |
-| GitHub's per-repository switches and their reset (owner only) | the owner | on |
 | GitHub's review tool asking for Vero (`BundledAgents.ensure`) | none: the owner switched GitHub on | on, no audit row (`unattendedAutonomy`) |
 | Any of these with no person behind it | none | off |
 
@@ -552,7 +551,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | Origin | Computer run? |
    | --- | --- |
    | A message the space's owner sent in the app | yes, with the token |
-   | A child, a `delegate` helper or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
+   | A child or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
    | A schedule routine the owner wrote and switched on, fired by its schedule or by the owner's own Run now or Retry | yes, with the token. Whoever last saved it and last switched it on must be the owner, both when the run copied the routine and now, with the same content |
    | The same, for a routine the owner added from the Market's own catalog and switched on | yes, with the token, on the same terms. Installing records nobody, so it counts from the owner's switch-on; a Market update records whoever pressed it, so one by anyone else takes it off the owner until they save it. Its text ships with the app's release, so choosing it is trusting what the release says it does. A plugin's automations never count |
    | A channel message (Slack) whose sender id is on the plugin's trusted-senders list | yes, with the token. Empty list: never |
@@ -610,11 +609,13 @@ computer" group ([deploy/workspace/README.md](../deploy/workspace/README.md#chec
   turns it off (Settings, Security). The broker reads it on each push and each `gh` command. On:
   a push to `main`, `master`, `dev`, `develop`, `development`, each folder's base branch, or a
   name in the host's `POLVO_PROTECTED_BRANCHES`, and `gh pr merge` are refused with a reason. So
-  is a `gh api` write that merges or lands on one of those branches: a pull request merge,
-  `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
-  ref write, and the GraphQL mutations that merge or write a branch. Off: the same action is sent
+  is a `gh api` write that merges or lands on one of those branches: a pull request merge
+  (`pulls/<n>/merge`, or `merge-async`, how a stack is merged), `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
+  ref write, and the GraphQL mutations that merge, queue a merge (`enqueuePullRequest`) or write
+  a branch. Off: the same action is sent
   when the key and GitHub allow it. Tags, deletes of a branch polvo did not make, repository
-  admin, secrets, variables, workflows and `gh auth token` stay refused in both positions. A
+  admin, secrets, variables, workflows, gh extensions (`gh stack` among them: a program of its own
+  would run next to the token) and `gh auth token` stay refused in both positions. A
   child started for one pull request may push, or write through `gh api`, only that branch and
   its own, and does not merge, in both positions.
 - **Logged:** each use as a log line (run, host, repository), and the first of each host and
@@ -654,8 +655,8 @@ once the run token is revoked, the engine, as the run user, runs `agent-browser 
 run's socket dir, stops what is left of this run's daemon session (the whole session, once one of
 its processes has the run's socket dir in its environment), and removes the dir, before the slot is
 free for the next run (`closeRunBrowser`). Runs of one space share a run user, so a pid file naming
-another run's daemon stops nothing (#400). A `delegate` helper shares its caller's browser, which is
-closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
+another run's daemon stops nothing (#400). A helper run in its caller's folder (the engine's
+`shareParentWorkdir`) shares its caller's browser, which is closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
 `AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself, when a Chrome's daemon and pid file are both
 gone, when no process of the session still has the run's socket dir in its environment, or when the
 engine stopped mid-run.
@@ -747,7 +748,7 @@ or unpushed commits.
 ### Turn it off
 
 Set `POLVO_COMPUTER=off` (or remove the line) in `polvo.env` and run `docker compose up -d`. Every
-run is a standard run again: the proposal tools come back, nothing is lent, and network follows the
+run is a standard run again: nothing is lent, and network follows the
 folder's switch. Commits the agent made are ordinary commits on the chat's branch. The two tables
 (`run_egress`, `session_work`) stay, unused. The image's `/opt/polvo/agent` is inert without the
 switch. To stop one agent only, turn its Work without asking off. To stop the token at once, revoke
@@ -763,7 +764,7 @@ it on GitHub.
 | Cursor HOME guard | cursor-agent 2026.11.10 reads `$HOME/.cursor/mcp.json` and starts every stdio server in it at start, whatever the run's permissions, with the run's key in their env. The repository scan stops at HOME, so the host refuses the run, "Send a test prompt", Check continue and Check tools when `<HOME>/.cursor/mcp.json` or `hooks.json` exists (`HOME_EXEC_FILES`, `packages/plugins/cursor/src/permissions.ts`). It checks the HOME the run would use and the space HOME, before polvo writes anything, as the run user in users mode (`setpriv` and `stat`), and fails closed. In development HOME is your own: a global `~/.cursor/mcp.json` stops every Cursor run until you move it aside. Nothing is deleted |
 | Cursor kept chat folder | With Continue chats on, the config dir `<data>/harness-state/<hex>/cursor/<sha16>` outlives the run and the run's group can write in it. The same refusal covers `mcp.json` and `hooks.json` there (`refuseConfigDirExec`), checked as the host. A refusal before a run starts is final: a resumed run is not retried as a fresh chat |
 | S-03 Shared identity | Run folders `0710` and run files `0600`, owned by the run's user. An untrusted run gets a fresh HOME. Partial: see limits |
-| S-04 Host header | Every request's `Host` must be the public URL's, the pages URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name. The pages listener checks it too |
+| S-04 Host header | Every request's `Host` must be the public URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name |
 | S-05 Host-side network tools | Untrusted runs get no app tools. `research_read` refuses query strings unless the URL is stored, refuses untrusted runs, and reads only stored URLs when the run's network is off |
 | S-06 DNS rebinding | `research_read` connects to the address it vetted |
 | S-07 Rate-limit key | In users mode the API trusts `X-Forwarded-For` from loopback only; sign-in limits use the real client address; failures are also limited per account. This holds behind Caddy on the same machine |
@@ -778,16 +779,15 @@ the first `onRequest` hook, so the guard's refusals, 404s and event streams carr
 
 | Header | Value | Why |
 | --- | --- | --- |
-| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin: the page preview frames the pages listener, another origin |
+| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin |
 | `Content-Security-Policy` | `frame-ancestors 'none'` | The same rule for browsers that read the CSP. There is no `script-src` policy yet |
 | `X-Content-Type-Options` | `nosniff` | A file is only what its content type says |
 | `Referrer-Policy` | `same-origin` | App addresses carry space, thread and run ids; a link out sends no `Referer`. Requests to the app keep theirs, and `Origin`, which the CSRF check reads, is unchanged for them |
-| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), never to another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), and never to another allowed host. No `includeSubDomains`: a sibling or child name may be one served another way |
 
 HSTS covers every port of the name for a year, so give Polvo a name of its own.
 
-The pages listener sends its own set (`SECURITY_HEADERS` in `packages/pages/src/server.ts`). The
-voice listener answers ElevenLabs only and sets none of these.
+The voice listener answers ElevenLabs only and sets none of these.
 
 ## Cursor: chats and Polvo's tools
 
@@ -936,7 +936,7 @@ The adapter refuses, before a sandbox is made: a folder outside the mount roots,
 mount path, a folder that is a whole mount root, read-write under a read-only root, and a fifth
 extra folder. The server checks again against its own `[[mount_roots]]`
 (`deploy/sandcrab/server.toml`): polvo's data folders by name and the harness root read-only,
-never the data folder itself, so the database, the keys and the pages cannot be mounted.
+never the data folder itself, so the database and the keys cannot be mounted.
 
 **Network.** None, and no DNS. The sandbox gets four loopback forwards into polvo's own process:
 the tool proxy, the egress proxy, the model proxy and the test database. A run reaches the
@@ -1075,8 +1075,8 @@ The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-m
 - Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
   call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
   sources must be `http(s)` links.
-- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs (and what it
-  delegated to) through `Runs.cancel`. It cannot reach any other run.
+- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs through
+  `Runs.cancel`. It cannot reach any other run.
 - The agent's own `read` tools, through `Tools.invokeForCall`
   (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
   database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
@@ -1114,8 +1114,7 @@ result, a chat summary. A page can tell it what to hand off. What is done about 
 - At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
   call card.
 - A hand-off does not outlive its call: whichever way the call ends, its hand-offs still running are
-  cancelled, with what they delegated to (the hang-up waits at most 5 s for that; a failed cancel is
-  logged). So a page read during the call cannot leave work going after you hang up.
+  cancelled (the hang-up waits at most 5 s for that; a failed cancel is logged). So a page read during the call cannot leave work going after you hang up.
 
 A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
 
@@ -1136,7 +1135,7 @@ that live call; the owner and space are checked before the rate limit, so nobody
 call's 30 reports a minute.
 
 - **Names only.** The page's name is the one its tab shows: an agent's name, a chat's title (set or
-  accepted by the owner, or a channel thread's title), the title of a published page, an
+  accepted by the owner, or a channel thread's title), the title of an
   automation or a skill (written by the owner or an agent), a marketplace entry's name (third
   party), or a fixed screen name. Never a message's text, a page's contents or an address: the
   path becomes one of a closed list of areas in the browser.
@@ -1159,8 +1158,8 @@ hands them to the plugin. No model is asked to write anything for the start.
 - **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
   with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
   folder, never another agent's or the space's `_shared/`.
-- **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
-  description only, never their instructions.
+- **Its team**: the agents `listDelegates` returns for it (the team screen's lines, who it may
+  spawn), name and description only, never their instructions.
 - **The chat the call was placed from**, only when `POST /api/calls` names one (`threadId`, which
   must be a chat of the called agent): the current segment's stored summary (`getCurrentSegment`),
   and the newest `CALL_CHAT_ITEMS` (30) items of `pageThread`, which leaves out what `/clear` hid.
@@ -1444,13 +1443,12 @@ stays here until someone checks it, then moves out with the date and the result.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
-  seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
-  calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
-  the lower one merges, and the proposal limits.
+  seen end to end: a real push and pull request from an approval, the 60-second watcher moving a
+  stacked pull request's base after the lower one merges, and the proposal limits.
 - **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
   as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
-  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
-  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+  real run that works without asking opening a proposal in a folder with the switch on, the pull
+  request opening on GitHub, and the chat's note and audit rows after it.
 
 - **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
   and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
@@ -1515,8 +1513,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
   closing keywords, credit trailers, HTML and links are defused, then secrets are redacted, so a
   token split by a zero-width character does not get through. The title is one line of at most 120
   characters, the body at most 20,000. They show as plain text in the app.
-- **Untrusted runs get no pull request tools.** Children get only the read tools; their lead
-  proposes for them.
+- **No agent gets a pull request tool.** Children push nothing; their lead merges their work, or
+  sets up the pull request the owner approves (`merge_child`).
 - **Limits.** 10 live proposals per lead chat, 50 per space.
 - **Audit rows.** `proposal.propose`, `update`, `approve`, `reject`, `withdraw`, `publish`,
   `merged`, `closed`, `blocked`, `retarget`, `stale`, and `proposal.pr_base` for every base change
@@ -1527,8 +1525,9 @@ and the card says it will happen. Channel-origin runs (Slack, Telegram) can stil
 every push still needs the owner's approval, except in a folder that opens pull requests without
 asking, where a channel-origin run that works without asking is treated like any other.
 
-A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
-`github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
+No run is offered a pull request tool any more (#647), so a computer run is not offered these
+either (nor `github_list_prs`, `github_comment`, `github_label`): it pushes and opens pull requests
+itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
 
 ### Open pull requests without asking
@@ -1569,7 +1568,7 @@ only, an extra folder, no proposals) always asks. Unasked approvals and publishe
 `system` with `unasked: true` and who they were for, and the chat says what went out.
 
 **What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
-(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+(the service refuses a second with `exists`), 10 live per lead chat and 50 per space,
 counted with `open` ones, so at most that many open at once; and a run's own turn, time and
 spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
 in a folder with this on could open one pull request after another, each after its previous one

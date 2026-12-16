@@ -4,14 +4,12 @@ import { randomUUID } from "node:crypto";
 
 import { recordGhPoll } from "@polvo/db";
 import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, seeGhPr, setGhPrReady, setGhPrRerun } from "@polvo/db/github";
-import type { NodeRunContext, NodeType } from "@polvo/kernel";
-import { createMemoryLogger, type MemoryLogger } from "@polvo/kernel/testing";
+import { type MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { buildNodes, reviewOutput } from "../src/nodes.js";
+import { reviewOutput } from "../src/tools.js";
 import { NEEDS_HUMAN_RUBRIC } from "../src/prompt.js";
 import { CURSOR_REFUSED, finishReview, startReview, type ReviewRequest } from "../src/review.js";
-import { buildTools } from "../src/tools.js";
 import {
   BOT,
   databaseAvailable,
@@ -435,41 +433,6 @@ describe.skipIf(!available)("github.review", () => {
     expect(await review()).toMatchObject({ state: "failed", reason: "token_problem" });
   });
 
-  it("as a node: waits on the run, then takes reviewed or skipped, and fails on a failure", async () => {
-    await setup();
-    const tools = buildTools(() => w.scope);
-    const node = buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.review") as NodeType;
-    const ctx = (o: Record<string, unknown> = {}): NodeRunContext<unknown> => {
-      const automationRunId = randomUUID();
-      return {
-        space: w.space,
-        automation: { id: AUTOMATION, name: "Review new PRs · acme/app" },
-        automationRunId,
-        nodeId: "review",
-        attempt: 1,
-        idempotencyKey: `${automationRunId}:review:1`,
-        config: node.config.parse({ repo: REPO, prNumber: 1, headSha: sha("a"), agentId: "a1", ...o }),
-        trigger: {},
-        services: w.fakes.services,
-        signal: new AbortController().signal,
-        log: createMemoryLogger(),
-      };
-    };
-    const c = ctx();
-    const waiting = await node.run!(c);
-    expect(waiting).toMatchObject({ status: "waiting", wait: { kind: "run" } });
-    if (waiting.status !== "waiting") throw new Error("not waiting");
-    // A retry of the same attempt finds its own row and waits again; it starts no second run.
-    expect(await node.run!(c)).toMatchObject({ status: "waiting" });
-    expect(w.fakes.runs.started).toHaveLength(1);
-    w.fakes.runs.finish(waiting.wait.ref, { summary: findingsMessage([minor()]) });
-    const done = await node.resume!(c, waiting.wait);
-    expect(done).toMatchObject({ status: "succeeded", port: "reviewed", output: { minor: 1, needsHuman: 0, skipReason: null } });
-    expect(node.output.safeParse((done as { output: unknown }).output).success).toBe(true);
-    expect(await node.run!(ctx())).toMatchObject({ status: "succeeded", port: "skipped", output: { skipReason: "duplicate" } });
-    expect(await node.run!(ctx({ harness: "cursor" }))).toMatchObject({ status: "failed", error: CURSOR_REFUSED });
-  });
-
   describe("autonomous rubric (design §2.5)", () => {
     const v2 = (findings: unknown[]) =>
       `I read the change.\n\n\`\`\`polvo-findings\n${JSON.stringify({ version: 2, summary: "Read it.", findings })}\n\`\`\``;
@@ -615,29 +578,5 @@ describe.skipIf(!available)("github.review", () => {
       expect(row.message).toContain("Looks good. Nothing to add.");
     });
 
-    it("as a node: the review step's rubric reaches the prompt and the parser", async () => {
-      await setup();
-      const tools = buildTools(() => w.scope);
-      const node = buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.review") as NodeType;
-      const automationRunId = randomUUID();
-      const c: NodeRunContext<unknown> = {
-        space: w.space,
-        automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
-        automationRunId,
-        nodeId: "review",
-        attempt: 1,
-        idempotencyKey: `${automationRunId}:review:1`,
-        config: node.config.parse({ repo: REPO, prNumber: 1, headSha: sha("a"), agentId: "a1", rubric: "autonomous" }),
-        trigger: {},
-        services: w.fakes.services,
-        signal: new AbortController().signal,
-        log: createMemoryLogger(),
-      };
-      const waiting = await node.run!(c);
-      if (waiting.status !== "waiting") throw new Error("not waiting");
-      expect(w.fakes.runs.started[0]!.input.prompt).toContain(NEEDS_HUMAN_RUBRIC);
-      w.fakes.runs.finish(waiting.wait.ref, { summary: v2([question({ options: undefined })]) });
-      expect(await node.resume!(c, waiting.wait)).toMatchObject({ status: "failed" });
-    });
   });
 });

@@ -13,7 +13,7 @@ your machine with Vite, as before.
 ```
 your machine                                   workspace container (project polvo-dev)
   tsc builds apps/api/dist, packages/*/dist ──▶ /opt/polvo/current: this checkout, read-only
-  Vite on 4410, proxies /api to 4420       ──▶ node --watch apps/api/dist/main.js   :4420 :4430
+  Vite on 4410, proxies /api to 4420       ──▶ node --watch apps/api/dist/main.js   :4420
   browser: http://localhost:4410                runs as pool users 61001-61008, firewall loaded
                                                 volumes polvo-dev_data, _harness, _pgdata
 ```
@@ -74,12 +74,10 @@ a deployed polvo: it is `POLVO_SETUP_TOKEN` in `~/.polvo-dev-stack/polvo.env`.
 | 4410 | the app (Vite on the host; proxies `/api` to 4420) | **yes**, this is the product |
 | 4420 | API (container, published on `127.0.0.1`) | no, the app talks to it |
 | 4421 | tool proxy for agents (MCP), inside the container only | no |
-| 4430 | published pages (container, published on `127.0.0.1`) | links from the app |
 | 4440 | the voice listener, ElevenLabs only (container, published on `127.0.0.1` only while `POLVO_VOICE_URL` is set) | no, a Tailscale Funnel forwards to it ("A first real call") |
 | 5440 | the stack's Postgres (`db`), user and password `polvo` | for tools and tests |
 
-Use `localhost`, not `127.0.0.1`, in the browser: the sign-in cookie belongs to a host name, and
-`localhost` is what lets the same cookie reach the pages on 4430.
+Use `localhost`, not `127.0.0.1`, in the browser: the sign-in cookie belongs to a host name.
 
 An installed polvo (`deploy/workspace`, project `polvo`) uses 4420 and 4430 too (and 4440 with
 voice on): the two cannot run at the same time.
@@ -134,7 +132,7 @@ pnpm dev:stack:reset --yes
 pnpm dev:stack
 ```
 
-It stops the stack and deletes its three volumes: `polvo-dev_data` (spaces, agent homes, pages),
+It stops the stack and deletes its three volumes: `polvo-dev_data` (spaces, agent homes),
 `polvo-dev_harness` (installed harness CLIs) and `polvo-dev_pgdata` (the database). Without `--yes`
 it only says what it would delete. The secrets in `~/.polvo-dev-stack/` and the image are kept; to
 also get new secrets, delete that folder before `pnpm dev:stack`.
@@ -206,7 +204,7 @@ rm /tmp/polvo-dev.dump
 
 Sessions and saved logins stay readable only with the same `BETTER_AUTH_SECRET` and
 `CREDENTIALS_MASTER_KEY`, which the first start carries over from `apps/api/.env`. Files under
-`~/.polvo-dev` (repositories, checkouts, agent homes, pages) do not move: the container keeps them
+`~/.polvo-dev` (repositories, checkouts, agent homes) do not move: the container keeps them
 under `/var/lib/polvo` in its own volume, and chats keyed by the old paths do not continue.
 
 ## Trying an agent run
@@ -408,12 +406,11 @@ SQLite. The full guide is
   Markdown, `docs/` except `docs/design/`): CI does not run. The release PR from a version branch
   into `main`, and PRs into any other branch (except polvo's fix PRs) are skipped.
 - **The app image:** the `image (prod)` job builds `deploy/workspace/Dockerfile` to its `prod`
-  stage for linux/amd64 (the build, the production install, and the page kit with its smoke step),
+  stage for linux/amd64 (the build and the production install),
   no layer cache, when a PR or push changes a path in `IMAGE_PATHS` (`scripts/ci-scope.mjs`):
   `deploy/workspace/`, `.dockerignore`, the root `package.json`, `pnpm-lock.yaml`,
-  `pnpm-workspace.yaml`, `packages/site-kit/`, `packages/ui/`, `packages/character/` and
-  `packages/base/` (the kit's workspace dependencies: the smoke step builds a page from their
-  production output, which no other job does), and `ci.yml` itself; and on every run that checks everything. Otherwise it shows as skipped. The same build by
+  `pnpm-workspace.yaml`, `packages/ui/`, `packages/character/` and `packages/base/` (kept from
+  when the image also laid out the page kit), and `ci.yml` itself; and on every run that checks everything. Otherwise it shows as skipped. The same build by
   hand: `docker build --target prod -f deploy/workspace/Dockerfile .` from the repository root.
 - **Postgres in CI** is a `pgvector/pgvector:0.8.0-pg17` container on `127.0.0.1:5440`, with
   `TEST_DATABASE_URL` and `POLVO_REQUIRE_TEST_DB=1`. The SQLite leg sets `POLVO_TEST_DB=sqlite`

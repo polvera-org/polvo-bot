@@ -811,6 +811,12 @@ function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
   return out;
 }
 
+/** The SubQ Savant models as the crabagent plugin lists them. */
+const SUBQ_NAMES: Record<string, string> = {
+  "subq-savant-1.4": "SubQ Savant 1.4",
+  "subq-savant-latest": "SubQ Savant latest",
+};
+
 function harnessModels(
   harness: Pick<HarnessDto, "id" | "models">,
   config: Record<string, unknown>,
@@ -827,6 +833,16 @@ function harnessModels(
     const keys = providerSettingsKeys(provider);
     ids = modelIdsFromSetting(config.models ?? config[keys.models]);
     if (ids.length === 0) ids = modelIdsFromSetting(CRABAGENT_MODEL_IDS[provider]);
+    // As the plugin (models.ts): every model carries its compaction target, the plugin's
+    // `compactAt` or crabagent's own 40 %, and SubQ Savant its true window (#644). The mock reads
+    // no `modelContext` lines.
+    const target = Number(config.compactAt);
+    const compactAtPct = Number.isInteger(target) && target >= 1 && target <= 100 ? target : 40;
+    return ids.map((id) => ({
+      ...(byId.get(id) ?? { id, name: SUBQ_NAMES[id] ?? id }),
+      ...(SUBQ_NAMES[id] ? { contextWindowTokens: 4_000_000 } : {}),
+      compactAtPct,
+    }));
   } else if (harness.id === "pi" && provider === "openrouter") {
     ids = [
       ...new Set(

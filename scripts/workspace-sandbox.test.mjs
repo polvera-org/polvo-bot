@@ -97,7 +97,6 @@ case $1 in
                 exit 1
               fi
               echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."
-              echo "  pass  polvo-site in a sandbox: it runs, so agents can build pages."
             fi
             exit 0 ;;
         esac

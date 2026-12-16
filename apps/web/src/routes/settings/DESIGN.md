@@ -19,8 +19,8 @@ sections instead of the agents, a split of list and page like a desktop app's se
 
 - **Top to bottom:** the sidebar's band as everywhere (the space, Search), a "Search settings"
   field, then Your account (and Spaces, with more than one space) and the four groups of the home
-  under their mono labels, in the home's words and glyphs. GitHub joins Connections while its
-  plugin is on, as on the home.
+  under their mono labels, in the home's words and glyphs. GitHub has no row: it is a place of
+  its own on the strip (`/github`, #625).
 - **The open section is lit** (the row's selected fill), and so is the row of the page it sits
   under: an agent's editor lights Agents, the pages behind Advanced light Advanced.
 - **No back arrow** on a section's page while the sidebar is beside it: the list it would go back
@@ -50,7 +50,6 @@ sections instead of the agents, a split of list and page like a desktop app's se
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | per folder, one "Advanced · N changed": target branch, check command, "Open pull requests without asking" (switching it on asks first; while on, the folder's row says so outside the disclosure) |
 | `/settings/credentials` ("Keys & logins") | a reassurance line, then keys by what they are for; the optional extras (OpenRouter, web search) as one group with three numbered steps each | Add a key | a known kind opened from its row shows only the secret; its name, who may use it and where it may be sent sit under Advanced |
 | `/settings/budgets` ("Spending"; the address and the search word "budget" stay) | what was spent this month, as one calm bar, then the space's monthly limit as presets ($25, $50, $100, Other…) | a preset saves at once; Other… opens a sheet | the per-job and per-agent limits, under "Advanced · N changed" |
-| `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one "Advanced · N changed": where fixes land, checks, who may answer, daily limits (counted against their defaults); while fixes land on any pull request's branch, the repo's row says so outside it; "Demo states" on the mock only |
 | `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
 | `/settings/advanced` ("Advanced") | a menu of what most people never change: Helpers and merging (`/settings/leads`), Network and safety checks (`/settings/security`), Spaces (`/settings/spaces`) | none (it is a menu) | "Delete this space" last, in flame (the same dialog as before); Helpers and merging says "N changed" |
 | `/settings/about` | the version, where polvo runs and what that means for safety; Version links to Updates | none | the no-isolation warning stays here in flame, one tap from the home |
@@ -99,32 +98,6 @@ a row is printed on the row with no tile behind it. Icons are Phosphor through t
 Checked against the glossary: "Keys & logins" (not credentials); "A folder of work an agent can
 open: usually a project's code" (not repository); "programs" for harnesses (with the names
 Claude Code and Cursor); "space" glossed on its screen. No token counts anywhere. No "tenant".
-
-## GitHub (`/settings/github`)
-
-The plugin's own screen, for a non-engineer (contract: `docs/plans/health-github.contract.md`).
-Top to bottom: the connection, the repositories, recent activity, "Pause everything".
-
-- **Connection.** Before a token: four numbered steps printed on the page (bot account, add it to
-  the repos, a fine-grained token with the permissions listed and a link to GitHub's page,
-  paste it). After: the bot's login and avatar, the token's state as a `StatusPill` (done,
-  lime for expiring or a missing permission, flame for expired or not accepted) with GitHub's
-  message and the fix (between them, in the warning colour, the line that the review loop waits
-  while the token is known to lack Actions: Read, `loopMissing`), Check again, a "Paste a new token" disclosure (open by itself when the
-  token no longer works) and Disconnect (a plain ink confirm: nothing is deleted). The paste
-  field, the disconnect and the reset dialogs are consent surfaces: no face anywhere on them.
-- **Repositories.** One row each, printed on the group: the Reviewer's face shows the last run's
-  state (sleeping while paused), the name with a lock for private, the last activity and today's
-  use against the limits (lime words when a limit is reached). Under it the two switches (Auto
-  fix stays off with the reason until Auto review is on and the bot can push), the program
-  picker (the kit's `Select`), and one Advanced holding where fixes land, the checks, who may
-  answer and the daily limits. A repo whose automation
-  was edited shows "Custom automation" with a link to it and Reset… (a flame-edged confirm: the
-  edits cannot be brought back) instead of the switches. A search box appears above 8 repos.
-- **Recent activity.** The Reviewer's face per run, the state in words, the findings, plain-text
-  PR title, links out. An escalated run says it waits for you and links to the automation run
-  where the yes or no lives. "Show older" pages by cursor. It refreshes every 2 s while a run is
-  going, every 30 s otherwise, and not at all in a hidden tab.
 
 ## Notifications (`/settings/notifications`)
 

@@ -59,13 +59,6 @@ export const cardSchema = z.discriminatedUnion("kind", [
     links: z.array(z.strictObject({ label: z.string(), url: z.string() })).optional(),
   }),
   z.strictObject({ kind: z.literal("link"), title: z.string(), url: z.string() }),
-  z.strictObject({
-    kind: z.literal("page"),
-    pageName: z.string(),
-    version: z.number().int().positive(),
-    previewUrl: z.string(),
-    liveUrl: z.string().optional(),
-  }),
   /** For approvals with no run (routine threads). */
   z.strictObject({ kind: z.literal("approval"), approvalId: z.string() }),
   z.strictObject({
@@ -96,7 +89,7 @@ export const cardSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run", "call"] as const;
+export const CARD_KINDS = ["document", "link", "approval", "automation_run", "call"] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------
@@ -146,10 +139,6 @@ export const NOTICE_CODES = [
   "restart",
   "budget_warning",
   "harness_note",
-  /** Delegation: a helper was refused, stopped with its caller, or its end was written after a restart. */
-  "delegation_refused",
-  "delegation_stopped",
-  "delegation_interrupted",
   /** A run's own test database could not be made; it runs without one. */
   "test_db_unavailable",
   /** The run works without asking (design 9.3), or the agent's setting is on and the gate said no, and why. */
@@ -250,22 +239,6 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     approvalId: z.string(),
     status: z.enum(["approved", "denied", "expired", "cancelled"]),
     via: z.enum(["app", "channel"]).optional(),
-  }),
-  /** In the parent's log. The child is its own session and run with its own log. */
-  z.strictObject({
-    type: z.literal("delegation.started"),
-    delegationId: z.string(),
-    toAgentId: z.string(),
-    childSessionId: z.string(),
-    childRunId: z.string(),
-    task: z.string(),
-  }),
-  z.strictObject({
-    type: z.literal("delegation.finished"),
-    delegationId: z.string(),
-    state: runStateSchema,
-    summary: z.string(),
-    costMicrousd: count,
   }),
   /** In a queued run's own log: how many queued runs start before it. 0 means it is next. */
   z.strictObject({ type: z.literal("run.queue"), ahead: count }),
@@ -393,8 +366,6 @@ export const RUN_EVENT_TYPES = [
   "tool.finished",
   "approval.requested",
   "approval.resolved",
-  "delegation.started",
-  "delegation.finished",
   "run.queue",
   "child.started",
   "child.merged",

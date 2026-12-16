@@ -23,7 +23,7 @@ export const TOOL_EFFECTS = ["read", "write", "outward"] as const;
 export type ToolEffect = (typeof TOOL_EFFECTS)[number];
 
 export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
-  /** `<plugin>_<verb>`: `research_web`, `slack_post`, `page_publish`. */
+  /** `<plugin>_<verb>`: `research_web`, `slack_post`. */
   name: string;
   title: string;
   /** Shown to the model. */
@@ -39,9 +39,9 @@ export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = 
    */
   everyAgent?: boolean;
   /**
-   * A delegated helper keeps this tool when its own agent lists it, even if its caller does not
-   * (the one exception to DEL-4's intersection). For tools whose job belongs to the helper and
-   * that give the caller nothing it could misuse: no credential slots, and anything outward still
+   * A child (`spawn`) keeps this tool when its own agent lists it, even if its lead does not
+   * (the one exception to DEL-4's intersection). For tools whose job belongs to the child and
+   * that give the lead nothing it could misuse: no credential slots, and anything outward still
    * asks the owner. The page tools are: the main agent hands a page to Pixel, which must deploy it.
    */
   helperKeeps?: boolean;
@@ -124,7 +124,7 @@ const onAgentSurface = (t: Pick<ToolDef, "surface">): boolean =>
 /**
  * The tool names an agent's run is granted: the ones it lists that are registered and offered to
  * agents, then every registered `everyAgent` tool it does not list. One rule for a run of its own,
- * a delegated helper and an automation's "ask an agent" step.
+ * a child and an automation's "ask an agent" step.
  */
 export function agentToolGrants(
   allowed: readonly string[],

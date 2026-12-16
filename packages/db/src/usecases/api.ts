@@ -519,33 +519,6 @@ export function getSessionsByIds(space: SpaceRef, ids: string[]): Promise<Sessio
   );
 }
 
-/**
- * Which agent made each page version: the run that deployed it knows its agent, and the agent's
- * thread (any one) is where to link. By run id; unknown runs are left out.
- */
-export function findPageMakers(
-  space: SpaceRef,
-  runIds: string[],
-): Promise<Map<string, { agentId: string; threadId: string | null }>> {
-  if (runIds.length === 0) return Promise.resolve(new Map());
-  return onSpace(space, async (db) => {
-    const found = await db.all<{ id: string; agent_id: string }>(
-      sql`SELECT id, agent_id FROM runs WHERE id IN ${sql.in(runIds)}`,
-    );
-    const agentIds = [...new Set(found.map((r) => r.agent_id))];
-    const chats =
-      agentIds.length === 0
-        ? []
-        : await db.all<{ id: string; agent_id: string }>(
-            sql`SELECT id, agent_id FROM threads WHERE agent_id IN ${sql.in(agentIds)}`,
-          );
-    const threadOf = new Map(chats.map((t) => [t.agent_id, t.id]));
-    return new Map(
-      found.map((r) => [r.id, { agentId: r.agent_id, threadId: threadOf.get(r.agent_id) ?? null }]),
-    );
-  });
-}
-
 /** Every run id the space has had (purge removes their folders). */
 export async function listRunIds(space: SpaceRef): Promise<string[]> {
   const rows = await onSpace(space, (db) => db.all<{ id: string }>(sql`SELECT id FROM runs`));

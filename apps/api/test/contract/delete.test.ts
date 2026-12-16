@@ -18,7 +18,7 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const OWNER = { name: "Ana", email: "ana@test.invalid", password: "correct horse battery" };
-const PER_SPACE = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "pages/spaces"];
+const PER_SPACE = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy"];
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "capped", "timed_out"]);
 
 describe.skipIf(!reachable)("contract: hard delete", () => {
@@ -35,7 +35,7 @@ describe.skipIf(!reachable)("contract: hard delete", () => {
   const count = (table: string) => countRows(null, table);
   const hexOf = (id: string) => id.replaceAll("-", "");
 
-  /** Files where a space keeps them, with a published page version stored read-only. */
+  /** Files where a space keeps them, with a folder stored read-only. */
   function plantFiles(spaceId: string): void {
     const hex = hexOf(spaceId);
     for (const root of PER_SPACE) {
@@ -43,12 +43,12 @@ describe.skipIf(!reachable)("contract: hard delete", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, "file.txt"), "data");
     }
-    const deploy = path.join(dataDir, "pages/spaces", hex, "page", "deploys", "v1");
-    if (existsSync(deploy)) return;
-    mkdirSync(deploy, { recursive: true });
-    writeFileSync(path.join(deploy, "index.html"), "<p>live</p>");
-    chmodSync(path.join(deploy, "index.html"), 0o444);
-    chmodSync(deploy, 0o555);
+    const sealed = path.join(dataDir, "memory", hex, "sealed", "v1");
+    if (existsSync(sealed)) return;
+    mkdirSync(sealed, { recursive: true });
+    writeFileSync(path.join(sealed, "index.md"), "kept");
+    chmodSync(path.join(sealed, "index.md"), 0o444);
+    chmodSync(sealed, 0o555);
   }
 
   async function oneRun(spaceId: string): Promise<string> {
@@ -81,10 +81,10 @@ describe.skipIf(!reachable)("contract: hard delete", () => {
     await stack?.stop();
     await db?.drop();
     if (dataDir) {
-      // A failed test may leave a read-only page version behind.
+      // A failed test may leave a read-only folder behind.
       try {
-        for (const d of readdirSync(path.join(dataDir, "pages/spaces"), { recursive: true }))
-          chmodSync(path.join(dataDir, "pages/spaces", String(d)), 0o755);
+        for (const d of readdirSync(path.join(dataDir, "memory"), { recursive: true }))
+          chmodSync(path.join(dataDir, "memory", String(d)), 0o755);
       } catch {
         /* nothing left */
       }

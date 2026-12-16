@@ -36,18 +36,17 @@ describe("the header values", () => {
 
 describe("hstsHostOf", () => {
   it("is the public host of an https public URL", () => {
-    expect(hstsHostOf("https://Polvo.Example.com", null)).toBe("polvo.example.com");
-    expect(hstsHostOf("https://box.tail1234.ts.net", "https://box.tail1234.ts.net:8443")).toBe("box.tail1234.ts.net");
-    expect(hstsHostOf("https://polvo.example.com", "http://pages.example.org")).toBe("polvo.example.com");
+    expect(hstsHostOf("https://Polvo.Example.com")).toBe("polvo.example.com");
+    expect(hstsHostOf("https://box.tail1234.ts.net")).toBe("box.tail1234.ts.net");
   });
 
   it("is none for plain http, loopback names and an unparsable URL", () => {
-    expect(hstsHostOf("http://127.0.0.1:4420", null)).toBeNull();
-    expect(hstsHostOf("http://polvo.example.com", null)).toBeNull();
-    expect(hstsHostOf("https://localhost:4420", null)).toBeNull();
-    expect(hstsHostOf("https://127.0.0.1", null)).toBeNull();
-    expect(hstsHostOf("https://[::1]:4420", null)).toBeNull();
-    expect(hstsHostOf("not a url", null)).toBeNull();
+    expect(hstsHostOf("http://127.0.0.1:4420")).toBeNull();
+    expect(hstsHostOf("http://polvo.example.com")).toBeNull();
+    expect(hstsHostOf("https://localhost:4420")).toBeNull();
+    expect(hstsHostOf("https://127.0.0.1")).toBeNull();
+    expect(hstsHostOf("https://[::1]:4420")).toBeNull();
+    expect(hstsHostOf("not a url")).toBeNull();
   });
 
   it("is none for a private-use or single-label name, which other services on the network may share", () => {
@@ -62,20 +61,15 @@ describe("hstsHostOf", () => {
       "https://BOX.LAN:8443",
       "https://box.lan.",
     ])
-      expect(hstsHostOf(url, null), url).toBeNull();
+      expect(hstsHostOf(url), url).toBeNull();
     // A public name that only looks like one still gets it.
-    expect(hstsHostOf("https://lan.example.com", null)).toBe("lan.example.com");
-    expect(hstsHostOf("https://polvo.local.example.com", null)).toBe("polvo.local.example.com");
+    expect(hstsHostOf("https://lan.example.com")).toBe("lan.example.com");
+    expect(hstsHostOf("https://polvo.local.example.com")).toBe("polvo.local.example.com");
   });
 
   it("is none for an IP address (browsers ignore HSTS there)", () => {
-    expect(hstsHostOf("https://100.64.0.7", null)).toBeNull();
-    expect(hstsHostOf("https://[fd7a:115c:a1e0::1]", null)).toBeNull();
-  });
-
-  it("is none when the pages listener is plain http on the same name (HSTS covers every port)", () => {
-    expect(hstsHostOf("https://box.example.com", "http://box.example.com:4430")).toBeNull();
-    expect(hstsHostOf("https://box.example.com", "https://box.example.com:8443")).toBe("box.example.com");
+    expect(hstsHostOf("https://100.64.0.7")).toBeNull();
+    expect(hstsHostOf("https://[fd7a:115c:a1e0::1]")).toBeNull();
   });
 });
 
@@ -90,7 +84,7 @@ describe("on every kind of response", () => {
     mkdirSync(path.join(dir, "assets"));
     writeFileSync(path.join(dir, "assets", "index-abc.js"), "// bundle");
     app = Fastify();
-    app.addHook("onRequest", securityHeaders({ publicUrl: "https://polvo.example.com", pagesUrl: null }));
+    app.addHook("onRequest", securityHeaders({ publicUrl: "https://polvo.example.com" }));
     // An event stream writes its own head on the raw response, as `streamRun` does.
     app.get("/api/stream", (_req, reply) => {
       reply.hijack();
@@ -137,7 +131,7 @@ describe.skipIf(!reachable)("through the app", () => {
   let w: World;
   beforeAll(async () => {
     w = await startWorld({
-      env: { POLVO_PUBLIC_URL: "https://polvo.example.com", POLVO_PAGES_URL: "https://pages.polvo.example.com" },
+      env: { POLVO_PUBLIC_URL: "https://polvo.example.com" },
     });
   });
   afterAll(async () => {

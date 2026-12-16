@@ -31,7 +31,7 @@ export interface RunMeter {
   addTool(microusd: number): MeterState;
   /** A child's cost since its last checkpoint; negative when its figure came in lower. */
   addDelegated(microusd: number): MeterState;
-  /** Would a call costing `estimate` still fit? (A delegate check, a tool's estimate.) */
+  /** Would a call costing `estimate` still fit? (A tool's estimate.) */
   fits(estimate: number): boolean;
   state(): MeterState;
 }

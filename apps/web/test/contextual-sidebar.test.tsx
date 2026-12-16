@@ -31,7 +31,8 @@ describe("contextual sidebar: which one a place shows", () => {
   it("Settings and the screens tucked into it have their own; every other place keeps the agents", () => {
     for (const p of ["/settings", "/settings/general", "/agents", "/agents/a/edit", "/skills"])
       expect(sidebarOf(p)?.label).toBe("Settings");
-    for (const p of ["/team", "/plugins/github", "/market"]) expect(sidebarOf(p)?.label).toBe("Settings");
+    for (const p of ["/team", "/plugins/github", "/plugins/catalog/core/juno"])
+      expect(sidebarOf(p)?.label).toBe("Settings");
     for (const p of ["/", "/chat/t1", "/office", "/review", "/automations/x", "/pages/home", "/nope"])
       expect(sidebarOf(p)).toBeNull();
   });
@@ -163,13 +164,21 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     expect(spaces[0]).toHaveAttribute("aria-current", "page");
   });
 
-  it("shows GitHub under Connections while its plugin is on", async () => {
-    renderApp("/settings/github", polvera);
+  it("lists no GitHub row: GitHub is a place on the strip, and its page keeps the agents (#625)", async () => {
+    renderApp("/settings", polvera);
     const nav = within(await side("Settings")).getByRole("navigation", {
       name: "Settings sections",
     });
-    const github = await within(nav).findByRole("link", { name: "GitHub" });
-    expect(github).toHaveAttribute("aria-current", "page");
+    expect(await within(nav).findByRole("link", { name: /^AI connection/ })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: /^GitHub/ })).toBeNull();
+    expect(nav.querySelector('a[href="/github"], a[href="/settings/github"]')).toBeNull();
+  });
+
+  it("GitHub's page has no sidebar of its own: the agents stay beside it", async () => {
+    renderApp("/github", polvera);
+    await h1();
+    expect(await side("Chats")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
   it("chats keep the agents' sidebar", async () => {

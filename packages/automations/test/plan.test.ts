@@ -265,8 +265,8 @@ describe("planStep on random graphs", () => {
 });
 
 describe("earnsCard: when a run's card goes into the routine's thread", () => {
-  /** The space's tools: `work_status` reads, `page_deploy` writes; anything else is unknown. */
-  const EFFECTS: Record<string, "read" | "write"> = { work_status: "read", page_deploy: "write" };
+  /** The space's tools: `sample_lookup` reads, `page_deploy` writes; anything else is unknown. */
+  const EFFECTS: Record<string, "read" | "write"> = { sample_lookup: "read", page_deploy: "write" };
   const gate = (n: Parameters<typeof isGate>[0]) => isGate(n, (name) => EFFECTS[name] === "read");
   const withTool = (tool: string) =>
     graph(
@@ -278,7 +278,7 @@ describe("earnsCard: when a run's card goes into the routine's thread", () => {
       ],
       [edge("t", "status"), edge("status", "go"), edge("go:true", "ask")],
     );
-  const loop = withTool("work_status");
+  const loop = withTool("sample_lookup");
   const at = (states: Record<string, NodeStatus>) => rowsOf(states);
   const NOT_NOW = { t: "succeeded", status: "succeeded", go: "succeeded", ask: "skipped" } as const;
 
@@ -303,9 +303,27 @@ describe("earnsCard: when a run's card goes into the routine's thread", () => {
     expect(earnsCard(graph([node("t", "core.manual"), node("x", "core.call_tool", {})], [edge("t", "x")]), rowsOf({ t: "succeeded", x: "running" }), null, "t", gate)).toBe(true);
   });
 
-  it("isGate: a branch, or a call of a read tool; nothing else", () => {
+  it("the core read steps are gates: a Work loop that read and branched to nothing stays quiet (#643)", () => {
+    for (const type of ["core.read_agent_runs", "core.read_agents_working", "core.read_waiting_on_owner"])
+      expect(gate(node("r", type))).toBe(true);
+    const g = graph(
+      [
+        node("t", "core.schedule"),
+        node("working", "core.read_agents_working"),
+        node("waiting", "core.read_waiting_on_owner"),
+        node("go", "core.branch"),
+        node("ask", "core.prompt_agent"),
+      ],
+      [edge("t", "working"), edge("working", "waiting"), edge("waiting", "go"), edge("go:true", "ask")],
+    );
+    const quiet = { t: "succeeded", working: "succeeded", waiting: "succeeded", go: "succeeded", ask: "skipped" } as const;
+    expect(earnsCard(g, rowsOf(quiet), "succeeded", "t", gate)).toBe(false);
+    expect(earnsCard(g, rowsOf({ ...quiet, ask: "running" }), null, "t", gate)).toBe(true);
+  });
+
+  it("isGate: a branch, a read step, or a call of a read tool; nothing else", () => {
     expect(gate(node("b", "core.branch"))).toBe(true);
-    expect(gate(node("r", "core.call_tool", { tool: "work_status" }))).toBe(true);
+    expect(gate(node("r", "core.call_tool", { tool: "sample_lookup" }))).toBe(true);
     expect(gate(node("w", "core.call_tool", { tool: "page_deploy" }))).toBe(false);
     expect(gate(node("u", "core.call_tool", { tool: "gone_tool" }))).toBe(false);
     expect(gate(node("s", "core.send_message"))).toBe(false);

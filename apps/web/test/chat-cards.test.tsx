@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
+import { OtherCard } from "../src/routes/chat/cards";
 import { Composer, STOP_GUARD_MS } from "../src/routes/chat/Composer";
+import type { CardPart } from "../src/routes/chat/run";
 import {
   box,
   composer,
@@ -35,10 +37,6 @@ const statusLine = async () => {
 };
 /** The part of the line that opens the Changes sheet: where the branch goes and its state. */
 const changes = () => screen.getByTestId("status-open");
-
-/** The page a page card is about: its thumbnail links to the page's own screen. */
-const pageName = (card: HTMLElement) =>
-  card.querySelector<HTMLAnchorElement>("a.page-thumb")!.getAttribute("href")!.split("/").pop()!;
 
 /** The Shop Assistant has a code project with somewhere to send a pull request, and helpers. */
 const shop = () => renderApp(`/chat/${threadOf(AGENT.cobuShop)}`, { spaceId: SPACE.cobu });
@@ -640,136 +638,16 @@ describe("cards in the conversation", () => {
     );
   });
 
-  it("page built: preview is one tap, publishing asks first and says who can open it", async () => {
-    const u = user();
-    const { router, server } = shop();
-    await say(u, "Build a landing page for the mugs");
-    await idle();
-    const card = await within(lastTurn()).findByTestId("page-card");
-    expect(card).toHaveTextContent(/Draft 1/);
-    expect(card).toHaveTextContent("Only you can see it until you publish it.");
-    await u.click(within(card).getByRole("button", { name: "Publish…" }));
-    const ask = await screen.findByRole("dialog", { name: /^Publish ".*"\?$/ });
-    expect(ask).toHaveTextContent("Publishing needs your OK");
-    expect(ask).toHaveTextContent("Who can open it");
-    expect(ask).toHaveTextContent("People on your network who are signed in to polvo");
-    await u.click(within(ask).getByRole("button", { name: "Publish" }));
-    // The card itself says it happened: the page's own state, its address as a link.
-    await waitFor(() =>
-      expect(within(lastTurn()).getByTestId("page-card")).toHaveAttribute("data-state", "live"),
-    );
-    const live = within(lastTurn()).getByTestId("page-card");
-    expect(live).toHaveTextContent("Live");
-    expect(within(live).getByRole("status")).toHaveTextContent(/^It's live\./);
-    const res = await server.fetch(`/api/pages/${pageName(live)}`, {
-      headers: { "x-space-id": SPACE.cobu },
-    });
-    const { page } = (await res.json()) as { page: { liveUrl: string } };
-    expect(within(live).getByTestId("page-live-link")).toHaveAttribute("href", page.liveUrl);
-    expect(within(live).queryByRole("button", { name: "Publish…" })).toBeNull();
-    await u.click(within(live).getByRole("button", { name: "Open its screen" }));
-    expect(router.state.location.pathname).toMatch(/^\/pages\//);
-  });
-
-  it("page built: a publish the agent asked for waits on the card, and is answered there", async () => {
-    const u = user();
-    const { server, queryClient } = shop();
-    await say(u, "Build a landing page for the mugs");
-    await idle();
-    const card = await within(lastTurn()).findByTestId("page-card");
-    const name = pageName(card);
-    // The agent asks to put it live (what its page_publish tool does on the server).
-    const asked = await server.fetch(`/api/pages/${name}/publish`, {
-      method: "POST",
-      headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
-      body: JSON.stringify({ version: 1 }),
-    });
-    expect(((await asked.json()) as { status: string }).status).toBe("needs_approval");
-    await queryClient.invalidateQueries();
-
-    await waitFor(() => expect(card).toHaveAttribute("data-state", "waiting"));
-    expect(card).toHaveTextContent("Waiting for your OK");
-    expect(card).toHaveTextContent(
-      /asked to put version 1 live\. Nothing changes until you say yes\./,
-    );
-    expect(within(card).queryByRole("button", { name: "Publish…" })).toBeNull();
-    await u.click(within(card).getByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(card).toHaveAttribute("data-state", "live"));
-    expect(within(card).getByTestId("page-live-link")).toBeInTheDocument();
-  });
-
-  it("page built: the card believes the page, whatever was said about it", async () => {
-    const u = user();
-    const { server, queryClient } = shop();
-    await say(u, "Build a landing page for the mugs");
-    await idle();
-    const card = await within(lastTurn()).findByTestId("page-card");
-    const name = pageName(card);
-    const call = (body: unknown) =>
-      server.fetch(`/api/pages/${name}/publish`, {
-        method: "POST",
-        headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    // Published behind the card's back (approved in another window; the agent may even have
-    // said it failed): the page is live, so the card is.
-    const { approvalId } = (await (await call({ version: 1 })).json()) as { approvalId: string };
-    await server.fetch(`/api/approvals/${approvalId}/decision`, {
-      method: "POST",
-      headers: { "x-space-id": SPACE.cobu, "content-type": "application/json" },
-      body: JSON.stringify({ decision: "approve" }),
-    });
-    await call({ version: 1, approvalId });
-    await queryClient.invalidateQueries();
-    await waitFor(() => expect(card).toHaveAttribute("data-state", "live"));
-    expect(within(card).getByTestId("page-live-link")).toBeInTheDocument();
-  });
-
-  it("handed-off work: one closed line of status, that opens to the helper's run and its own screen", async () => {
-    const u = user();
-    const { router } = shop();
-    await say(u, "Ask the stock checker what is left");
-    await idle();
-    const row = await within(lastTurn()).findByTestId("handoff-card");
-    await waitFor(() => expect(row.dataset.state).toBe("done"));
-    expect(row).toHaveTextContent(/Stock Checker|Copywriter/);
-    expect(row).toHaveTextContent("Three sources found. Two agree; one is older and less reliable.");
-    expect(row).not.toHaveTextContent("Working on it…");
-    // Closed by default: one line, no box of its own.
-    const toggle = within(row).getAllByRole("button")[0]!;
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveAccessibleName(/^(Stock Checker|Copywriter), Done: Three sources found\./);
-    expect(within(row).queryByRole("region")).toBeNull();
-    expect(row).not.toHaveClass("handoff");
-
-    await u.click(toggle);
-    const work = within(row).getByRole("region", { name: /(Stock Checker|Copywriter)'s work/ });
-    // The task first, as it was handed over, then what the helper did.
-    const [task] = await within(work).findAllByTestId("message");
-    expect(task).toHaveTextContent("Shop Assistant asked");
-    expect(task).toHaveTextContent("Find two or three solid sources on: Ask the stock checker what is left");
-    expect((await within(work).findAllByText(/Three sources found/)).length).toBeGreaterThan(0);
-    await u.click(toggle);
-    expect(within(row).queryByRole("region")).toBeNull();
-
-    await u.click(toggle);
-    await u.click(within(row).getByRole("link", { name: "Open" }));
-    expect(router.state.location.pathname).toMatch(
-      new RegExp(`^/chat/${threadOf(AGENT.cobuShop)}/work/`),
-    );
-    expect(await screen.findByText("Shop Assistant asked")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-  });
-
-  it("handed-off work that failed says so in its line", async () => {
-    const u = user();
-    shop();
-    await say(u, "Ask the stock checker for something impossible");
-    await idle();
-    const row = await within(lastTurn()).findByTestId("handoff-card");
-    await waitFor(() => expect(row.dataset.state).toBe("failed"));
-    expect(row).toHaveTextContent("Couldn't finish.");
-    expect(row).not.toHaveTextContent("Open to see why");
+  it("a page card stored before Pages were removed (#620) shows nothing, and breaks nothing", () => {
+    const old = {
+      kind: "card",
+      id: "c1",
+      seq: 1,
+      card: { kind: "page", pageName: "zine", version: 3, previewUrl: "http://127.0.0.1:4430/_p/x/" },
+      at: "2026-12-01T00:00:00.000Z",
+    } as unknown as CardPart;
+    const { container } = render(<OtherCard part={old} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("a budget stop explains itself and offers the next step", async () => {

@@ -1,6 +1,6 @@
 ---
 key: core/break-down-a-request
-version: 4
+version: 6
 name: Break down a request
 summary: Turns a big or fuzzy request into small steps in a sensible order.
 pitch: Takes "I want X" and gives back a short plan, who does each step, what can run at once, and what to do first.
@@ -48,14 +48,14 @@ Format:
 > **Start with:** the steps that wait for nothing, and why
 > **Needs your decision:** questions only the owner can answer
 
-For a plan that will run over several turns, keep it as a list with a status per step; `references/plan-format.md` has the shape. Save it to the repository's plans folder if it has one, else to your memory, and update it as steps finish.
+For a plan that will run over several turns, keep it as a list with a status per step; `references/plan-format.md` has the shape. Save it to the repository's plans folder if it has one, else to your memory, and update it as steps finish. Before you hand it back, check it with `scripts/check-plan.mjs` when you can run commands: `node scripts/check-plan.mjs <plan-file>` fails on a step number used twice, a "waits for" that names no step, a loop or an unknown status, and prints the steps that can start now. Fix every error first.
 
 Then wait. Only an agent that runs plans starts the steps, and only after a go: the owner says go, or the request already said to execute. A planner hands the plan back and stops.
 
 ## 7. Running the plan (when you lead)
 
 1. **Pause first** if a step costs more than the owner expected, would go past a cap, sends or publishes something, pushes, merges or deploys, or cannot be undone. Otherwise start without asking again.
-2. **Start every step that waits for nothing.** A short ask you need answered now: `delegate` it and wait. Separate pieces that can run side by side: `spawn` each in its own copy. Brief each one as if it knows nothing: goal, facts, file paths, limits, how to check it is done.
+2. **Start every step that waits for nothing.** `spawn` each one, a short ask too: separate pieces run side by side, each in its own copy, and `message_child` steers a child while it works. Brief each one as if it knows nothing: goal, facts, file paths, limits, how to check it is done.
 3. **Read each report as a claim.** Check it against the step's done-checks before you mark it done. Then start what was waiting on it.
 4. **A review sends a step back:** pass all the exact findings at once to whoever built it, to fix in one batch with one run of the checks after. Send the same point back at most twice; then stop and take it to whoever designed it (if the design is wrong) or to the owner (if it is a trade-off).
 5. **When it is finished, or the owner must decide something,** catch them up in a few lines (the "Catch me up" skill, if you have it).

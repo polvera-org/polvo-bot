@@ -53,7 +53,7 @@ const names = async (s: Server, what: "agents" | "skills") =>
 afterEach(() => undefined);
 
 describe("market mock: the catalog", () => {
-  it("lists the real catalog: 9 agents (the main agent first), 16 skills, 4 automations, and what plugins ship", async () => {
+  it("lists the real catalog: 9 agents (the main agent first), 20 skills, 6 automations, and what plugins ship", async () => {
     const s = server();
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
@@ -68,7 +68,7 @@ describe("market mock: the catalog", () => {
       "Pixel",
       "Sweep",
     ]);
-    expect(core.filter((e) => e.kind === "skill")).toHaveLength(17);
+    expect(core.filter((e) => e.kind === "skill")).toHaveLength(20);
     expect(core.filter((e) => e.kind === "automation")).toHaveLength(6);
     expect(all.filter((e) => !e.id.startsWith("core/")).map((e) => e.id)).toEqual([
       "agent.researcher",
@@ -177,7 +177,7 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(32);
+    expect(catalog.listings).toHaveLength(35);
     expect({ ...marketLead }).toEqual({
       entryId: catalog.lead.agent,
       blurb: catalog.lead.blurb,
@@ -275,6 +275,7 @@ describe("market mock: adding, undoing, removing", () => {
     expect(scout.body.added.map((a) => [a.name, a.alreadyHad])).toEqual([
       ["Mila", false],
       ["Research brief", false],
+      ["Financial analysis", false],
       ["Update the docs", false],
       ["Keep memory tidy", true],
     ]);
@@ -535,7 +536,7 @@ describe("market mock: updates", () => {
       installed: true,
       edited: false,
       updateAvailable: true,
-      version: "5",
+      version: "6",
     });
     expect(before.whatChanged).toMatch(/how sure/);
     const res = await call<{ copyId: string | null; entry: Entry }>(
@@ -545,7 +546,7 @@ describe("market mock: updates", () => {
       { keepCopy: true },
     );
     expect(res.body.copyId).toBeNull(); // nothing of the owner's to keep
-    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "5" });
+    expect(res.body.entry).toMatchObject({ updateAvailable: false, installedVersion: "6" });
     const agent = (
       await call<{ instructions: string; bundledVersion: string }>(
         s,
@@ -553,7 +554,7 @@ describe("market mock: updates", () => {
         `/agents/${before.installedId}`,
       )
     ).body;
-    expect(agent.bundledVersion).toBe("5");
+    expect(agent.bundledVersion).toBe("6");
     expect(agent.instructions).toMatch(/sure, probably, or unsure/);
     expect((await call(s, "POST", `/market/${enc("core/scout")}/update`, {})).status).toBe(409);
   });

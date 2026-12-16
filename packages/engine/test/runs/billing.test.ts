@@ -19,8 +19,8 @@ import { z } from "zod";
 import { priceFor, tokensCost } from "../../src/index.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
-import { handOff, startTeam } from "../delegation/support.js";
-import type { Team } from "../delegation/support.js";
+import { handOff, startTeam } from "../support/team.js";
+import type { Team } from "../support/team.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 
@@ -346,7 +346,6 @@ describe.skipIf(!reachable)("subscription billing and helpers", () => {
   it("bounds a metered helper by what the subscription lead has left of real money", async () => {
     const lead = await t.member("Lead", { harness: "sub", runCapMicrousd: 300_000 });
     const wren = await t.member("Wren");
-    await t.line(lead, wren);
     t.script(lead, [
       // The lead's own API-equivalent figure is far past its cap; it is not money.
       { emit: { kind: "cost", microusd: 2_000_000, mode: "total", estimated: false } },

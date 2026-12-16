@@ -1,7 +1,7 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
@@ -15,9 +15,10 @@ import { house } from "./glyph";
  * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
  * (the owner's review queue) was added by the orchestration plan (`web-proto`); Home (the office,
  * where the team is drawn live) heads the strip, which a phone shows in its navigation drawer.
+ * GitHub (the repositories the bot account reaches, #625) is the app's one GitHub entry.
  */
 export type PlaceId =
-  "overview" | "chats" | "review" | "automations" | "pages" | "folders" | "settings";
+  "overview" | "chats" | "review" | "automations" | "folders" | "github" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -40,8 +41,8 @@ export const PLACES: readonly Place[] = [
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
-  { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
   { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon) },
+  { id: "github", label: "GitHub", to: "/github", icon: house(GithubLogoIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
 
@@ -90,8 +91,8 @@ const SEGMENTS: Record<string, PlaceId> = {
   office: "overview",
   review: "review",
   automations: "automations",
-  pages: "pages",
   folders: "folders",
+  github: "github",
   settings: "settings",
   agents: "settings",
   skills: "settings",
@@ -128,18 +129,19 @@ const AREAS: Record<string, CallScreenArea> = {
   office: "office",
   review: "review",
   automations: "automations",
-  pages: "pages",
+  github: "github",
   skills: "skills",
   plugins: "plugins",
-  market: "market",
   settings: "settings",
 };
 
 /** The area a path belongs to, for a live call's screen report. */
 export function areaOf(pathname: string): CallScreenArea {
-  const [, first = "", , third] = clean(pathname).split("/");
+  const [, first = "", second, third] = clean(pathname).split("/");
   // An agent's Calls list lives with the call screens (`routes/call/`).
   if (first === "chats" && third === "calls") return "call";
+  // A marketplace listing lives under the Plugins page (`/plugins/catalog/*`).
+  if (first === "plugins" && second === "catalog") return "market";
   return AREAS[first] ?? "other";
 }
 
@@ -156,7 +158,7 @@ export const AREA_NAMES: Record<CallScreenArea, string> = {
   office: "Home",
   review: "Review",
   automations: "Automations",
-  pages: "Pages",
+  github: "GitHub",
   skills: "Skills",
   plugins: "Plugins",
   market: "Marketplace",

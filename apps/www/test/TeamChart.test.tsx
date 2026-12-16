@@ -46,9 +46,9 @@ describe("the chart", () => {
       "data-expression",
       "needs",
     );
-    expect(agent("pixel").querySelector(".polvo-status")).toHaveAttribute("data-tone", "working");
-    expect(agent("pixel")).toHaveTextContent("for Ori");
-    expect(agent("pixel").querySelector(".polvo-agent-character")).toHaveAttribute(
+    expect(agent("bram").querySelector(".polvo-status")).toHaveAttribute("data-tone", "working");
+    expect(agent("bram")).toHaveTextContent("for Ori");
+    expect(agent("bram").querySelector(".polvo-agent-character")).toHaveAttribute(
       "data-expression",
       "working",
     );
@@ -61,7 +61,7 @@ describe("the chart", () => {
     const busy = [...chart.querySelectorAll(".org__curve.is-busy")].map((p) =>
       p.getAttribute("data-line"),
     );
-    expect(busy.sort()).toEqual(["pixel-quill", "polvo-pixel"]);
+    expect(busy.sort()).toEqual(["bram-quill", "polvo-bram"]);
     expect(chart.querySelectorAll(".packet")).toHaveLength(2);
   });
 
@@ -95,12 +95,12 @@ describe("the chart", () => {
     const { chart } = draw("rest");
     const lit = () =>
       [...chart.querySelectorAll("[data-lit]")].map((p) => p.getAttribute("data-line")).sort();
-    fireEvent.pointerEnter(chart.querySelector('[data-agent="pixel"]')!);
-    expect(lit()).toEqual(["pixel-quill", "polvo-pixel"]);
-    fireEvent.pointerLeave(chart.querySelector('[data-agent="pixel"]')!);
+    fireEvent.pointerEnter(chart.querySelector('[data-agent="bram"]')!);
+    expect(lit()).toEqual(["bram-quill", "polvo-bram"]);
+    fireEvent.pointerLeave(chart.querySelector('[data-agent="bram"]')!);
     expect(lit()).toEqual([]);
     fireEvent.focus(chart.querySelector('[data-agent="quill"]')!);
-    expect(lit()).toEqual(["pixel-quill"]);
+    expect(lit()).toEqual(["bram-quill"]);
   });
 
   it("counts in the header exactly the octopuses the chart draws, the lead among them", () => {

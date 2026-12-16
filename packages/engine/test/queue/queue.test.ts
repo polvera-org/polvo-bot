@@ -1,10 +1,6 @@
-// The one review queue (pr-proposals design 2.9): every source in one ordered list with one shape,
-// blocking first, and one count of what waits on the owner. A child that ended with changes and
-// has no item is its lead's to merge or propose, never an entry (#517).
-import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-
+// The one review queue: every source in one ordered list with one shape, blocking first, and one
+// count of what waits on the owner. A child that ended with changes and has no item is its lead's
+// to merge, never an entry (#517).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
@@ -13,7 +9,6 @@ import {
   getLiveReviewItem,
   getOrCreateRoutineThread,
   setChildState,
-  updateWorkspace,
 } from "@polvo/db";
 
 import {
@@ -21,7 +16,6 @@ import {
   approvalSource,
   compareEntries,
   createReviewQueue,
-  proposalSource,
   reviewItemSource,
   waitingCount,
 } from "../../src/index.js";
@@ -102,6 +96,45 @@ describe("the queue's order and count", () => {
     expect(waitingCount([])).toBe(0);
   });
 
+  it("an open pull request to tick off waits for its merge, not on the owner: it is not counted (#499)", async () => {
+    const view = {
+      id: "i1",
+      kind: "pull_request" as const,
+      state: "open" as const,
+      reasons: ["pull_request"],
+      files: 0,
+      lines: 0,
+      note: null,
+      child: {
+        id: "c1",
+        threadId: "t1",
+        title: "Task 8",
+        agentId: "a1",
+        agentName: "Kid",
+        kind: "independent" as const,
+        state: "pr_open" as const,
+        branch: "agent/task-8",
+      },
+      lead: { threadId: "l1", agentId: "a0", agentName: "Lead", title: "Sprint" },
+      workspaceName: "repo",
+      prUrl: "https://github.com/acme/repo/pull/8",
+      createdAt: at(0),
+      decidedAt: null,
+    };
+    const entries = await reviewItemSource({ list: () => Promise.resolve([]) }, () =>
+      Promise.resolve([view]),
+    ).entries({} as never);
+    expect(entries).toHaveLength(1);
+    // Listed under way with its tick still there, and left out of the count.
+    expect(entries[0]).toMatchObject({
+      kind: "pr_tick",
+      state: "in_progress",
+      actions: ["done", "open"],
+    });
+    expect(entries[0]!.asks).toContain("closes by itself once its pull request is merged");
+    expect(waitingCount(entries)).toBe(0);
+  });
+
   it("a run's approval and an automation step's block; a pull request card does not", () => {
     expect(approvalBlocks({ runId: "r", origin: { kind: "owner", userId: "u" } })).toBe(true);
     expect(
@@ -127,7 +160,6 @@ describe.skipIf(!reachable)("the one review queue", () => {
     createReviewQueue([
       approvalSource(t.engine.approvals),
       reviewItemSource(t.orch.review),
-      proposalSource(t.orch.proposals, t.engine.approvals),
     ]);
   const find = async (sourceId: string) =>
     (await queue().list(t.space)).find((e) => e.sourceId === sourceId);
@@ -244,51 +276,4 @@ describe.skipIf(!reachable)("the one review queue", () => {
     expect(await find(approvalId)).toBeUndefined();
   });
 
-  it("adds no entry for an independent child with changes and a remote; a proposed pull request still shows (#517)", async () => {
-    const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
-    mkdirSync(remote, { recursive: true });
-    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
-    try {
-      const f = await family(t, { base: "branch" });
-      expect(f.child.kind).toBe("independent");
-      put(f.childDir, "feature.txt", "independent work\n");
-      const view = (await t.orch.child(t.space, f.child.id))!;
-      expect(view).toMatchObject({ state: "reported", canOpenPr: true, prUrl: null });
-      expect(view.files).toBeGreaterThan(0);
-      expect(await find(f.child.id)).toBeUndefined();
-      // Asked for (what the lead's merge_child does): its pull request proposal is the entry, from
-      // the child, on its lead's chat, not holding any run.
-      await t.orch.merge(t.space, f.child.id, { by: { userId: t.ownerId } });
-      const proposals = t.orch.proposals;
-      const [p] = await proposals.forThread(t.space, f.leadThreadId);
-      expect(await find(f.child.id)).toBeUndefined();
-      const e2 = (await find(p!.id))!;
-      expect(e2).toMatchObject({
-        id: `proposal:${p!.id}`,
-        kind: "proposal",
-        from: { kind: "child", threadId: f.child.childThreadId, label: f.child.title },
-        link: `/chat/${f.leadThreadId}`,
-        actions: ["approve", "reject", "open"],
-        blocking: false,
-        state: "waiting",
-      });
-      // The owner asked for it, but its text is the child's writeup: an agent's, unverified.
-      expect(e2.details).toContainEqual({
-        label: "Proposed by",
-        value: expect.stringMatching(/^Written by .+\. Unverified\.$/),
-      });
-      expect(waitingCount(await queue().list(t.space))).toBeGreaterThan(0);
-      await proposals.decide(t.space, p!.id, { decision: "reject", by: { userId: t.ownerId } });
-      expect(await find(p!.id)).toBeUndefined();
-      // Back to waiting on its lead: still nothing for the owner.
-      await until(
-        async () => (await t.orch.child(t.space, f.child.id))?.state === "reported",
-        "the child to wait again",
-      );
-      expect(await find(f.child.id)).toBeUndefined();
-    } finally {
-      await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
-    }
-  });
 });

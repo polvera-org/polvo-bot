@@ -175,3 +175,41 @@ export async function readMemoryIndex(
     totalBytes: complete ? buf.length : Math.max(st.size, buf.length),
   };
 }
+
+/** Where `readMemoryIndex` cuts a file that goes on past what loads (`memoryIndexCut`). */
+export interface MemoryIndexCut {
+  /** Whole lines that load: 0 when the first line is longer than the byte cap. */
+  loadedLines: number;
+  loadedBytes: number;
+  /** Which cap cut it: the line cap, or the byte cap (cut back to a whole line). */
+  by: "lines" | "bytes";
+  /** Lines in the whole file, or null when `head` is not all of it. */
+  totalLines: number | null;
+  totalBytes: number;
+}
+
+/**
+ * The cut `readMemoryIndex` makes, for a caller that already holds the file's head: pure, no read.
+ * `head` is the file's first bytes (all of them, or at least `maxBytes + 1`), `totalBytes` its
+ * size. Null when the whole file loads.
+ */
+export function memoryIndexCut(
+  head: Buffer,
+  totalBytes: number,
+  maxLines = MEMORY_INDEX_MAX_LINES,
+  maxBytes = MEMORY_INDEX_MAX_BYTES,
+): MemoryIndexCut | null {
+  const complete = head.length >= totalBytes;
+  const cut = cutAt(head, complete, maxLines, maxBytes);
+  if (complete && cut === head.length) return null;
+  // Whole lines only: one line longer than `maxBytes` loads cut inside it, which is no whole line.
+  let loadedLines = 0;
+  for (let i = head.indexOf(10); i !== -1 && i < cut; i = head.indexOf(10, i + 1)) loadedLines++;
+  return {
+    loadedLines,
+    loadedBytes: cut,
+    by: loadedLines >= maxLines && head[cut - 1] === 10 ? "lines" : "bytes",
+    totalLines: complete ? countLines(head) : null,
+    totalBytes: Math.max(totalBytes, head.length),
+  };
+}

@@ -7,7 +7,6 @@ import path from "node:path";
 
 import { isEngineError } from "@polvo/engine";
 import type { CommandResult, ThreadPick } from "@polvo/engine";
-import { openReadSafe } from "@polvo/pages";
 import {
   ensureCurrentSegment,
   getAgent,
@@ -42,6 +41,7 @@ import { attachmentUrlFor, loadAgentThreads, loadThread, loadThreads, loadTransc
 import { messageDto, runDto } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
+import { openReadSafe } from "./open-read-safe.js";
 
 const idParam = z.object({ id: z.uuid() });
 const EXT_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
@@ -136,8 +136,7 @@ function commandOutcome(r: CommandResult): void {
 /**
  * Where an attachment uploaded to this thread lives: `.polvo/attachments/<id>/<file>` in a
  * segment's checkout, opened read-only. The checkout is agent-writable, so a symbolic link
- * anywhere on the way (or the file itself) is refused, as `@polvo/pages` opens deploys. The caller
- * closes `fh`.
+ * anywhere on the way (or the file itself) is refused (`openReadSafe`). The caller closes `fh`.
  */
 async function findAttachment(
   checkouts: (string | null)[],

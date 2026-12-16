@@ -35,6 +35,7 @@ import {
   SHARED_DIR,
   type ReadIndexInput,
 } from "./memory-index.js";
+import { readMemoryLog, type ReadLogInput } from "./memory-log.js";
 import { assertSlug, isInside, literal, realDir } from "./paths.js";
 import { git, util, type RunAs } from "./proc.js";
 import type { SnapshotOps } from "./snapshot.js";
@@ -292,9 +293,16 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
     readMemoryIndex: (o: ReadIndexInput) => readMemoryIndex(core, o),
 
     /**
-     * Read-only access to named memory folders (an agent's own, the space's shared one), for a
-     * voice call's talker: `listMemoryFiles`, `readMemoryFile`, `searchMemoryFiles`. Every path
-     * rule is in memory-files.ts.
+     * The last lines of an agent's daily memory log (`log/YYYY-MM-DD.md`), newest day filled from
+     * the days before, oldest first, each with its day; read as the run user. See memory-log.ts.
+     */
+    readMemoryLog: (o: ReadLogInput) => readMemoryLog(core, o),
+
+    /**
+     * Access to named memory folders (an agent's own, the space's shared one): `listMemoryFiles`,
+     * `readMemoryFile`, `searchMemoryFiles` for a voice call's talker and the Folders tab, and
+     * `writeMemoryFile`, `deleteMemoryPath` for the Folders tab's owner. Every path rule is in
+     * memory-files.ts.
      */
     ...createMemoryFiles(core),
   };

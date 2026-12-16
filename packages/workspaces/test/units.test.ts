@@ -30,6 +30,7 @@ import {
   foldName,
   hasGitSegment,
   isGitName,
+  isSensitiveDir,
   isSensitivePath,
   makeSlug,
   parseGithubRemote,
@@ -149,6 +150,13 @@ describe("pure helpers", () => {
     }
     expect(isSensitivePath(".gitignore")).toBe(false);
     expect(isSensitivePath(".github/x.yml")).toBe(false);
+    // a folder: the sensitive folder itself, anything under it, or a secret-looking name
+    for (const p of ["/home/p/.ssh", "/home/p/.SSH.", "/home/p/.gnupg/private", "/home/p/.aws", "/x/.env.d", "/x/credentials", "/x/credentials/sub"]) {
+      expect(isSensitiveDir(p), p).toBe(true);
+    }
+    for (const p of ["/", "/home/p", "/home/p/.config", "/home/p/work/ssh", "/home/p/aws-notes"]) {
+      expect(isSensitiveDir(p), p).toBe(false);
+    }
     expect(foldName("Caf\u0065\u0301. ")).toBe(foldName("Caf\u00e9"));
     expect(isGitName(".GIT ")).toBe(true);
     expect(isGitName("git")).toBe(false);

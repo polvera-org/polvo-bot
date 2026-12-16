@@ -5,7 +5,7 @@ import type { FakeHarness } from "@polvo/kernel/testing";
 import { getRun, getSession } from "@polvo/db";
 import { z } from "zod";
 
-import type { PullRequestProposals, RunScope } from "../../src/index.js";
+import type { RunScope } from "../../src/index.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -16,8 +16,8 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 
 const SECRET = "glpat-Zk39dLq81mPx04TvB7nR";
 
-// What `src/delegation/` will plug in, reduced to its skeleton: a host tool that starts a child
-// run under the calling run and answers with what the child said.
+// A product extension reduced to its skeleton: a host tool that starts a child run under the
+// calling run and answers with what the child said.
 describe.skipIf(!reachable)("the extension point", () => {
   let db: TestDb;
   let t: TestEngine;
@@ -45,13 +45,13 @@ describe.skipIf(!reachable)("the extension point", () => {
       ],
     });
     t.engine.extend({
-      name: "test-delegation",
+      name: "test-hand-off",
       hostTools: [
         {
-          name: "delegate",
+          name: "test_hand_off",
           description: "Hands a task to another agent.",
           input: z.object({ agentId: z.string(), task: z.string() }),
-          summarize: (i) => `Delegate: ${(i as { task: string }).task}`,
+          summarize: (i) => `Hand off: ${(i as { task: string }).task}`,
           available: (scope: RunScope) => scope.depth === 0,
           async call(raw, { scope }) {
             const input = raw as { agentId: string; task: string };
@@ -67,7 +67,7 @@ describe.skipIf(!reachable)("the extension point", () => {
               {
                 parent: scope,
                 grants: {
-                  tools: scope.grants.tools.filter((n) => n !== "delegate"),
+                  tools: scope.grants.tools.filter((n) => n !== "test_hand_off"),
                   credentials: [],
                 },
               },
@@ -92,8 +92,8 @@ describe.skipIf(!reachable)("the extension point", () => {
   });
 
   it("refuses a second extension of the same name and the proxy's own tool names", () => {
-    expect(() => t.engine.extend({ name: "test-delegation" })).toThrow();
-    for (const name of ["wait", "permission", "delegate"])
+    expect(() => t.engine.extend({ name: "test-hand-off" })).toThrow();
+    for (const name of ["wait", "permission", "test_hand_off"])
       expect(() =>
         t.engine.extend({
           name: `other-${name}`,
@@ -109,26 +109,11 @@ describe.skipIf(!reachable)("the extension point", () => {
       ).toThrow();
   });
 
-  it("takes one provider of pull request proposals: a second one throws at extend", () => {
-    const never = () => Promise.reject(new Error("not called in this test"));
-    const pullRequests: PullRequestProposals = {
-      refuse: never,
-      propose: never,
-      approveFromCard: never,
-    };
-    t.engine.extend({ name: "test-proposals", pullRequests });
-    expect(() => t.engine.extend({ name: "other-proposals", pullRequests })).toThrow(
-      'pull request proposals are already provided by "test-proposals"',
-    );
-    // Refused whole: the name is still free for an extension without them.
-    expect(() => t.engine.extend({ name: "other-proposals" })).not.toThrow();
-  });
-
   it("serves a host tool through the proxy, and a child run rolls its cost up to its parent", async () => {
     const lead = await t.agent({ name: "Lead", allowedTools: ["test_read"] });
     const helper = await t.agent({ name: "Helper", allowedTools: ["test_read"] });
     const ref = await t.engine.threads.open(t.space, lead.id);
-    fake.script(fakeScripts.delegation(helper.id, "count the files", "The helper counted."));
+    fake.script(fakeScripts.appTool("test_hand_off", { agentId: helper.id, task: "count the files" }, "The helper counted."));
     fake.script(fakeScripts.reply("12 files", { costMicrousd: 40_000 }));
     const sent = await t.engine.threads.send(t.space, ref.threadId, {
       text: "go",
@@ -138,7 +123,7 @@ describe.skipIf(!reachable)("the extension point", () => {
     expect((await t.done(sent.runId)).state).toBe("succeeded");
 
     const parentReq = fake.runs.find((r) => r.runId === sent.runId)!;
-    expect(parentReq.mcp!.tools.sort()).toEqual(["delegate", "test_read", "wait"]);
+    expect(parentReq.mcp!.tools.sort()).toEqual(["test_hand_off", "test_read", "wait"]);
     expect(fake.toolResults.at(-1)).toMatchObject({
       ok: true,
       payload: { state: "succeeded", summary: "12 files" },
@@ -172,8 +157,8 @@ describe.skipIf(!reachable)("the extension point", () => {
       parent.costMicrousd + parent.toolCostMicrousd + 40_000,
     );
     expect(events.find((e) => e.type === "tool.started")).toMatchObject({
-      name: "delegate",
-      summary: "Delegate: count the files",
+      name: "test_hand_off",
+      summary: "Hand off: count the files",
       kind: "app",
     });
     assertRunLog(await t.events(child.id));
@@ -184,7 +169,7 @@ describe.skipIf(!reachable)("the extension point", () => {
   it("turns a throwing host tool into an error the agent can read, without the secret", async () => {
     const lead = await t.agent({ name: "Lead 2" });
     const ref = await t.engine.threads.open(t.space, lead.id);
-    fake.script(fakeScripts.delegation(lead.id, "explode"));
+    fake.script(fakeScripts.appTool("test_hand_off", { agentId: lead.id, task: "explode" }));
     const sent = await t.engine.threads.send(t.space, ref.threadId, {
       text: "go",
       origin: owner(t.ownerId),
@@ -197,7 +182,7 @@ describe.skipIf(!reachable)("the extension point", () => {
     const events = await t.events(sent.runId);
     expect(JSON.stringify([result.response, events])).not.toContain(SECRET);
     expect(events.find((e) => e.type === "tool.finished")).toMatchObject({
-      name: "delegate",
+      name: "test_hand_off",
       ok: false,
     });
   });

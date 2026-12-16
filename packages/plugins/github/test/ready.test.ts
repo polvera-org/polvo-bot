@@ -5,7 +5,6 @@
 import { getGhPr, insertGhRun, saveGhChecks, seeGhPr, setGhPrCi, type GhRun } from "@polvo/db/github";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { commandsHash } from "../src/checks.js";
 import { CI_NONE_GRACE_MS } from "../src/ci.js";
 import { cleanReviewOf, sayReady } from "../src/ready.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
@@ -163,11 +162,10 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
   // github-loop §4.1: red in Polvo's sandbox while CI is green there is the sandbox's failure.
   it("a check that fails only in the sandbox, with CI green, does not hold it back and is named so", async () => {
     const review = await setup([{ id: 1, head_sha: HEAD, status: "completed", conclusion: "success" }]);
-    const commands = ["pnpm test"];
     await saveGhChecks(w.space, {
         fullName: REPO,
         headSha: HEAD,
-        commandsHash: commandsHash(commands),
+        commandsHash: "0".repeat(64),
         results: [
           { command: "pnpm install", status: "passed" },
           { command: "pnpm test", status: "failed" },
@@ -182,7 +180,7 @@ describe.skipIf(!available)("ready: GitHub CI gates it", () => {
     await saveGhChecks(w.space, {
         fullName: REPO,
         headSha: HEAD,
-        commandsHash: commandsHash(["pnpm test"]),
+        commandsHash: "0".repeat(64),
         results: [
           { command: "pnpm install", status: "passed" },
           { command: "pnpm test", status: "failed" },

@@ -555,16 +555,6 @@ describe("an edit's details", () => {
   });
 });
 
-describe("inside a helper's line", () => {
-  it("its turns drop their face: the helper's face is already on its line", () => {
-    const chat = css("../src/routes/chat/chat.css");
-    expect(/\.helper-row__work \.turn__face\s*\{([^}]*)\}/.exec(chat)?.[1]).toMatch(/display:\s*none/);
-    expect(/\.helper-row__work \.turn\s*\{([^}]*)\}/.exec(chat)?.[1]).toMatch(
-      /grid-template-columns:\s*minmax\(0, 1fr\)/,
-    );
-  });
-});
-
 describe("the receipt at a finished turn's foot", () => {
   it("says how long it worked next to the time, and opens what it took", () => {
     const view: RunView = {

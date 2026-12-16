@@ -257,7 +257,7 @@ export function githubQueueEntries(
       from: { kind: "automation", threadId: null, agentId: null, label: AUTOMATION },
       actions: kind === "question" ? ["answer", "open"] : again ? ["open"] : retry ? ["retry", "dismiss", "open"] : ["dismiss", "open"],
       ...(retry ? { retry: { owner, repo: name, number } } : {}),
-      link: "/settings/github",
+      link: "/github",
       blocking: false,
       since: new Date(now.getTime() - minutesAgo * 60_000).toISOString(),
       expiresAt: null,

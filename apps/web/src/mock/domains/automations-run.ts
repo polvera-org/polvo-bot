@@ -103,24 +103,9 @@ function agentAnswer(agentName: string, prompt: string): string {
   return `${agentName} here. Done: ${cut(prompt.replace(/\s+/g, " "), 90)}`;
 }
 
-function toolOutput(tool: string, input: Record<string, unknown>, runId: string): unknown {
-  if (tool === "page_publish") {
-    const name = typeof input.name === "string" && input.name ? input.name : "page";
-    return { name, version: 4, liveUrl: `https://pages.polvo.local/${name}` };
-  }
-  if (tool === "page_list")
-    return {
-      pages: [
-        {
-          name: "zine",
-          title: "The zine",
-          status: "live",
-          liveVersion: 3,
-          latestVersion: 4,
-          liveUrl: "https://pages.polvo.local/zine",
-        },
-      ],
-    };
+function toolOutput(tool: string, runId: string): unknown {
+  if (tool === "research_read")
+    return { url: "https://example.com/zine", status: "ok", title: "How a model reads a prompt", publishedAt: null, text: "…" };
   if (tool.startsWith("research_")) {
     const stage = tool.slice("research_".length);
     return {
@@ -133,8 +118,7 @@ function toolOutput(tool: string, input: Record<string, unknown>, runId: string)
 
 function toolSummary(tool: string, output: unknown): string {
   const o = (output ?? {}) as Record<string, unknown>;
-  if (tool === "page_publish") return `Live at ${String(o.liveUrl)}`;
-  if (tool === "page_list") return "1 page";
+  if (tool === "research_read") return `Read “${String(o.title)}”`;
   if (tool.startsWith("research_")) {
     const n = Object.values((o.counts ?? {}) as Record<string, number>)[0] ?? 0;
     return tool === "research_score" ? `${n} kept` : `${n} stories`;
@@ -428,13 +412,7 @@ function perform(
     }
     case "core.call_tool": {
       const tool = String(c.tool);
-      const input = Object.fromEntries(
-        Object.entries((c.input ?? {}) as Record<string, unknown>).map(([k, v]) => [
-          k,
-          typeof v === "string" ? text(v) : v,
-        ]),
-      );
-      const output = toolOutput(tool, input, runId);
+      const output = toolOutput(tool, runId);
       done({ output, summary: toolSummary(tool, output) }, TAKES["core.call_tool"]!);
       return;
     }
@@ -467,7 +445,7 @@ function perform(
     default: {
       if (node.type.startsWith("research.")) {
         const tool = node.type.replace(".", "_");
-        const output = toolOutput(tool, {}, runId);
+        const output = toolOutput(tool, runId);
         done({ output, summary: toolSummary(tool, output) }, 1200);
         return;
       }

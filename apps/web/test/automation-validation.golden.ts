@@ -743,7 +743,7 @@ export const validationGolden: {
             id: "pub",
             type: "core.call_tool",
             config: {
-              tool: "page_publish",
+              tool: "slack_post",
               input: {},
             },
             position: {
@@ -781,8 +781,15 @@ export const validationGolden: {
           severity: "error",
           code: "invalid_config",
           nodeId: "pub",
-          field: "input.name",
-          message: '"Call a tool": The tool "Publish page" needs a value for "name".',
+          field: "input.place",
+          message: '"Call a tool": The tool "Post to Slack" needs a value for "place".',
+        },
+        {
+          severity: "error",
+          code: "invalid_config",
+          nodeId: "pub",
+          field: "input.text",
+          message: '"Call a tool": The tool "Post to Slack" needs a value for "text".',
         },
         {
           severity: "error",
@@ -1211,36 +1218,102 @@ export const validationGolden: {
             },
           },
           {
-            id: "status",
-            type: "core.call_tool",
-            label: "Read the work status",
-            config: {
-              tool: "work_status",
-              input: {
-                dailyChildCap: 8,
-                awaitingOwnerCap: 6,
-                fromHour: 6,
-                toHour: 22,
-                requireGoals: true,
-                requireLead: true,
-              },
-            },
+            id: "working",
+            type: "core.read_agents_working",
+            label: "Who is working now",
+            config: {},
             position: {
               x: 240,
               y: 0,
             },
           },
           {
-            id: "go",
+            id: "runs",
+            type: "core.read_agent_runs",
+            label: "Today's agent runs",
+            config: {},
+            position: {
+              x: 480,
+              y: 0,
+            },
+          },
+          {
+            id: "waiting",
+            type: "core.read_waiting_on_owner",
+            label: "What waits on you",
+            config: {},
+            position: {
+              x: 720,
+              y: 0,
+            },
+          },
+          {
+            id: "idle",
             type: "core.branch",
-            label: "Free to start work?",
+            label: "Nobody working?",
             config: {
-              left: "{{nodes.status.output.go}}",
+              left: "{{nodes.working.output.idle}}",
               op: "eq",
               right: "true",
             },
             position: {
-              x: 480,
+              x: 960,
+              y: 0,
+            },
+          },
+          {
+            id: "from",
+            type: "core.branch",
+            label: "06:00 or later?",
+            config: {
+              left: "{{nodes.runs.output.localHour}}",
+              op: "gt",
+              right: "5",
+            },
+            position: {
+              x: 1200,
+              y: 0,
+            },
+          },
+          {
+            id: "until",
+            type: "core.branch",
+            label: "Before 22:00?",
+            config: {
+              left: "{{nodes.runs.output.localHour}}",
+              op: "lt",
+              right: "22",
+            },
+            position: {
+              x: 1440,
+              y: 0,
+            },
+          },
+          {
+            id: "cap",
+            type: "core.branch",
+            label: "Fewer than 8 children today?",
+            config: {
+              left: "{{nodes.runs.output.childrenStarted}}",
+              op: "lt",
+              right: "8",
+            },
+            position: {
+              x: 1680,
+              y: 0,
+            },
+          },
+          {
+            id: "owner",
+            type: "core.branch",
+            label: "Fewer than 6 waiting on you?",
+            config: {
+              left: "{{nodes.waiting.output.count}}",
+              op: "lt",
+              right: "6",
+            },
+            position: {
+              x: 1920,
               y: 0,
             },
           },
@@ -1253,7 +1326,7 @@ export const validationGolden: {
               thread: "agent",
               notify: false,
               prompt:
-                'Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the "Run the work loop" skill. Gate: dailyChildCap 8, awaitingOwnerCap 6, fromHour 6, toHour 22, requireGoals true, requireLead true; before you claim, call `work_status` again with these inputs, and start nothing if it says no or fails. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today\'s ledger. Answer in at most 5 lines; a round that starts nothing answers in one.',
+                "Work loop, {{now}} (today is {{nodes.runs.output.localDate}}). Follow the \"Run the work loop\" skill. Your goals and settings are in `work-loop.md` in the shared memory folder; with no goals there, start nothing and answer in one line. This routine's limits: it wakes you only from 06:00 to 22:00, when nobody is working, while fewer than 8 children started today and fewer than 6 things wait on the owner. Children started today: {{nodes.runs.output.childrenStarted}} of 8; start no more than the rest this round, specs included. Waiting on the owner: {{nodes.waiting.output.count}}. Stuck children: {{nodes.working.output.childrenStuck}}. Tend stuck children first. Write today's ledger. Answer in at most 5 lines; a round that starts nothing answers in one.",
             },
             policy: {
               retries: 0,
@@ -1261,7 +1334,7 @@ export const validationGolden: {
               timeoutMs: 3600000,
             },
             position: {
-              x: 720,
+              x: 2160,
               y: 0,
             },
           },
@@ -1270,16 +1343,50 @@ export const validationGolden: {
           {
             id: "e1",
             source: "when",
-            target: "status",
+            target: "working",
           },
           {
             id: "e2",
-            source: "status",
-            target: "go",
+            source: "working",
+            target: "runs",
           },
           {
             id: "e3",
-            source: "go",
+            source: "runs",
+            target: "waiting",
+          },
+          {
+            id: "e4",
+            source: "waiting",
+            target: "idle",
+          },
+          {
+            id: "e5",
+            source: "idle",
+            sourcePort: "true",
+            target: "from",
+          },
+          {
+            id: "e6",
+            source: "from",
+            sourcePort: "true",
+            target: "until",
+          },
+          {
+            id: "e7",
+            source: "until",
+            sourcePort: "true",
+            target: "cap",
+          },
+          {
+            id: "e8",
+            source: "cap",
+            sourcePort: "true",
+            target: "owner",
+          },
+          {
+            id: "e9",
+            source: "owner",
             sourcePort: "true",
             target: "loop",
           },
@@ -1303,15 +1410,32 @@ export const validationGolden: {
             },
           },
           {
-            id: "status",
-            type: "core.call_tool",
-            label: "Read the work status",
-            config: {
-              tool: "work_status",
-              input: {},
-            },
+            id: "working",
+            type: "core.read_agents_working",
+            label: "Who is working now",
+            config: {},
             position: {
               x: 240,
+              y: 0,
+            },
+          },
+          {
+            id: "runs",
+            type: "core.read_agent_runs",
+            label: "Today's agent runs",
+            config: {},
+            position: {
+              x: 480,
+              y: 0,
+            },
+          },
+          {
+            id: "waiting",
+            type: "core.read_waiting_on_owner",
+            label: "What waits on you",
+            config: {},
+            position: {
+              x: 720,
               y: 0,
             },
           },
@@ -1324,7 +1448,7 @@ export const validationGolden: {
               thread: "agent",
               notify: true,
               prompt:
-                "Morning brief, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Work status: {{nodes.status.output.why}} Working: {{nodes.status.output.childrenWorking}}, stuck: {{nodes.status.output.childrenStuck}}, waiting on me: {{nodes.status.output.awaitingOwner}}. Goals: {{nodes.status.output.goals}}. Read today's and yesterday's ledger and the board. Start nothing in this turn.",
+                "Morning brief, {{now}} (today is {{nodes.runs.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Your goals and settings are in `work-loop.md` in the shared memory folder; with no goals there, open by offering to set them. Working now: {{nodes.working.output.runsActive}} runs, {{nodes.working.output.childrenWorking}} children; stuck: {{nodes.working.output.childrenStuck}}; children started today: {{nodes.runs.output.childrenStarted}}; waiting on me: {{nodes.waiting.output.count}}. Read today's and yesterday's ledger and the board. Start nothing in this turn.",
             },
             policy: {
               retries: 0,
@@ -1332,7 +1456,7 @@ export const validationGolden: {
               timeoutMs: 7200000,
             },
             position: {
-              x: 480,
+              x: 960,
               y: 0,
             },
           },
@@ -1341,11 +1465,21 @@ export const validationGolden: {
           {
             id: "e1",
             source: "when",
-            target: "status",
+            target: "working",
           },
           {
             id: "e2",
-            source: "status",
+            source: "working",
+            target: "runs",
+          },
+          {
+            id: "e3",
+            source: "runs",
+            target: "waiting",
+          },
+          {
+            id: "e4",
+            source: "waiting",
             target: "brief",
           },
         ],

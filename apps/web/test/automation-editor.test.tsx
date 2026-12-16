@@ -208,16 +208,16 @@ describe("automation editor: settings from the schema", () => {
     const { server } = renderApp(`/automations/${ZINE}/edit`, { ...polvera, viewport: "phone" });
     await user.click(await screen.findByRole("button", { name: /^Send me a message\./ }));
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-    expect(field.value).toBe("The zine is live: ⟨The page's address⟩");
+    expect(field.value).toBe("The zine's source: ⟨The title from “Read the article”⟩");
 
     field.setSelectionRange(field.value.length, field.value.length);
     await user.click(screen.getByRole("button", { name: "Insert a result into Message" }));
     await user.click(await screen.findByRole("button", { name: "Zine Editor's answer" }));
-    expect(field.value).toBe("The zine is live: ⟨The page's address⟩ ⟨Zine Editor's answer⟩");
+    expect(field.value).toBe("The zine's source: ⟨The title from “Read the article”⟩ ⟨Zine Editor's answer⟩");
 
     // One Backspace takes the whole chip.
     await user.type(field, "{Backspace}");
-    expect(field.value).toBe("The zine is live: ⟨The page's address⟩ ");
+    expect(field.value).toBe("The zine's source: ⟨The title from “Read the article”⟩ ");
     await user.click(screen.getByRole("button", { name: "Insert a result into Message" }));
     await user.click(await screen.findByRole("button", { name: "Zine Editor's answer" }));
 
@@ -227,7 +227,7 @@ describe("automation editor: settings from the schema", () => {
       expect(
         (await fetchAutomation(server, ZINE)).nodes.find((n) => n.id === "tell")!.config,
       ).toEqual({
-        text: "The zine is live: {{nodes.publish.output.liveUrl}} {{nodes.build.output.text}}",
+        text: "The zine's source: {{nodes.publish.output.title}} {{nodes.build.output.text}}",
       }),
     );
   });
@@ -518,32 +518,32 @@ describe("automation editor: problems, saving and switching on", () => {
     expect(
       screen.getByText("You can save now. It switches on once these are fixed."),
     ).toBeInTheDocument();
-    expect(card("Publish a page")).toHaveAccessibleName(/1 thing to fix/);
+    expect(card("Read the article")).toHaveAccessibleName(/1 thing to fix/);
     expect(card("Send me a message")).not.toHaveAccessibleName(/to fix/);
 
-    // The step that publishes says it asks first.
-    expect(within(card("Publish a page")).getByText("Asks you first")).toBeInTheDocument();
+    // A step that only reads asks nobody.
+    expect(within(card("Read the article")).queryByText("Asks you first")).toBeNull();
 
     // Saving with a problem works while it is off.
     const name = screen.getByRole("textbox", { name: "Automation name" });
     await user.clear(name);
-    await user.type(name, "Publish the zine");
+    await user.type(name, "Check the zine");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(async () =>
-      expect((await fetchAutomation(server, ZINE)).name).toBe("Publish the zine"),
+      expect((await fetchAutomation(server, ZINE)).name).toBe("Check the zine"),
     );
 
     // Switching on is refused, with what to fix and where.
     await user.click(screen.getByRole("switch", { name: "On" }));
     const dialog = await screen.findByRole("dialog", { name: "It can't switch on yet" });
-    expect(within(dialog).getByText(/needs a value for "name"/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/needs a value for "url"/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Show me" }));
-    const field = await screen.findByRole("textbox", { name: "Name" });
-    expect(field).toHaveAccessibleDescription(/needs a value for "name"/);
+    const field = await screen.findByRole("textbox", { name: /^url$/i });
+    expect(field).toHaveAccessibleDescription(/needs a value for "url"/);
     expect((await fetchAutomation(server, ZINE)).enabled).toBe(false);
 
     // Fixed: it can be switched on.
-    await user.type(field, "zine");
+    await user.type(field, "https://example.com/zine");
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Ready to switch on")).toBeInTheDocument();
     await user.click(screen.getByRole("switch", { name: "On" }));
@@ -606,11 +606,11 @@ describe("automation editor: the flow on a wide screen", () => {
 });
 
 describe("automation editor: ready-made ones that are set up per repository", () => {
-  it("the row points to the GitHub settings and the install is refused in words", async () => {
+  it("the row points to the GitHub place and the install is refused in words", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp("/automations/new", { ...polvera, viewport: "phone" });
     const row = await screen.findByRole("link", { name: /Review and fix issues/i });
-    expect(row).toHaveAttribute("href", "/settings/github");
+    expect(row).toHaveAttribute("href", "/github");
 
     const res = await server.fetch("/api/automations/bundled/install", {
       method: "POST",
@@ -621,6 +621,6 @@ describe("automation editor: ready-made ones that are set up per repository", ()
     expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/set up per repository/);
 
     await user.click(row);
-    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/github"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/github"));
   });
 });

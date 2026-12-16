@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
-  applyGithubRepoPatch,
-  githubAutomationParams,
   githubConnectInput,
   GITHUB_DEFAULT_CAPS,
   GITHUB_MAX_CAPS,
@@ -13,15 +11,12 @@ import {
   GITHUB_FINDING_CATEGORIES,
   githubFindingsSchema,
   githubFixBranch,
-  githubFixCheckoutBranch,
   githubFixNodeConfig,
-  githubSyncBranch,
   GITHUB_FIX_BRANCH_RE,
   githubFullName,
   githubPullRequestPayload,
   githubPullRequestTriggerConfig,
-  githubRepoPatch,
-  githubRepoSettingsDefaults,
+  githubRepoSchema,
   githubReviewNodeConfig,
   GITHUB_SUGGESTED_DIFF_LINES,
   githubRunSchema,
@@ -29,9 +24,6 @@ import {
   queueEntrySchema,
   waitsOnOwner,
   GITHUB_TOKEN_FORMAT_MESSAGE,
-  githubRepoSettingsSchema,
-  paramsOf,
-  presetOf,
   type GithubRunDto,
 } from "../src/index.js";
 
@@ -78,19 +70,14 @@ describe("github names", () => {
     expect(githubFullName.safeParse("a/b/c").success).toBe(false);
   });
 
-  it("the fix branch is polvo/ on GitHub and agent/ in the checkout; both, and the old name, are polvo's", () => {
+  it("the fix branch is polvo/ on GitHub; it, and the old agent/ name, are polvo's", () => {
     const b = githubFixBranch(42, SHA.toUpperCase());
     expect(b).toBe("polvo/fix-42-0123456789ab");
     expect(/^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b)).toBe(true);
-    const local = githubFixCheckoutBranch(42, SHA.toUpperCase());
-    expect(local).toBe("agent/fix-42-0123456789ab");
-    // The local branch passes the workspace guard's shape.
-    expect(/^agent\/[a-z0-9]+(-[a-z0-9]+)*$/.test(local)).toBe(true);
     // Fix PRs opened before the rename (`agent/fix-…`) are still recognised as polvo's own.
-    for (const name of [b, local]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
-    // A base sync's merge branch into a held head (#414) is polvo's own too.
-    expect(githubSyncBranch(414)).toBe("polvo/sync_414");
-    expect(GITHUB_FIX_BRANCH_RE.test(githubSyncBranch(414))).toBe(true);
+    for (const name of [b, "agent/fix-42-0123456789ab"]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
+    // A base sync's merge branch into a held head (#414), opened before #623, is polvo's own too.
+    expect(GITHUB_FIX_BRANCH_RE.test("polvo/sync_414")).toBe(true);
     // A chat or proposal titled "Sync" (or "Sync 2") publishes `polvo/sync`, then `polvo/sync-2`…:
     // those are a person's pull requests, reviewed and fixed like any other.
     for (const name of [
@@ -110,117 +97,35 @@ describe("github names", () => {
   });
 });
 
-describe("github repo switches", () => {
-  it("auto fix needs auto review", () => {
-    expect(githubRepoPatch.safeParse({ autoFix: true, autoReview: false }).success).toBe(false);
-    expect(githubRepoPatch.safeParse({}).success).toBe(false);
-    const on = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, autoFix: true });
-    expect(on).toMatchObject({ autoReview: true, autoFix: true, harness: "claude" });
-    expect(presetOf(on)).toBe("review_fix");
-    const off = applyGithubRepoPatch(on, { autoReview: false });
-    expect(off.autoFix).toBe(false);
-    expect(presetOf(off)).toBe("none");
+describe("github repos (#622: a token and a repo list, no switches)", () => {
+  const repo = {
+    fullName: "a/b",
+    private: false,
+    defaultBranch: "main",
+    canPush: true,
+    archived: false,
+    paused: false,
+    automations: [{ automationId: ID, name: "Label docs PRs", href: `/automations/${ID}` }],
+    workspaceId: null,
+    lastPoll: null,
+    nextPollAt: null,
+  };
+
+  it("a repo carries its pause and the owner's automations that watch it, nothing to switch", () => {
+    const parsed = githubRepoSchema.parse(repo);
+    expect(parsed).toEqual(repo);
+    expect(parsed).not.toHaveProperty("view");
+    expect(parsed).not.toHaveProperty("settings");
+    expect(parsed).not.toHaveProperty("automation");
+    expect(githubRepoSchema.safeParse({ ...repo, paused: undefined }).success).toBe(false);
   });
 
-  it("defaults: 20 reviews and 5 fixes a day, claude; params carry them", () => {
-    expect(githubRepoSettingsDefaults).toMatchObject({ reviewsPerDay: 20, fixesPerDay: 5, harness: "claude" });
-    // Any harness id the kernel would register; which one may run on GitHub is the server's call.
-    expect(githubRepoPatch.safeParse({ harness: "codex" }).success).toBe(true);
-    for (const bad of ["", "x", "Codex", "codex acp", "-codex", "a".repeat(32), "../claude"])
-      expect(githubRepoPatch.safeParse({ harness: bad }).success).toBe(false);
-    expect(paramsOf("a/b", githubRepoSettingsDefaults)).toEqual({
-      repo: "a/b",
-      harness: "claude",
-      reviewsPerDay: 20,
-      fixesPerDay: 5,
-      checks: [],
-      answerers: [],
-      landFixes: "never",
-      checksMode: "ci",
-      onlyLabel: "",
-    });
-  });
-
-  it("picks the preset from the fix mode; autoFix follows it", () => {
-    const on = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, autoFix: true });
-    expect(on).toMatchObject({ fixMode: "small", autoFix: true });
-    const all = applyGithubRepoPatch(on, { fixMode: "all" });
-    expect(all).toMatchObject({ fixMode: "all", autoFix: true });
-    expect(presetOf(all)).toBe("review_resolve");
-    // An older client's autoFix: true keeps the mode that is on.
-    expect(applyGithubRepoPatch(all, { autoFix: true }).fixMode).toBe("all");
-    expect(applyGithubRepoPatch(all, { autoFix: false })).toMatchObject({ fixMode: "off", autoFix: false });
-    expect(presetOf(applyGithubRepoPatch(all, { fixMode: "off" }))).toBe("review");
-    expect(applyGithubRepoPatch(all, { autoReview: false })).toMatchObject({ fixMode: "off", autoFix: false });
-    expect(githubRepoPatch.safeParse({ fixMode: "all", autoReview: false }).success).toBe(false);
-    expect(githubRepoPatch.safeParse({ fixMode: "all", autoFix: false }).success).toBe(false);
-    expect(githubRepoPatch.safeParse({ fixMode: "small", autoFix: true }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ fixMode: "everything" }).success).toBe(false);
-  });
-
-  it("answerers: logins in the patch, ids in the settings, and empty by default", () => {
-    expect(githubRepoPatch.safeParse({ answerers: [] }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ answerers: ["nicolas", "polvera-bot"] }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ answerers: ["not a login"] }).success).toBe(false);
-    expect(githubRepoPatch.safeParse({ answerers: [{ id: 1, login: "x" }] }).success).toBe(false);
-    // Logins are resolved by the server; applying the patch leaves the saved ids alone.
-    const saved = { ...githubRepoSettingsDefaults, answerers: [{ id: 7, login: "nicolas" }] };
-    expect(applyGithubRepoPatch(saved, { answerers: ["someone"] }).answerers).toEqual(saved.answerers);
-    expect(githubRepoSettingsSchema.safeParse(githubRepoSettingsDefaults).success).toBe(true);
-    expect(githubRepoSettingsSchema.safeParse(saved).success).toBe(true);
-    expect(
-      githubRepoSettingsSchema.safeParse({ ...saved, answerers: [{ id: 0, login: "nicolas" }] }).success,
-    ).toBe(false);
-  });
-
-  it("parameters stored before answerers and landing still parse; landing is the new option's", () => {
-    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
-    expect(githubAutomationParams.parse(old)).toMatchObject({ answerers: [], landFixes: "never" });
-    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all" });
-    expect(paramsOf("a/b", all).landFixes).toBe("own_prs");
-    expect(paramsOf("a/b", { ...all, fixMode: "small" }).landFixes).toBe("never");
-    expect(githubAutomationParams.safeParse({ ...old, landFixes: "always" }).success).toBe(false);
-  });
-
-  it("same_repo: the owner's choice under Review and fix issues only", () => {
-    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all", landFixes: "same_repo" });
-    expect(all.landFixes).toBe("same_repo");
-    expect(paramsOf("a/b", all).landFixes).toBe("same_repo");
-    expect(paramsOf("a/b", { ...all, landFixes: "never" }).landFixes).toBe("own_prs");
-    expect(paramsOf("a/b", { ...all, fixMode: "small" }).landFixes).toBe("never");
-    expect(githubAutomationParams.safeParse({ ...paramsOf("a/b", all) }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ landFixes: "same_repo" }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ landFixes: "always" }).success).toBe(false);
+  it("the steps keep their own defaults: landing, checks and the label filter", () => {
     expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x", landFixes: "same_repo" }).landFixes).toBe("same_repo");
-  });
-
-  it("checksMode: GitHub CI by default, the sandbox when chosen, and stored params without it still parse", () => {
-    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
-    expect(githubAutomationParams.parse(old).checksMode).toBe("ci");
-    expect(githubRepoSettingsDefaults.checksMode).toBe("ci");
-    const all = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, fixMode: "all", checksMode: "sandbox" });
-    expect(paramsOf("a/b", all).checksMode).toBe("sandbox");
-    expect(githubRepoPatch.safeParse({ checksMode: "local" }).success).toBe(false);
     expect(githubFixNodeConfig.parse({ reviewId: ID, agentId: "x" }).checksMode).toBe("ci");
-  });
-
-  it("onlyLabel: empty by default everywhere, saved and passed to the managed automation (#235)", () => {
-    const old = { repo: "a/b", harness: "claude", reviewsPerDay: 20, fixesPerDay: 5, checks: [] };
-    expect(githubAutomationParams.parse(old).onlyLabel).toBe("");
     expect(githubPullRequestTriggerConfig.parse({ repo: "a/b" }).onlyLabel).toBe("");
-    expect(githubRepoSettingsDefaults.onlyLabel).toBe("");
-    const next = applyGithubRepoPatch(githubRepoSettingsDefaults, { autoReview: true, onlyLabel: "auto-review" });
-    expect(next.onlyLabel).toBe("auto-review");
-    expect(paramsOf("a/b", next).onlyLabel).toBe("auto-review");
-    expect(githubRepoPatch.parse({ onlyLabel: "  needs review " }).onlyLabel).toBe("needs review");
     expect(githubPullRequestTriggerConfig.parse({ repo: "a/b", onlyLabel: "Auto-Review" }).onlyLabel).toBe("Auto-Review");
-    const long = "x".repeat(51);
-    expect(githubRepoPatch.safeParse({ onlyLabel: "x".repeat(50) }).success).toBe(true);
-    expect(githubRepoPatch.safeParse({ onlyLabel: long }).success).toBe(false);
-    expect(githubAutomationParams.safeParse({ ...old, onlyLabel: long }).success).toBe(false);
-    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", onlyLabel: long }).success).toBe(false);
-    expect(githubRepoPatch.safeParse({ onlyLabel: "two\nlines" }).success).toBe(false);
-    expect(githubRepoSettingsSchema.safeParse({ ...githubRepoSettingsDefaults, onlyLabel: long }).success).toBe(false);
+    expect(githubPullRequestTriggerConfig.safeParse({ repo: "a/b", onlyLabel: "x".repeat(51) }).success).toBe(false);
   });
 
   it("connect refuses junk", () => {

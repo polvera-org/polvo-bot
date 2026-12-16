@@ -10,7 +10,7 @@ import type { MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { contextOf, linkedIssues, RULES_MAX_CHARS } from "../src/context.js";
-import { fixPrompt, reviewPrompt } from "../src/prompt.js";
+import { reviewPrompt } from "../src/prompt.js";
 import type { FakeRepo } from "../src/testing/index.js";
 import {
   BOT,
@@ -244,14 +244,6 @@ describe.skipIf(!available)("contextOf", () => {
         body: "Closes #12",
         author: "a",
         comments: [],
-        context: ctx,
-      }),
-      fixPrompt({
-        repo: REPO,
-        prNumber: 1,
-        headSha: sha("a"),
-        branch: "agent/fix-1-a",
-        findings: [],
         context: ctx,
       }),
     ];

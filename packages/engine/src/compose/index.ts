@@ -114,10 +114,7 @@ export interface Engine {
   /** Loads the space's secrets into the redactor and recovers what a restart interrupted. */
   openSpace(space: SpaceRef): Promise<RecoveryReport>;
   closeSpace(spaceId: string): Promise<void>;
-  /**
-   * EXTENSION POINT: host tools, run hooks and pull request proposals from outside the core
-   * (delegation, orchestration, proposals).
-   */
+  /** EXTENSION POINT: host tools and run hooks from outside the core (orchestration). */
   extend(extension: EngineExtension): void;
   /** Refuses new runs, ends active ones with `shutdown`, closes the proxy. */
   shutdown(): Promise<void>;
@@ -226,9 +223,6 @@ export function createEngine(o: EngineOptions): Engine {
     ask: (space, sessionId, o) => runner.ask(space, sessionId, o),
     // Design 8.2: a host read of a computer run's branch adopts its commits first.
     isComputerRun: (sessionId) => runner.isComputerRun(sessionId),
-    // Pull request proposals, when an extension provides them (orchestration registers them
-    // after this). Read at each call.
-    pullRequests: () => extensions.pullRequests(),
   });
   const runner = createRunner({
     deps,

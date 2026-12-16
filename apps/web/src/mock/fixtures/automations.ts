@@ -164,7 +164,7 @@ export const automations = (): AutomationRow[] => [
   {
     id: fid(K.automation, 203),
     spaceId: SPACE.polvera,
-    name: "Publish the zine page",
+    name: "Check the zine's source",
     description: "",
     enabled: false,
     nodes: [
@@ -175,23 +175,23 @@ export const automations = (): AutomationRow[] => [
         "Ask Zine Editor",
         {
           agentId: AGENT.polZine,
-          prompt: "Turn this week's lesson into the zine's web page and store a new version of it.",
+          prompt: "Find the article this week's zine issue is built on, and give me its address.",
         },
         140,
       ),
       node(
         "publish",
         "core.call_tool",
-        "Publish a page",
-        // Unfinished on purpose: which page is not chosen yet, so it cannot be switched on.
-        { tool: "page_publish", input: {} },
+        "Read the article",
+        // Unfinished on purpose: which article is not chosen yet, so it cannot be switched on.
+        { tool: "research_read", input: {} },
         280,
       ),
       node(
         "tell",
         "core.send_message",
         "Send me a message",
-        { text: "The zine is live: {{nodes.publish.output.liveUrl}}" },
+        { text: "The zine's source: {{nodes.publish.output.title}}" },
         420,
       ),
     ],

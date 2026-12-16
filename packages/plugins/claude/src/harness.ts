@@ -51,7 +51,7 @@ export { CLAUDE_HARNESS_ID };
 export const CLAUDE_MCP_IDLE_TIMEOUT_MS = 300_000;
 
 /**
- * Four minutes: a minute under the CLI's idle limit, so a held call (a long `delegate`) always
+ * Four minutes: a minute under the CLI's idle limit, so a held call (a long host tool) always
  * comes back with its pending handle. Past the limit the CLI aborted the call with no handle
  * (issue 244). A held approval lives as long, at most.
  */

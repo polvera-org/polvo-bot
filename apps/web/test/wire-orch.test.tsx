@@ -527,7 +527,7 @@ describe("the children strip on the real API", () => {
     ]);
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const { row } = await openStrip(
-      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 with a pull request open",
+      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 waiting for a merge",
     );
     expect(within(row("Task 2")).queryByRole("link", { name: "Pull request" })).toBeNull();
     expect(within(row("Task 4")).getByRole("link", { name: "Pull request" })).toHaveAttribute(
@@ -535,6 +535,37 @@ describe("the children strip on the real API", () => {
       "https://github.com/o/r/pull/4",
     );
     expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
+  it("an open pull request waits for a merge, not for you, and its row can be closed (#499)", async () => {
+    const { calls, set } = stripApi((c) =>
+      c.path.endsWith("/stop")
+        ? { body: kid(4, { kind: "independent", state: "stopped", closed: true }) }
+        : undefined,
+    );
+    set([
+      kid(4, {
+        kind: "independent",
+        state: "pr_open",
+        prUrl: "https://github.com/o/r/pull/4",
+        reviewItemId: id(204),
+      }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip("1 helper waiting for a merge");
+    expect(row("Task 4")).toHaveAccessibleName(/Waiting for a merge$/);
+    expect(within(row("Task 4")).getByTestId("child-next")).toHaveTextContent(
+      "Its pull request waits for a merge on GitHub. It closes by itself once merged.",
+    );
+    await u.click(within(row("Task 4")).getByRole("button", { name: "Close" }));
+    const dialog = await screen.findByRole("dialog", { name: "Close Task 4?" });
+    expect(dialog).toHaveTextContent("Its pull request stays as it is on GitHub.");
+    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
+    await waitFor(() =>
+      expect(posts(calls)).toEqual([
+        expect.objectContaining({ path: `/api/children/${id(4)}/stop`, body: { discard: true } }),
+      ]),
+    );
   });
 
   it("stop posts discard false and says so", async () => {
@@ -1126,7 +1157,10 @@ describe("lead settings on the real API", () => {
 describe("a lead's live run", () => {
   /** Follows run `r` like a chat screen, and shows the dock's review count. */
   function Probe() {
-    const { live } = useLiveRun({ id: "r", status: "running" } as RunDto, () => Promise.resolve());
+    const { live } = useLiveRun({ id: "r", status: "running" } as RunDto, () => Promise.resolve(), {
+      at: 0,
+      statusOf: () => undefined,
+    });
     const open = useReview().data?.open ?? 0;
     return (
       <p>

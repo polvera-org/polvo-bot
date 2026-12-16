@@ -1,15 +1,19 @@
 # Plugins: `/plugins` and `/plugins/:pluginId`
 
+The Plugins page is also where the marketplace lives (#624): its catalog of ready-made agents, skills and routines
+is the section under Installed. Its design is in `../market/DESIGN.md`.
+
 ## Who, and what for
 
 The owner, once or twice a month: "what can my agents do here, is it working, and what does it want from me?" A
 plugin is an add-on that ships with the app and is switched on or off per space. There is no install and no remove.
-Primary action: none on the list (it is a list of things to open). On the page, the one switch.
+Primary action: none on the list (each card's own gear and switch are its actions). On the page, the one switch.
 
 ## The look: direction A
 
-Same look as the landing page (`packages/ui/DESIGN-A.md`); the list is set like its Connections section. Everything
-is printed on the page: rows ruled by hairlines, no fill behind a status, no tile behind an icon.
+Same look as the landing page (`packages/ui/DESIGN-A.md`). Everything is printed on the page: no fill behind a
+status, no tile behind an icon, no shadow. A plugin card is the one box, and it earns it: it is an object you pick
+up (open it, or switch it).
 
 - **Icons are plain Phosphor marks**, one per plugin that ships (`PluginIcon` in `model.tsx`): a terminal window
   for Claude Code, a pointer for Cursor, Phosphor's Slack mark, binoculars for Research, a puzzle piece for any
@@ -21,17 +25,27 @@ is printed on the page: rows ruled by hairlines, no fill behind a status, no til
 - **Colour has one job each.** Ink: it works, and the yes of a dialog (_Save settings_, _Switch off_: nothing is
   deleted, so it is not flame). Lime: it half works and wants a look, or the banner that waits on you. Flame: it
   does not work. Switched off is quiet: muted, outlined.
-- **Rows sit in the text column.** Row groups do not bleed past it, the same as every other screen of the app.
+- **The cards sit in the text column.** They do not bleed past it, the same as every other screen of the app.
 
 ## The list
 
-Two groups, "Switched on" and "Switched off", each row: the icon (28 px, regular weight, in a 40 px column), the
-name with its mark right next to it (Working, Needs attention, Off: a dot and the words), and one line on what it
-adds. The mark sits beside the name, not at the end of the row, so the line under it keeps the full width on a
-phone. A plugin that needs attention is first in its group, its line is replaced by the reason ("Claude Code is
-installed but not signed in."), and a banner on top says so. A switched-off row's icon goes muted. No version
-numbers, no switches in rows (switching has consequences and belongs on the page). The last row is the
-marketplace, with a line saying that plugins give abilities and ready-made agents, skills and routines live there.
+First a section, "Installed" (a full `h2`, a peer of the Marketplace section under it), of one card per plugin the server returns (nothing "coming soon"). A card is an outlined
+surface with a hairline, never a card inside a card. On its first line: the icon (28 px, regular weight, in a 40 px
+column, no tile), the name, then at the end the two things you can do with it: a gear that opens the plugin's page
+(`/plugins/:pluginId`) and a switch that turns it on or off for this space. Under them, one line: the mark (Working,
+Needs attention, Off: a dot and the words) then what it adds, or, when it needs attention, the reason ("Claude Code
+is installed but not signed in."). The mark starts the line so the words keep the full width on a phone.
+
+Order: a plugin that needs attention first, then the ones that are on, then the rest. A banner on top says so when
+one needs attention. A switched-off card's icon and name go muted. No version numbers. One column on a phone; as
+many as fit (at least 20rem each) on a wider screen. Under the cards comes the second section, **Marketplace**: the
+catalog of ready-made agents, skills and routines (`Catalog` from `../market/`, see its DESIGN). There is no other
+way in to it: Settings has one row, _Plugins_, for both.
+
+The switch does the same as the page's, with the same consequences: off asks first when agents or automations rely
+on it, otherwise it happens at once with Undo; on says what it brought. It sends only `{ enabled }`: settings and
+keys are kept (`useSwitch.ts`, shared with the page). The gear is a link drawn as the kit's ghost icon button: it is
+an address, not an action.
 
 ## The page, in the order of the three questions
 
@@ -41,7 +55,7 @@ marketplace, with a line saying that plugins give abilities and ready-made agent
    PLG-3). Nothing relied on: it happens at once, with Undo. Switching on says what was added.
 3. **What it adds**: "Your agents can:" plus plain bullets; then what it brought (a program, a place to talk, tools,
    steps for automations, ready-made agents/skills/automations). Ready-made rows link to the thing in the space, or
-   to its marketplace page when not added yet; an agent is drawn in its own look.
+   to its marketplace listing (`/plugins/catalog/*`) when not added yet; an agent is drawn in its own look.
 4. **Is it working?**: one status line with a round mark and the reason, the fix under it (commands in backticks
    render as code), what was checked (installed, version, signed in; or each key) as facts ruled by hairlines,
    "Check again", and the plugin's own test labelled "Try it". The mark speaks the grammar of an agent's state
@@ -72,7 +86,8 @@ unsaved changes (Discard, Save settings); leaving with them asks. Server problem
 
 ## Considered and rejected
 
-- Switches in list rows (as v1): hides the consequences. The list shows state; the page holds the switch.
+- Switches in list rows (as v1), with no word about the consequences: hides them. The card's switch keeps them: the
+  same dialog, the same Undo and the same toast as the page, because it is the same code.
 - Tabs (About / Status / Settings): the three questions are a story, not three places; one scroll is faster.
 - A connect wizard per plugin: the settings schema already says what is needed, in order, with help.
 - Showing the saved secret masked (dots): leaks length and suggests it can be revealed. "Saved" is the whole truth.

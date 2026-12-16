@@ -9,7 +9,7 @@ import { useLiveRun } from "./useLiveRun";
 /**
  * Handed-off work, read-only: the session's history and its run in flight, as the rows a
  * `Conversation` draws, and the read-only `ChatEnv` to draw them in. `threadId` is the thread it
- * was handed off from. The work screen and a helper's open line both read it.
+ * was handed off from. The work screen reads it.
  */
 export function useWork(threadId: string, sessionId: string) {
   const detail = useSession(sessionId);
@@ -17,8 +17,12 @@ export function useWork(threadId: string, sessionId: string) {
   const sessions = useSessions().data;
   const lookOf = useAgentLook();
   const { refetch } = detail;
-  const refresh = useCallback(async () => void (await refetch()), [refetch]);
-  const { live, running, lost } = useLiveRun(detail.data?.activeRun, refresh);
+  const refresh = useCallback(async () => void (await refetch({ throwOnError: true })), [refetch]);
+  const heldRuns = detail.data?.runs;
+  const { live, running, lost } = useLiveRun(detail.data?.activeRun, refresh, {
+    at: detail.dataUpdatedAt,
+    statusOf: (runId) => heldRuns?.find((r) => r.id === runId)?.status,
+  });
 
   const rows = useMemo(
     () => (detail.data ? buildTimeline({ history: historyOfSession(detail.data), live }) : []),

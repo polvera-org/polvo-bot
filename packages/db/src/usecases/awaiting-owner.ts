@@ -1,18 +1,17 @@
-// What waits on the owner, for `work_status` (issue 221): open review items, approvals still
-// pending, pull request proposals waiting on an approval, and every open pull request the space's
-// agents opened, each counted once however many records hold it.
+// What waits on the owner, for the automations' "Waiting on you" step (issues 221, 643): open
+// review items, approvals still pending, and every open pull request the space's agents opened,
+// each counted once however many records hold it.
 //
-// A pull request is known from up to four records, none of them complete alone: a child in
+// A pull request is known from up to three records, none of them complete alone: a child in
 // `pr_open` (its link), the work watcher's row of a chat folder (`session_work`, which drops the
-// link once the head is no longer in the chat's history, e.g. after a review loop fix commit), a
-// proposal Polvo published, and the GitHub plugin's poll of the repository (`gh_prs`, which has
-// every open pull request with its author). So the records are read, not GitHub: each record has
-// the keys it is known by (`child:`, `proposal:`, `url:`), and records that share a key, also
-// through a third record, are one thing (issue 313). A thing counts once when one of its records
-// still waits. A pull request a record knows is merged, closed or a draft (it waits on its author
-// then) does not wait; a record of an open pull request with no link of its own does not wait when
-// every pull request its thing links is one of those. An approval card that asks to open a
-// proposal's pull request carries the proposal's id in its binding, and is that proposal.
+// link once the head is no longer in the chat's history, e.g. after a review loop fix commit),
+// and the GitHub plugin's poll of the repository (`gh_prs`, which has every open pull request
+// with its author). So the records are read, not GitHub: each record has the keys it is known by
+// (`child:`, `url:`), and records that share a key, also through a third record, are one thing
+// (issue 313). A thing counts once when one of its records still waits. A pull request a record
+// knows is merged, closed or a draft (it waits on its author then) does not wait; a record of an
+// open pull request with no link of its own does not wait when every pull request its thing links
+// is one of those.
 //
 // Records nothing updates any more are not trusted to say a pull request is open, or that it is a
 // draft (issue 344): the poll's rows of a repository no longer polled (paused, its poll failing or
@@ -21,10 +20,9 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { workFolderKept } from "../repos/work.js";
-import { flag, now, parsed, stamp, strN } from "../repos/rows.js";
+import { flag, now, stamp, strN } from "../repos/rows.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
-import { WAITING_PROPOSAL_STATES } from "../types.js";
 
 type Row = Record<string, unknown>;
 
@@ -57,8 +55,8 @@ const urlKey = (v: unknown): string | null => {
 const childKey = (v: unknown): string | null => (strN(v) ? `child:${strN(v)}` : null);
 
 /**
- * One record. `waits`: waits on the owner as it is (a card, a review item, a proposal to
- * approve). `open`: says the pull request at `url` is open (null: it has no link of its own).
+ * One record. `waits`: waits on the owner as it is (a card, a review item). `open`: says the pull
+ * request at `url` is open (null: it has no link of its own).
  * `known`: only ties its keys together.
  */
 interface Rec {
@@ -95,10 +93,9 @@ function keyGroups() {
   };
 }
 
-/** What waits on the owner as it is: cards, review items, proposals to approve. */
+/** What waits on the owner as it is: cards and review items. */
 async function waitingRecords(db: Db): Promise<Rec[]> {
-  // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper). A
-  // card that asks to open a proposal's pull request is that proposal (`binding.proposalId`).
+  // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper).
   const changes = await db.all<Row>(sql`SELECT id FROM change_proposals WHERE state = 'open'`);
   const approvals = await db.all<Row>(sql`
     SELECT id, binding FROM approvals WHERE status = 'pending' AND expires_at > ${stamp(db.kind)}`);
@@ -106,25 +103,11 @@ async function waitingRecords(db: Db): Promise<Rec[]> {
     SELECT r.id, r.child_id, c.pr_url FROM review_items r
       LEFT JOIN children c ON c.id = r.child_id
     WHERE r.state = 'open'`);
-  // Proposals the owner has to approve: to publish, to try again, or to push new commits.
-  const proposals = await db.all<Row>(sql`
-    SELECT id, child_id, pr_url FROM pr_proposals
-    WHERE state IN ${sql.in([...WAITING_PROPOSAL_STATES])}
-      OR (state = 'open' AND pushed_sha IS NOT NULL AND pushed_sha <> tip_sha)`);
   return [
     ...changes.map((r) => rec("waits", null, `change:${String(r.id)}`)),
-    ...approvals.map((r) => {
-      const binding = parsed<unknown>(r.binding, db.kind);
-      const proposalId =
-        binding && typeof binding === "object" ? strN((binding as Row).proposalId) : null;
-      const proposal = proposalId ? `proposal:${proposalId}` : null;
-      return rec("waits", null, `approval:${String(r.id)}`, proposal);
-    }),
+    ...approvals.map((r) => rec("waits", null, `approval:${String(r.id)}`)),
     ...review.map((r) =>
       rec("waits", urlKey(r.pr_url), `review:${String(r.id)}`, childKey(r.child_id)),
-    ),
-    ...proposals.map((r) =>
-      rec("waits", urlKey(r.pr_url), `proposal:${String(r.id)}`, childKey(r.child_id)),
     ),
   ];
 }
@@ -152,11 +135,6 @@ async function pullRecords(db: Db): Promise<{ recs: Rec[]; settled: Set<string> 
     if (!open || (flag(r.watched) && flag(r.pr_draft))) settled.add(url);
     recs.push(rec(open && flag(r.watched) ? "open" : "known", url, childKey(r.child_id)));
   }
-
-  const published = await db.all<Row>(sql`
-    SELECT id, child_id, pr_url FROM pr_proposals WHERE state = 'open' AND pr_url IS NOT NULL`);
-  for (const r of published)
-    recs.push(rec("open", urlKey(r.pr_url), `proposal:${String(r.id)}`, childKey(r.child_id)));
 
   // The pull requests the GitHub plugin's own account opened (the account agents' `gh` uses) from a
   // branch Polvo named: with a person's token the account is that person, and their own pull

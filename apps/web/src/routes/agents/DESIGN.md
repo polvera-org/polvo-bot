@@ -31,7 +31,7 @@ Two groups, because they behave differently:
   row, so this is where an owner finds them. The group heading says so in one line.
 
 Adding is obvious twice: the primary action (_New agent_ → `/agents/new`) and, below the grid,
-a quiet row _Add a ready-made agent_ → `/market`. The empty state (a space with no agents) offers
+a quiet row _Add a ready-made agent_ → the marketplace on the Plugins page (`/plugins?show=agents`). The empty state (a space with no agents) offers
 both as buttons.
 
 **Delight:** the octopuses wear their real state; only the ones with something to report move
@@ -61,7 +61,7 @@ near the limit; each piece of recent work carries a mark of how it ended.
 3. **What it knows how to do**: its skills, one row each (name, one line), each leads to
    `/skills/:id`. None: one muted line and a row "Give it a skill" → the editor's skills section.
 4. **What it may touch**: sentences, not ids. "Can read and write files in polvera-site." "Can run
-   commands, after your OK." "Can publish pages, after your OK." "Can use the login Slack (shop
+   commands, after your OK." "Can post in Slack, after your OK." "Can use the login Slack (shop
    team)." The server sends raw facts (workspace, tools with a label and whether they ask first,
    logins); the screen turns them into sentences. No access at all: "It can only think and answer.
    It can't touch files or other tools."

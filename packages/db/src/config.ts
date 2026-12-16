@@ -67,7 +67,7 @@ const PG_HINTS = [
 /**
  * True when `dir` has a file anywhere below it (the folder `skip` aside, a few levels deep). Only
  * folders is what a new install looks like: the container's entrypoint makes the data folders
- * before the first boot. Files are what an install that already ran leaves (homes, memory, pages).
+ * before the first boot. Files are what an install that already ran leaves (homes, memory, checkouts).
  */
 function holdsFiles(dir: string, skip: string, depth = 4): boolean {
   if (depth === 0 || !existsSync(dir)) return false;

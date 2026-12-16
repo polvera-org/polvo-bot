@@ -156,6 +156,8 @@ export async function createWorld(
     armTimeoutMs?: number;
     /** Passed to `createAutomations`: what installs a bundled automation's agents. */
     bundleDeps?: AutomationsDeps["bundleDeps"];
+    /** Passed to `createAutomations`: what brings a bundled automation's skills up to date. */
+    refreshSkills?: AutomationsDeps["refreshSkills"];
     /** Leave the space closed, so the test decides when recovery and arming happen. */
     open?: boolean;
     /**
@@ -180,6 +182,7 @@ export async function createWorld(
       timers: noTimers,
       ...(o.armTimeoutMs !== undefined ? { armTimeoutMs: o.armTimeoutMs } : {}),
       ...(o.bundleDeps ? { bundleDeps: o.bundleDeps } : {}),
+      ...(o.refreshSkills ? { refreshSkills: o.refreshSkills } : {}),
       onTransition: (t) => {
         transitions.push(t);
         onTransition?.(t);

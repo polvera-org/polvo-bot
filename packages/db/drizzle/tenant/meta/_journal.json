@@ -344,6 +344,34 @@
       "when": 1795485027246,
       "tag": "0048_change_proposal_hire",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1795485087246,
+      "tag": "0049_drop_pages",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795485088246,
+      "tag": "0050_retire_github_automations",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795485089246,
+      "tag": "0051_drop_pr_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795485090246,
+      "tag": "0052_agent_compact_at",
+      "breakpoints": true
     }
   ]
 }

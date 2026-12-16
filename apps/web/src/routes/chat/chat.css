@@ -823,7 +823,7 @@
 /* ---- what an agent shows ----
    The card itself (printed, consent, its facts) is `components/ChatCard.tsx` with
    `components/chat-card.css`: the call screen draws approvals with it too. What is the chat's
-   own (files, the page card, routines) is below. */
+   own (files, routines) is below. */
 
 .chat-files {
   display: grid;
@@ -873,31 +873,6 @@
 .chat-link__words {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-/* handed-off work (HelperRow, components/helper-row.css): one plain line, set in from where the
-   answer starts so it reads as the agent's aside, not its words. */
-.turn__body > .helper-row {
-  width: calc(100% - var(--polvo-space-4));
-  margin-inline-start: var(--polvo-space-4);
-}
-/* A helper's run opened under its line: the work screen's conversation, without the page's own
-   gutters and sticky day band. */
-.helper-row__work .chat {
-  padding: 0;
-}
-.helper-row__work .chat-day {
-  position: static;
-  margin-inline: 0;
-}
-/* inside the helper's line its face is already there: its turns are its words and rows, no second
-   face, and the column the face took goes to them */
-.helper-row__work .turn {
-  grid-template-columns: minmax(0, 1fr);
-  padding-right: 0;
-}
-.helper-row__work .turn__face {
-  display: none;
 }
 
 /* a child chat's card: one printed row that is a link. The face says how it went. */

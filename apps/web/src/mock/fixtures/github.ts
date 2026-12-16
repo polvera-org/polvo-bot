@@ -1,5 +1,4 @@
 import {
-  GITHUB_BUNDLE_KEYS,
   GITHUB_ESCALATE_PORTS,
   GITHUB_FIX_PORTS,
   GITHUB_NODE_TYPES,
@@ -18,16 +17,11 @@ import {
   githubListPrsOutput,
   githubPullRequestPayload,
   githubPullRequestTriggerConfig,
-  githubRepoSettingsDefaults,
   githubReviewNodeConfig,
   githubReviewNodeOutput,
-  paramsOf,
-  type AutomationEdge,
   type AutomationNode,
-  type GithubAutomationParams,
   type GithubConnectionDto,
   type GithubPoll,
-  type GithubRepoSettings,
   type GithubRunDto,
   type JsonSchema,
   type NodeTypeInfo,
@@ -36,7 +30,6 @@ import {
 } from "@polvo/shared";
 
 import type { AutomationRow, AutomationRunRow } from "../types";
-import { AGENT } from "./ids";
 
 /**
  * The GitHub plugin's mock data (contract §9, `docs/plans/health-github.contract.md`). Nothing
@@ -44,9 +37,8 @@ import { AGENT } from "./ids";
  * scenario the plugin's runtime row names, and builds it again when the scenario changes ("Demo
  * states" on the GitHub screen, or connecting and disconnecting).
  *
- * The managed automations are real rows in the automations table, with their bundled original in
- * `automationSources`, so "Custom automation" is the same edited-or-not test the automations
- * screens use, and every link opens a real automation.
+ * Connecting GitHub installs nothing (#622): the automations that watch a demo repo are the
+ * owner's own, real rows in the automations table, so every link opens a real automation.
  */
 
 export const GITHUB_SCENARIOS = [
@@ -276,7 +268,7 @@ export const githubManifest: PluginManifest = {
         key: "token",
         kind: "secret",
         label: "Bot account token",
-        help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${GITHUB_TOKEN_PAGE}`,
+        help: `The bot account's fine-grained token. Easier on the GitHub page (/github), which checks it first. Make one on GitHub's token page: ${GITHUB_TOKEN_PAGE}`,
         required: true,
         credentialType: "bearer",
       },
@@ -286,39 +278,7 @@ export const githubManifest: PluginManifest = {
   needsCredentials: [],
 };
 
-// ---------- the bundled graphs (contract §4), with the parameters filled in ----------
-
-export type ManagedKind = "review" | "review_fix" | "review_resolve";
-export const MANAGED_KEY: Record<ManagedKind, string> = {
-  review: GITHUB_BUNDLE_KEYS.reviewPrs,
-  review_fix: GITHUB_BUNDLE_KEYS.reviewFixPrs,
-  review_resolve: GITHUB_BUNDLE_KEYS.reviewResolvePrs,
-};
-export const MANAGED_NAME: Record<ManagedKind, string> = {
-  review: "Review new PRs",
-  review_fix: "Review and fix PRs",
-  review_resolve: "Review and fix issues",
-};
-export const MANAGED_DESCRIPTION: Record<ManagedKind, string> = {
-  review: "Reviews each new commit on a pull request and asks you about anything that needs a person.",
-  review_fix:
-    "Reviews each new commit, opens a small PR with fixes for the minor findings, and asks you about the rest.",
-  review_resolve:
-    "Reviews each new commit and fixes what it finds, with tests and checks. Asks you only about architecture and product, on the pull request, and goes on when you answer.",
-};
-
-/** GitHub users the mock knows, for the answerers field: anyone else is "no such user". */
-export const GITHUB_MOCK_USERS = [
-  { id: 1001, login: "nicolas" },
-  { id: 1002, login: "ana-lima" },
-  { id: 1003, login: "polvo-bot" },
-];
-
-/** What the mock's repos' package.json scripts suggest as checks (`check-suggestions`). */
-export const GITHUB_MOCK_SUGGESTIONS: Record<string, string[]> = {
-  "polvera-org/polvo-bot": ["pnpm build", "pnpm lint", "pnpm typecheck", "pnpm test"],
-  "polvera-org/site": ["npm run build", "npm test"],
-};
+// ---------- the owner's own automations on the demo repos ----------
 
 const gNode = (
   id: string,
@@ -336,185 +296,6 @@ const gNode = (
   position: { x, y },
 });
 
-/** "Review and fix issues" for one repo, as the plugin's bundle has it (`bundle.ts`). */
-function resolveGraph(
-  p: GithubAutomationParams,
-  agentId: string,
-): { nodes: AutomationNode[]; edges: AutomationEdge[] } {
-  const fix = {
-    agentId,
-    harness: p.harness,
-    fixesPerDay: p.fixesPerDay,
-    checks: p.checks,
-    attempts: 4,
-    landFixes: p.landFixes,
-    checksMode: p.checksMode,
-    noChecks: "refuse",
-  };
-  return {
-    nodes: [
-      gNode(
-        "when",
-        GITHUB_NODE_TYPES.pullRequest,
-        "A pull request changes, or I answer",
-        {
-          repo: p.repo,
-          events: ["opened", "new_commit", "ready_for_review", "answered"],
-          answerers: p.answerers,
-          onlyLabel: p.onlyLabel,
-        },
-        0,
-      ),
-      gNode(
-        "is_answer",
-        "core.branch",
-        "Did I answer a question?",
-        { left: "{{trigger.event}}", op: "eq", right: "answered" },
-        240,
-      ),
-      gNode(
-        "review",
-        GITHUB_NODE_TYPES.review,
-        "Review it",
-        {
-          repo: "{{trigger.repo}}",
-          prNumber: "{{trigger.prNumber}}",
-          headSha: "{{trigger.headSha}}",
-          agentId,
-          harness: p.harness,
-          reviewsPerDay: p.reviewsPerDay,
-          rubric: "autonomous",
-          answerers: p.answerers,
-        },
-        480,
-      ),
-      gNode(
-        "has_fixable",
-        "core.branch",
-        "Anything to fix?",
-        { left: "{{nodes.review.output.fixable}}", op: "gt", right: "0" },
-        720,
-      ),
-      gNode(
-        "fix_all",
-        GITHUB_NODE_TYPES.fix,
-        "Fix what the review found",
-        { ...fix, reviewId: "{{nodes.review.output.reviewId}}", findings: "all" },
-        960,
-      ),
-      gNode(
-        "fix_answers",
-        GITHUB_NODE_TYPES.fix,
-        "Fix what I answered",
-        {
-          ...fix,
-          reviewId: "{{trigger.reviewId}}",
-          findings: "answered",
-          headSha: "{{trigger.headSha}}",
-          questionIds: "{{trigger.questionIds}}",
-        },
-        480,
-        160,
-      ),
-    ],
-    edges: [
-      { id: "e1", source: "when", target: "is_answer" },
-      { id: "e2", source: "is_answer", sourcePort: "false", target: "review" },
-      { id: "e3", source: "review", sourcePort: "reviewed", target: "has_fixable" },
-      { id: "e4", source: "has_fixable", sourcePort: "true", target: "fix_all" },
-      { id: "e5", source: "is_answer", sourcePort: "true", target: "fix_answers" },
-    ],
-  };
-}
-
-/** A managed automation for one repo, as `installInstance` renders it. */
-export function githubGraph(
-  kind: ManagedKind,
-  p: GithubAutomationParams,
-  agentId: string,
-): { nodes: AutomationNode[]; edges: AutomationEdge[] } {
-  if (kind === "review_resolve") return resolveGraph(p, agentId);
-  const reviewId = "{{nodes.review.output.reviewId}}";
-  const nodes: AutomationNode[] = [
-    gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", { repo: p.repo, onlyLabel: p.onlyLabel }, 0),
-    gNode(
-      "review",
-      GITHUB_NODE_TYPES.review,
-      "Review it",
-      {
-        repo: "{{trigger.repo}}",
-        prNumber: "{{trigger.prNumber}}",
-        headSha: "{{trigger.headSha}}",
-        agentId,
-        harness: p.harness,
-        reviewsPerDay: p.reviewsPerDay,
-        answerers: p.answerers,
-      },
-      240,
-    ),
-    gNode(
-      "has_human",
-      "core.branch",
-      "Anything for me?",
-      { left: "{{nodes.review.output.needsHuman}}", op: "gt", right: "0" },
-      480,
-    ),
-    gNode("escalate", GITHUB_NODE_TYPES.escalate, "Ask me", { reviewId }, 720),
-    gNode(
-      "fix_ok",
-      GITHUB_NODE_TYPES.fix,
-      "Fix what I approved",
-      {
-        reviewId,
-        findings: "approved",
-        agentId,
-        harness: p.harness,
-        fixesPerDay: p.fixesPerDay,
-        checks: p.checks,
-      },
-      960,
-    ),
-  ];
-  const edges: AutomationEdge[] = [
-    { id: "e1", source: "when", target: "review" },
-    { id: "e2", source: "review", sourcePort: "reviewed", target: "has_human" },
-    { id: "e3", source: "has_human", sourcePort: "true", target: "escalate" },
-    { id: "e4", source: "escalate", sourcePort: "approved", target: "fix_ok" },
-  ];
-  if (kind === "review_fix") {
-    nodes.push(
-      gNode(
-        "has_minor",
-        "core.branch",
-        "Small things to fix?",
-        { left: "{{nodes.review.output.minor}}", op: "gt", right: "0" },
-        480,
-        160,
-      ),
-      gNode(
-        "fix_minor",
-        GITHUB_NODE_TYPES.fix,
-        "Fix the small things",
-        {
-          reviewId,
-          findings: "minor",
-          agentId,
-          harness: p.harness,
-          fixesPerDay: p.fixesPerDay,
-          checks: p.checks,
-        },
-        720,
-        160,
-      ),
-    );
-    edges.push(
-      { id: "e5", source: "review", sourcePort: "reviewed", target: "has_minor" },
-      { id: "e6", source: "has_minor", sourcePort: "true", target: "fix_minor" },
-    );
-  }
-  return { nodes, edges };
-}
-
 // ---------- a space's GitHub state ----------
 
 export interface GhRepoRow {
@@ -523,13 +304,8 @@ export interface GhRepoRow {
   defaultBranch: string;
   canPush: boolean;
   archived: boolean;
-  settings: GithubRepoSettings;
-  /** The managed automation of each kind, once installed. Never deleted, only switched off. */
-  managed: Partial<Record<ManagedKind, string>>;
-  /** The managed kind that was enabled last: the one whose edits make the row custom. */
-  lastManaged: ManagedKind | null;
-  /** Hand-built automations watching this repo. */
-  others: string[];
+  /** The plugin's own per-repo pause. */
+  paused: boolean;
   workspaceId: string | null;
   lastPoll: GithubPoll | null;
   nextPollAt: string | null;
@@ -555,22 +331,9 @@ export interface GhStateRow {
   builtAt: string;
 }
 
-/** The bundled original of a managed automation, in the automations domain's own table. */
-export interface GhSourceRow {
-  id: string;
-  spaceId: string;
-  plugin: string;
-  key: string;
-  installedVersion: number;
-  name: string;
-  nodes: AutomationNode[];
-  edges: AutomationEdge[];
-}
-
 export interface GhScenarioBuild {
   state: GhStateRow;
   automations: AutomationRow[];
-  sources: GhSourceRow[];
   automationRuns: AutomationRunRow[];
 }
 
@@ -753,11 +516,6 @@ function run(now: number, ids: Ids, s: RunSpec): GithubRunDto {
   };
 }
 
-const settingsOf = (patch: Partial<GithubRepoSettings>): GithubRepoSettings => ({
-  ...githubRepoSettingsDefaults,
-  ...patch,
-});
-
 const MORE_REPOS = [
   "polvera-org/brand-engine",
   "polvera-org/zine",
@@ -776,7 +534,7 @@ const MORE_REPOS = [
 export function buildScenario(
   spaceId: string,
   scenario: GithubScenario,
-  opts: { now?: number; uuid: () => string; agentId?: string },
+  opts: { now?: number; uuid: () => string; fresh?: boolean },
 ): GhScenarioBuild {
   const now = opts.now ?? Date.now();
   const ids = idSource(opts.uuid);
@@ -785,44 +543,28 @@ export function buildScenario(
   const ghWorkspaceId = (n: number) => ids(`workspace:${n}`);
   const connection = connectionFor(scenario, now);
   const connected = scenario !== "no_token";
-  const agentId = opts.agentId ?? AGENT.polReview;
 
   const automations: AutomationRow[] = [];
-  const sources: GhSourceRow[] = [];
   const automationRuns: AutomationRunRow[] = [];
 
-  /** Installs a managed automation for a repo; `edit` changes it after install (custom). */
-  const install = (
+  /** An automation of the owner's own, with a GitHub trigger on one repo then one step. */
+  const own = (
     n: number,
-    kind: ManagedKind,
-    repo: string,
-    s: GithubRepoSettings,
-    enabled: boolean,
-    edit?: (g: { nodes: AutomationNode[]; edges: AutomationEdge[] }) => void,
+    o: { name: string; description: string; repo: string; step: AutomationNode },
   ) => {
     const id = ghAutomationId(n);
-    const g = githubGraph(kind, paramsOf(repo, s), agentId);
-    const name = `${MANAGED_NAME[kind]} · ${repo}`;
-    sources.push({
-      id,
-      spaceId,
-      plugin: GITHUB_PLUGIN_ID,
-      key: MANAGED_KEY[kind],
-      installedVersion: 1,
-      name,
-      nodes: structuredClone(g.nodes),
-      edges: structuredClone(g.edges),
-    });
-    edit?.(g);
     automations.push({
       id,
       spaceId,
-      name,
-      description: MANAGED_DESCRIPTION[kind],
-      enabled,
-      nodes: g.nodes,
-      edges: g.edges,
-      installedBy: GITHUB_PLUGIN_ID,
+      name: o.name,
+      description: o.description,
+      enabled: true,
+      nodes: [
+        gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", { repo: o.repo }, 0),
+        o.step,
+      ],
+      edges: [{ id: "e1", source: "when", target: o.step.id }],
+      installedBy: null,
       marketEntryId: null,
       lastRunAt: at(now, -12),
       lastRunStatus: "succeeded",
@@ -837,114 +579,75 @@ export function buildScenario(
   const repos: GhRepoRow[] = [];
   const runs: GithubRunDto[] = [];
   const usage: GhStateRow["usage"] = {};
+  const quiet = (fullName: string, over: Partial<GhRepoRow> = {}): GhRepoRow => ({
+    fullName,
+    private: true,
+    defaultBranch: "main",
+    canPush: true,
+    archived: false,
+    paused: false,
+    workspaceId: null,
+    lastPoll: null,
+    nextPollAt: null,
+    ...over,
+  });
 
   if (connected) {
-    // polvera-org/polvo-bot: Review and fix, managed and unedited.
-    const botSettings = settingsOf({
-      autoReview: true,
-      autoFix: true,
-      fixMode: "small",
-      checks: ["pnpm turbo run build"],
+    // polvera-org/polvo-bot: one automation of the owner's that thanks each new pull request.
+    const botAuto = own(1, {
+      name: "Thank new pull requests",
+      description: "Says thanks on each new pull request, after you say yes.",
+      repo: "polvera-org/polvo-bot",
+      step: gNode(
+        "thank",
+        GITHUB_NODE_TYPES.comment,
+        "Say thanks",
+        { repo: "{{trigger.repo}}", prNumber: "{{trigger.prNumber}}", text: "Thanks! We'll take a look soon." },
+        240,
+      ),
     });
-    const botAuto = install(1, "review_fix", "polvera-org/polvo-bot", botSettings, true);
-    repos.push({
-      fullName: "polvera-org/polvo-bot",
-      private: true,
-      defaultBranch: "main",
-      canPush: true,
-      archived: false,
-      settings: botSettings,
-      managed: { review_fix: botAuto },
-      lastManaged: "review_fix",
-      others: [],
-      workspaceId: ghWorkspaceId(1),
-      lastPoll: poll(now, 40, 3),
-      nextPollAt: at(now, 0.33),
-    });
+    repos.push(
+      quiet("polvera-org/polvo-bot", {
+        workspaceId: ghWorkspaceId(1),
+        lastPoll: poll(now, 40, 3),
+        nextPollAt: at(now, 0.33),
+      }),
+    );
 
-    // polvera-org/site: Review new PRs, edited by hand; plus one automation built by hand.
-    const siteSettings = settingsOf({ autoReview: true });
-    const siteAuto = install(2, "review", "polvera-org/site", siteSettings, true, (g) => {
-      const review = g.nodes.find((x) => x.id === "review");
-      if (review) {
-        review.label = "Review it, big diffs too";
-        review.config = { ...review.config, maxDiffLines: 8000 };
-      }
-    });
-    const labelDocs = ghAutomationId(3);
-    automations.push({
-      id: labelDocs,
-      spaceId,
+    // polvera-org/site: one automation built by hand.
+    const siteAuto = own(3, {
       name: "Label docs PRs",
       description: "Adds the docs label to pull requests that only touch the docs folder.",
-      enabled: true,
-      nodes: [
-        gNode("when", GITHUB_NODE_TYPES.pullRequest, "A pull request changes", {
-          repo: "polvera-org/site",
-        }, 0),
-        gNode("label", GITHUB_NODE_TYPES.label, "Label it docs", {
-          repo: "{{trigger.repo}}",
-          prNumber: "{{trigger.prNumber}}",
-          add: ["docs"],
-        }, 240),
-      ],
-      edges: [{ id: "e1", source: "when", target: "label" }],
-      installedBy: null,
-      marketEntryId: null,
-      lastRunAt: at(now, -3 * 60),
-      lastRunStatus: "succeeded",
-      createdAt: at(now, -5 * 24 * 60),
-      updatedAt: at(now, -5 * 24 * 60),
-      dailyCapMicrousd: null,
-      version: 1,
+      repo: "polvera-org/site",
+      step: gNode(
+        "label",
+        GITHUB_NODE_TYPES.label,
+        "Label it docs",
+        { repo: "{{trigger.repo}}", prNumber: "{{trigger.prNumber}}", add: ["docs"] },
+        240,
+      ),
     });
-    repos.push({
-      fullName: "polvera-org/site",
-      private: false,
-      defaultBranch: "main",
-      canPush: true,
-      archived: false,
-      settings: siteSettings,
-      managed: { review: siteAuto },
-      lastManaged: "review",
-      others: [labelDocs],
-      workspaceId: ghWorkspaceId(2),
-      lastPoll: poll(now, 75, 1),
-      nextPollAt: at(now, 0.5),
-    });
+    repos.push(
+      quiet("polvera-org/site", {
+        private: false,
+        workspaceId: ghWorkspaceId(2),
+        lastPoll: poll(now, 75, 1),
+        nextPollAt: at(now, 0.5),
+      }),
+    );
 
-    // nicolas/dotfiles: nothing on, and the bot can only read it.
-    repos.push({
-      fullName: "nicolas/dotfiles",
-      private: true,
-      defaultBranch: "main",
-      canPush: false,
-      archived: false,
-      settings: settingsOf({}),
-      managed: {},
-      lastManaged: null,
-      others: [],
-      workspaceId: null,
-      lastPoll: null,
-      nextPollAt: null,
-    });
+    // nicolas/dotfiles: nothing watches it, and the bot can only read it.
+    repos.push(quiet("nicolas/dotfiles", { canPush: false }));
 
     if (scenario === "many_repos")
       MORE_REPOS.forEach((fullName, i) =>
-        repos.push({
-          fullName,
-          private: i % 3 !== 0,
-          defaultBranch: "main",
-          canPush: !fullName.startsWith("nicolas/"),
-          archived: fullName === "polvera-org/moodboard",
-          settings: settingsOf({}),
-          managed: {},
-          lastManaged: null,
-          others: [],
-          workspaceId: null,
-          lastPoll: null,
-          nextPollAt: null,
-        }),
+        repos.push(
+          quiet(fullName, {
+            private: i % 3 !== 0,
+            canPush: !fullName.startsWith("nicolas/"),
+            archived: fullName === "polvera-org/moodboard",
+          }),
+        ),
       );
 
     const bot = "polvera-org/polvo-bot";
@@ -1124,14 +827,9 @@ export function buildScenario(
         finishedAt: null,
         nodes: [
           step("when", "succeeded", "polvera-org/polvo-bot#44 got a new commit"),
-          step("review", "succeeded", "2 small things, 1 for you"),
-          step("has_human", "succeeded", "Yes"),
-          step("escalate", "waiting", "Fix on polvera-org/polvo-bot#44? It lets agents push to main.", {
+          step("thank", "waiting", "Post “Thanks! We'll take a look soon.” on polvera-org/polvo-bot#44?", {
             waitingFor: "approval",
           }),
-          step("fix_ok", "pending", null),
-          step("has_minor", "succeeded", "Yes"),
-          step("fix_minor", "succeeded", "Opened a fix PR"),
         ],
       });
     }
@@ -1191,5 +889,13 @@ export function buildScenario(
     automationRunIds: automationRuns.map((r) => r.id),
     builtAt: new Date(now).toISOString(),
   };
-  return { state, automations, sources, automationRuns };
+  // A first connection: the repos the token sees, and nothing else. Connecting installs no
+  // automation (#622), and nothing has run yet.
+  if (opts.fresh)
+    return {
+      state: { ...state, runs: [], usage: {}, automationIds: [], automationRunIds: [] },
+      automations: [],
+      automationRuns: [],
+    };
+  return { state, automations, automationRuns };
 }

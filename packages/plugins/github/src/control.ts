@@ -1,8 +1,7 @@
 // `GitHubControl` (contract §1): the process-wide service `apps/api`'s GitHub routes use for what
 // only the plugin knows — the token's account, the repos GitHub shows it, the poll state, the
-// ledger and the counters. Installing and switching the managed automations is the route's job
-// (through `deps.automations`). Every method takes the space and throws `GitHubOff` when the
-// plugin is not enabled there.
+// ledger and the counters. It installs no automation: connecting GitHub is a token and a repo list
+// (#622). Every method takes the space and throws `GitHubOff` when the plugin is not enabled there.
 import {
   clearGhIdentity,
   countGhRunsByState,

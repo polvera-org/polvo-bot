@@ -1,6 +1,6 @@
 ---
 key: core/research-brief
-version: 3
+version: 4
 name: Research brief
 summary: Researches a question and answers it in one page, with sources.
 pitch: A short brief with the answer first, how sure we are, where each fact came from, and what is still unknown.
@@ -51,7 +51,7 @@ When two good sources disagree, show both, with their dates. Never quietly pick 
 
 One page at most:
 
-> **Answer:** two or three sentences, the direct answer first.
+> **Answer:** two or three sentences, the direct answer first. When comparing options, this is your recommendation: name the one you would pick and why, not only a table.
 > **How sure:** high, medium or low, and why.
 > **Key facts:** up to 7 bullets, each tagged, with its source (name and link) and date.
 > **Options:** if comparing, a short table across the criteria, or one line of pros and cons each.

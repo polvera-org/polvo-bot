@@ -83,13 +83,6 @@ const ROWS: Row[] = [
     invalid: ["not a url", problem("POLVO_PUBLIC_URL is not a URL")],
   },
   {
-    name: "POLVO_PAGES_URL",
-    pick: (c) => c.pagesUrl,
-    valid: ["https://pages.example.com", "https://pages.example.com"],
-    empty: value(null),
-    invalid: ["nope", problem("POLVO_PAGES_URL is not a URL")],
-  },
-  {
     name: "POLVO_VOICE_URL",
     pick: (c) => c.voice,
     valid: ["https://voice.example.com/", { url: "https://voice.example.com", port: 4440 }],
@@ -127,7 +120,6 @@ const ROWS: Row[] = [
     invalid: ["nope", problem("POLVO_TRUSTED_PROXY")],
   },
   { name: "POLVO_MCP_PORT", pick: (c) => c.ports.mcp, valid: ["0", 0], empty: value(4421), invalid: ["70000", problem("POLVO_MCP_PORT must be")] },
-  { name: "POLVO_PAGES_PORT", pick: (c) => c.ports.pages, valid: ["4431", 4431], empty: value(4430), invalid: ["x", problem("POLVO_PAGES_PORT must be")] },
   { name: "POLVO_EGRESS_PORT", pick: (c) => c.ports.egress, valid: ["0", 0], empty: value(4422), invalid: ["-1", problem("POLVO_EGRESS_PORT must be")] },
   { name: "NODE_ENV", pick: (c) => c.production, valid: ["production", true], empty: value(false), invalid: ["prod", value(false)] },
 

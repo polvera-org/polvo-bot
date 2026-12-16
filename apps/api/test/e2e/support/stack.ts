@@ -67,8 +67,8 @@ function isPortClash(err: unknown): boolean {
 
 /**
  * Runs `start` (which picks its ports with `freePort()` and cleans up after itself when it throws)
- * again when a port it picked was taken in between, up to `tries` times. The pages port has to be
- * known before compose (its URL is in the config), so it cannot simply listen on port 0.
+ * again when a port it picked was taken in between, up to `tries` times. A port that has to be
+ * known before compose (the API's, when a test needs it in the env) cannot simply be 0.
  */
 export async function retryOnPortClash<T>(start: () => Promise<T>, tries = 5): Promise<T> {
   for (let attempt = 1; ; attempt++) {
@@ -81,16 +81,14 @@ export async function retryOnPortClash<T>(start: () => Promise<T>, tries = 5): P
 }
 
 /** The env the composed process gets: no isolation (the unsafe option, acknowledged), loopback, random ports. */
-export function stackEnv(o: { dbUrl: string; dataDir: string; pagesPort: number; secret?: string }): Record<string, string> {
+export function stackEnv(o: { dbUrl: string; dataDir: string; secret?: string }): Record<string, string> {
   return {
     POLVO_DB: o.dbUrl,
     POLVO_DATA_DIR: o.dataDir,
     POLVO_PUBLIC_URL: ORIGIN,
-    POLVO_PAGES_URL: `http://127.0.0.1:${o.pagesPort}`,
     POLVO_HOST: "127.0.0.1",
     POLVO_PORT: "0",
     POLVO_MCP_PORT: "0",
-    POLVO_PAGES_PORT: String(o.pagesPort),
     BETTER_AUTH_SECRET: o.secret ?? randomBytes(24).toString("hex"),
     CREDENTIALS_MASTER_KEY: randomBytes(32).toString("hex"),
     POLVO_ISOLATION: "none",
@@ -163,14 +161,12 @@ export interface Stack {
   fake: FakeHarness;
   dbUrl: string;
   dataDir: string;
-  pagesPort: number;
   stop(): Promise<void>;
 }
 
 export async function startStack(o: {
   dbUrl: string;
   dataDir: string;
-  pagesPort?: number;
   slackPlugin?: Plugin;
   /** Replaces the Voice calls plugin; null leaves it out (a test that provides the voice services itself). */
   voicePlugin?: Plugin | null;
@@ -185,13 +181,8 @@ export async function startStack(o: {
   /** More environment, over `stackEnv`'s (e.g. `POLVO_VOICE_URL`). */
   env?: Record<string, string>;
 }): Promise<Stack> {
-  // A port the caller chose is kept (and fails as it would); a picked one is picked again on a clash.
-  return o.pagesPort !== undefined ? startStackOn(o, o.pagesPort) : retryOnPortClash(async () => startStackOn(o, await freePort()));
-}
-
-async function startStackOn(o: Parameters<typeof startStack>[0], pagesPort: number): Promise<Stack> {
   const env = {
-    ...stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort }),
+    ...stackEnv({ dbUrl: o.dbUrl, dataDir: o.dataDir }),
     ...(o.logLevel ? { POLVO_LOG_LEVEL: o.logLevel } : {}),
     ...o.env,
   };
@@ -222,7 +213,7 @@ async function startStackOn(o: Parameters<typeof startStack>[0], pagesPort: numb
     await composed.stop().catch(() => undefined);
     throw err;
   });
-  return { composed, urls, fake, dbUrl: o.dbUrl, dataDir: o.dataDir, pagesPort, stop: () => composed.stop() };
+  return { composed, urls, fake, dbUrl: o.dbUrl, dataDir: o.dataDir, stop: () => composed.stop() };
 }
 
 // ── HTTP client with a cookie jar ───────────────────────────────────────────────────────────
@@ -379,7 +370,7 @@ export function gitRepo(dir: string): string {
   return repo;
 }
 
-/** Removes a temp dir, including the read-only folders the pages store seals. */
+/** Removes a temp dir, including read-only folders in it. */
 export function removeDir(dir: string): void {
   try {
     rmSync(dir, { recursive: true, force: true });

@@ -1,8 +1,7 @@
-// The GitHub plugin: a bot account's token, the pull-request trigger and the review, escalate and
-// fix steps, four tools, and the Reviewer with two ready-made automations that the repo switches
-// install per repository (contract §1–4). Polling is the kernel's (G4); the screen is
-// `/settings/github`, served by `apps/api/src/modules/github/github.routes.ts` through
-// `GitHubControl`.
+// The GitHub plugin: a bot account's token, the pull-request trigger, the comment, label and list
+// steps, and four tools (contract §1–3). It bundles no automation (#623): owners build their own
+// flows from these steps. Polling is the kernel's (G4); the screen is the GitHub place `/github`, served by
+// `apps/api/src/modules/github/github.routes.ts` through `GitHubControl`.
 import { getGhIdentity, listGhRuns } from "@polvo/db/github";
 import {
   definePlugin,
@@ -16,11 +15,8 @@ import {
 } from "@polvo/kernel";
 import { GITHUB_PLUGIN_ID, type PluginSetupGuide } from "@polvo/shared";
 
-import { bundle, KEYS } from "./bundle.js";
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
-import { createLookup, GitHubLookup } from "./lookup.js";
-import { LOG_HOSTS } from "./log-hosts.js";
 import { createGithubEvalSource } from "./eval-source.js";
 import { readScorecard } from "./scorecard.js";
 import { createWork, GitHubWork } from "./work.js";
@@ -49,7 +45,7 @@ const SERVICES = [
 export const GITHUB_SETUP_GUIDE: PluginSetupGuide = {
   title: "Connect GitHub",
   intro:
-    "polvo reviews pull requests as a bot account you own. Make a GitHub account for the bot, give it access to your repositories, and paste its token on the GitHub screen at `/settings/github`.",
+    "polvo reviews pull requests as a bot account you own. Make a GitHub account for the bot, give it access to your repositories, and paste its token on the GitHub page (GitHub on the left strip, `/github`).",
   steps: [
     {
       title: "Make a bot account",
@@ -65,7 +61,7 @@ export const GITHUB_SETUP_GUIDE: PluginSetupGuide = {
     },
     {
       title: "Paste it in polvo",
-      body: "Open `/settings/github`, paste the token and choose Connect. polvo checks it with GitHub before saving it. Then switch on Auto review for a repository.",
+      body: "Open GitHub on the left strip (`/github`), paste the token and choose Connect. polvo checks it with GitHub before saving it.",
     },
   ],
   scopes: [
@@ -86,8 +82,8 @@ const inertScope: ScopeOf = () => null;
 
 export const GITHUB_FACTS: PluginFacts = {
   abilities: [
-    "Review each new commit on your pull requests, as one comment review from a bot account.",
-    "Ask you about findings that need a person, here and on the pull request.",
+    "Start your automations when a pull request changes.",
+    "Review a pull request when an agent asks, as one comment review from a bot account.",
     "Let your agents list pull requests, comment and label after you approve.",
   ],
   needs: [
@@ -104,7 +100,7 @@ export const GITHUB_FACTS: PluginFacts = {
         .filter((t) => !t.surface || t.surface.includes("agent"))
         .map((t) => ({ name: t.name, label: t.title, description: t.description })),
       automationNodes: nodes.map((n) => ({ type: n.type, kind: n.kind, label: n.label, description: n.description })),
-      bundles: [...(bundle.automations ?? []), ...(bundle.agents ?? [])].map((e) => e.key),
+      bundles: [],
     };
   },
   setupGuide: () => ({
@@ -141,7 +137,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     const s = scopeOf(ctx.space.id);
     if (!s) return { status: "unavailable", message: "Not enabled." };
     if (!(await hasToken(s)))
-      return { status: "unavailable", message: "No token yet. Connect the bot account on the GitHub screen (/settings/github)." };
+      return { status: "unavailable", message: "No token yet. Connect the bot account on the GitHub page (/github)." };
     const detail: Record<string, string> = { "api base": env.apiBase };
     let row;
     try {
@@ -174,14 +170,13 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       icon: "github-logo",
       summary: "Reviews your pull requests as a bot account and asks you about what needs a person.",
       description:
-        "Connects a GitHub bot account. Switch on Auto review for a repository and the Reviewer reads each new commit on its pull requests, in a read-only sandbox, and posts one comment review. It never approves, requests changes or merges. With Fixes on Small things, the small findings are fixed in a separate pull request into the PR's own branch, and what needs a person comes to you as an approval and a needs-human label. With Everything it can, every finding is fixed with tests and the repository's checks, and only architecture and product questions are asked, in threads on the pull request. Never a fork's. The switches are ready-made automations you can open and edit. Set it up on the GitHub screen at /settings/github.",
-      provides: ["tool_provider", "automation_node", "bundled_content", "ui"],
+        "Connects a GitHub bot account. Its trigger starts an automation when a pull request changes, and its steps list pull requests, comment and label. An agent can ask the Reviewer to review a pull request: it reads the head commit in a read-only sandbox and posts one comment review, and never approves, requests changes or merges. Set it up on the GitHub page (/github).",
+      provides: ["tool_provider", "automation_node", "ui"],
       defaultEnabled: false,
       uses: {
         services: SERVICES,
         secrets: [TOKEN_SLOT],
-        // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
-        hosts: [...env.allowedHosts, ...LOG_HOSTS],
+        hosts: env.allowedHosts,
         emits: [GITHUB_EVENT, "github.pull.closed", "evals.subject.ready"],
       },
       settings: {
@@ -190,7 +185,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
             key: TOKEN_SLOT,
             kind: "secret",
             label: "Bot account token",
-            help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${TOKEN_PAGE_URL}`,
+            help: `The bot account's fine-grained token. Easier on the GitHub page (/github), which checks it first. Make one on GitHub's token page: ${TOKEN_PAGE_URL}`,
             required: true,
             credentialType: "bearer",
           },
@@ -204,13 +199,11 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
         ],
       },
     },
-    bundle,
     facts: GITHUB_FACTS,
     load(host) {
       env = githubEnv(host.env, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
       markKey = markKeyOf(o.markKey ?? host.env[MARK_KEY_ENV]);
       host.services.provide(GitHubControl, createControl(scopes, deps));
-      host.services.provide(GitHubLookup, createLookup(scopes));
       const work = createWork(scopes);
       host.services.provide(GitHubWork, work);
       host.services.provide(evalSourceKey("github"), createGithubEvalSource(work));
@@ -236,4 +229,3 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
 }
 
 export const githubPlugin = createGithubPlugin();
-export { KEYS };

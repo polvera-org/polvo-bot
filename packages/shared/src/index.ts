@@ -2,7 +2,7 @@
 //
 // One file per domain, so steps that run in parallel each touch only their own.
 //
-// Ported from ref-a: errors, spaces, agents, skills, credentials, run events, pages (from sites).
+// Ported from ref-a: errors, spaces, agents, skills, credentials, run events.
 // New and PROVISIONAL until the `contract-freeze` step: auth, workspaces, sessions, threads,
 // plugins, market, team, automations, settings, and the additions marked in each ported file.
 
@@ -24,7 +24,6 @@ export * from "./plugins.js";
 export * from "./market.js";
 export * from "./team.js";
 export * from "./automations.js";
-export * from "./pages.js";
 export * from "./settings.js";
 export * from "./github.js";
 export * from "./nav-prefs.js";
@@ -34,7 +33,6 @@ export * from "./space-files.js";
 export * from "./push.js";
 export * from "./orchestration.js";
 export * from "./review.js";
-export * from "./proposals.js";
 export * from "./work.js";
 export * from "./office.js";
 export * from "./memory.js";

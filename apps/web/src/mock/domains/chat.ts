@@ -3,7 +3,6 @@ import {
   commitInput,
   isTerminalRunState,
   messageCreateInput,
-  PAGE_NAME_RE,
   pullRequestInput,
   runImageType,
   sessionCreateInput,
@@ -18,24 +17,22 @@ import {
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { screenshotSvg } from "../pictures";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
-import { buildHelperScript, buildScript, helperFails, pickScript, type ScriptKind } from "../scripts";
+import { buildScript, pickScript, type ScriptKind } from "../scripts";
 import {
   strip,
   T,
   type AgentRow,
   type BudgetRow,
   type DiffRow,
-  type EdgeRow,
   type EventRow,
   type MessageRow,
-  type PageRow,
   type PlaybackRow,
   type RunRow,
   type SessionRow,
   type WorkspaceRow,
 } from "../types";
 import { enabledPlugins } from "./plugins";
-import { byNewest, getInSpace, items, slugify } from "./util";
+import { byNewest, getInSpace, items } from "./util";
 
 const NEW_TITLE = "New chat";
 
@@ -120,66 +117,6 @@ export function newSession(
   return svc.db.table<SessionRow>(T.sessions).insert(row);
 }
 
-/** "Build a landing page for the spring sale" -> { name: "landing-page-for-the-spring", title: … }. */
-export function pageFromPrompt(prompt: string): { name: string; title: string } {
-  const plain = prompt
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^(please\s+)?(build|make|create|draft|write|design|put together)\s+/i, "")
-    .replace(/^(me\s+)?(an?|the)\s+/i, "")
-    .replace(/[.!?]+$/, "");
-  const title = (plain.charAt(0).toUpperCase() + plain.slice(1)).slice(0, 60) || "New page";
-  let name = slugify(title).slice(0, 28).replace(/-+$/, "");
-  if (!PAGE_NAME_RE.test(name)) name = "new-page";
-  return { name, title };
-}
-
-/** The page a `page` run builds: a draft with one more version that is ready to preview. */
-function buildPage(svc: Svc, session: SessionRow, agent: AgentRow | undefined, prompt: string) {
-  const { name, title } = pageFromPrompt(prompt);
-  const pages = svc.db.table<PageRow>(T.pages);
-  const now = svc.now();
-  const existing = pages.find((p) => p.spaceId === session.spaceId && p.name === name);
-  const version = (existing?.deploys.reduce((n, d) => Math.max(n, d.version ?? 0), 0) ?? 0) + 1;
-  const url = `http://pages.local/${name}`;
-  const deploy: PageRow["deploys"][number] = {
-    id: svc.uuid(),
-    version,
-    status: "ready",
-    errorCode: null,
-    fileCount: 6,
-    sizeBytes: 212_480,
-    live: false,
-    previewUrl: `${url}?v=${version}`,
-    changeSummary: version === 1 ? "First draft" : "Rebuilt from the conversation",
-    sessionId: session.id,
-    createdByKind: "agent",
-    createdById: agent?.slug ?? "agent",
-    createdAt: now,
-    finishedAt: now,
-  };
-  if (existing) {
-    pages.update(existing.id, { deploys: [deploy, ...existing.deploys], updatedAt: now });
-  } else {
-    pages.insert({
-      id: svc.uuid(),
-      spaceId: session.spaceId,
-      name,
-      title,
-      status: "draft",
-      target: { kind: "local", url, private: true },
-      liveUrl: null,
-      liveVersion: null,
-      publishedAt: null,
-      workspaceId: session.workspaceId,
-      createdAt: now,
-      updatedAt: now,
-      deploys: [deploy],
-    });
-  }
-  return { name, title: existing?.title ?? title, version, previewUrl: deploy.previewUrl ?? url };
-}
-
 /** Why the router chose what it chose, in a line the owner can read. */
 function pickReason(session: SessionRow, prompt: string): RunEventBody {
   if (session.pickedBy === "owner") {
@@ -253,37 +190,10 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
       svc.db.table<AttachmentRow>(ATTACHMENTS).update(a.id, { messageId: message.id });
 
   const agent = svc.db.table<AgentRow>(T.agents).get(session.agentId);
-  const edge = svc.db
-    .table<EdgeRow>(T.edges)
-    .find((e) => e.spaceId === session.spaceId && e.fromAgentId === session.agentId);
-  const target = edge ? svc.db.table<AgentRow>(T.agents).get(edge.toAgentId) : undefined;
   const workspace = session.workspaceId
     ? svc.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId)
     : undefined;
-  const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace, hasDelegate: !!target });
-
-  let delegate = null;
-  if (kind === "delegation" && target && !o.steps) {
-    // The helper works in its own session, played alongside the one that asked.
-    const child = newSession(svc, {
-      agent: target,
-      workspaceId: null,
-      title: `${target.name}: ${text.slice(0, 40)}`,
-      pickedBy: "agent",
-      parentSessionId: session.id,
-    });
-    const task = `Find two or three solid sources on: ${text}`;
-    const started = startRun(svc, child, task, {
-      author: "agent",
-      steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: text, fails: helperFails(text) }),
-    });
-    delegate = {
-      agentId: target.id,
-      name: target.name,
-      childSessionId: child.id,
-      childRunId: started.run.id,
-    };
-  }
+  const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace });
 
   const budget = svc.db.table<BudgetRow>(T.budgets).get(session.spaceId);
   const script = o.steps
@@ -295,8 +205,6 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
         id: svc.uuid,
         agentName: agent?.name ?? "The agent",
         workspaceName: workspace?.name ?? null,
-        delegate,
-        page: kind === "page" ? buildPage(svc, session, agent, text) : null,
         ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
         // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
         ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),

@@ -72,6 +72,18 @@ export interface BundleDepsResult {
   deleted?: Record<string, string>;
 }
 
+/** The skills of one bundled automation to bring up to their source (`refreshSkills`). */
+export interface SkillRefreshRequest {
+  pluginId: string;
+  skills: string[];
+}
+
+/** What `refreshSkills` did: the keys it updated, and the names of edited copies it left. */
+export interface SkillRefreshResult {
+  updated: string[];
+  edited: string[];
+}
+
 export interface AutomationsDeps {
   /** A getter, because the kernel is created with `automations.host` in its host list. */
   kernel: () => KernelLike;
@@ -89,6 +101,14 @@ export interface AutomationsDeps {
    * already in the space are found by their source key, oldest first.
    */
   bundleDeps?: (space: SpaceRef, req: BundleDepsRequest) => Promise<BundleDepsResult>;
+  /**
+   * Brings the installed copies of a bundled automation's skills up to their source, as the
+   * Market's Update would: an untouched copy with a newer version takes it; a copy the owner
+   * edited is left as it is and named in `edited`. A skill not installed is skipped. Owned by
+   * whoever installs bundled skills (`apps/api`). Default: nothing is updated, nothing is named.
+   * Used when a routine moves off a retired tool (#643), so it never runs under an older skill.
+   */
+  refreshSkills?: (space: SpaceRef, req: SkillRefreshRequest) => Promise<SkillRefreshResult>;
   /** Test hook, passed to the runner. */
   onTransition?: (t: Transition) => void;
   /** A trigger's `arm` that takes longer fails. Default `PLUGIN_DEADLINE_MS["trigger.arm"]` (10 s). */

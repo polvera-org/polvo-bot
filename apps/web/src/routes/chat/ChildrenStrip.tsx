@@ -15,14 +15,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
-  isLiveProposal,
   useChildren,
   useMergeChild,
   useStopChild,
-  useThreadProposals,
   type Child,
   type ChildMergeResult,
-  type Proposal,
 } from "../../api";
 import { useAgentLook } from "../../lib/agents";
 import { safeHref } from "../../lib/links";
@@ -36,8 +33,8 @@ import {
   diffWords,
   filesWords,
   mergeOutcomeWords,
+  needsYou,
   openChildren,
-  proposalStatus,
   refusalWords,
 } from "../../lib/children";
 import { formatCost } from "./run";
@@ -46,10 +43,9 @@ import "./children.css";
 
 export { childrenSummary };
 
+/** The face by state; "needs you" only for a real decision (`needsYou`, #499). */
 const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
   running: "working",
-  waiting: "needs-you",
-  in_review: "needs-you",
   conflicts: "failed",
   failed: "failed",
   reported: "done",
@@ -85,23 +81,31 @@ function ChildLinks({ child }: { child: Child }) {
   );
 }
 
-function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null }) {
+/** What closing a child does, for its dialog. */
+function closeWords(child: Child, report: boolean): string {
+  if (report || child.kind === "scratch")
+    return "Its chat is archived and its copy removed. You can still read its report.";
+  const kept = `Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`;
+  // Closing a row with a pull request out leaves the pull request alone (#499).
+  const pr = child.prUrl ? " Its pull request stays as it is on GitHub." : "";
+  return `Its chat is archived and its copy removed. ${kept}${pr}`;
+}
+
+function ChildRow({ child }: { child: Child }) {
   const look = useAgentLook()(child.agentId);
   const navigate = useNavigate();
   const stop = useStopChild();
   const merge = useMergeChild();
   const { toast } = useToast();
   const [closing, setClosing] = useState(false);
-  const next = childNext(child, proposal);
-  const proposed = proposal ? proposalStatus(proposal) : null;
+  const next = childNext(child);
   // A finished child that changed nothing is done, whatever its row says (it may have reported
   // before the server read it that way).
   const status =
     next.report && child.state === "reported"
       ? { label: "Done", tone: "done" as const }
       : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
-  // Its state only mirrors its pull request (in review, open): the proposal's pill says it once.
-  const mirrored = proposed !== null && (child.state === "in_review" || child.state === "pr_open");
+  const face = needsYou(child) ? "needs-you" : (FACE[child.state] ?? "idle");
   const checks =
     child.checks === "passed"
       ? "Checks passed"
@@ -141,9 +145,9 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       className="child-row"
       data-testid="child-row"
       data-state={child.state}
-      aria-label={`${child.title}, ${look.name}, ${mirrored && proposed ? `pull request: ${proposed.label}` : status.label}`}
+      aria-label={`${child.title}, ${look.name}, ${status.label}`}
     >
-      <AgentAvatar seed={look.seed} size={32} state={FACE[child.state] ?? "idle"} />
+      <AgentAvatar seed={look.seed} size={32} state={face} />
       <div className="child-row__main">
         <span className="child-row__title">
           <span className="child-row__name">{child.title}</span>
@@ -183,12 +187,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       </div>
       <span />
       <div className="child-row__status">
-        {mirrored ? null : <StatusPill tone={status.tone}>{status.label}</StatusPill>}
-        {proposed ? (
-          <StatusPill tone={proposed.tone} data-testid="child-proposal">
-            Pull request: {proposed.label}
-          </StatusPill>
-        ) : null}
+        <StatusPill tone={status.tone}>{status.label}</StatusPill>
         <ChildLinks child={child} />
         <div className="child-row__actions">
           <Button size="sm" variant="ghost" onClick={() => void navigate(`/chat/${child.threadId}`)}>
@@ -237,11 +236,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
         onConfirm={close}
         loading={stop.isPending}
         title={`Close ${child.title}?`}
-        description={
-          next.report || child.kind === "scratch"
-            ? "Its chat is archived and its copy removed. You can still read its report."
-            : `Its chat is archived and its copy removed. Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`
-        }
+        description={closeWords(child, next.report)}
         confirmLabel="Close it"
         tone="danger"
       />
@@ -299,30 +294,14 @@ export function ChildrenStrip({ threadId }: { threadId: string }) {
   const children = useChildren(threadId);
   // Closed children are left out: only closed ones, and there is no strip.
   const list = openChildren(children.data ?? []);
-  const proposals = useThreadProposals(threadId, list.length > 0);
-  // Each child's live pull request proposal on this chat, if it has one; else its last one.
-  const proposalOf = (c: Child): Proposal | null => {
-    const mine = (proposals.data ?? []).filter(
-      (p) => p.childId === c.id || p.source.threadId === c.threadId,
-    );
-    return mine.find(isLiveProposal) ?? mine[0] ?? null;
-  };
   // The strip goes with the last open child, and whether it was expanded goes with it: the next
   // helper brings it back as one line.
   if (list.length === 0) return null;
-  return <StripBody threadId={threadId} list={list} proposalOf={proposalOf} />;
+  return <StripBody threadId={threadId} list={list} />;
 }
 
 /** The strip itself, mounted only while a child is open, so it always comes back collapsed. */
-function StripBody({
-  threadId,
-  list,
-  proposalOf,
-}: {
-  threadId: string;
-  list: Child[];
-  proposalOf: (c: Child) => Proposal | null;
-}) {
+function StripBody({ threadId, list }: { threadId: string; list: Child[] }) {
   const [open, setOpen] = useState(false);
   const id = `children-${threadId}`;
   return (
@@ -346,7 +325,7 @@ function StripBody({
       {open ? (
         <ul className="children-strip__rows polvo-scroll" id={id} role="list">
           {list.map((c) => (
-            <ChildRow key={c.id} child={c} proposal={proposalOf(c)} />
+            <ChildRow key={c.id} child={c} />
           ))}
         </ul>
       ) : null}

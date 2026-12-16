@@ -63,7 +63,8 @@
 //   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
 //   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
 //   CRABAGENT_ALLOWED_ROOTS                                     the session's folders, nothing else
-//   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
+//   SANDCRAB_AGENT_CONTEXT_WINDOW                               the model's window, when known
+//   SANDCRAB_AGENT_COMPACT_AT                                   the compaction target, always
 //   SANDCRAB_AGENT_HOST_OWNED                                   `skills`: polvo gives the skills
 import { isAbsolute, join } from "node:path";
 
@@ -71,7 +72,7 @@ import { CREDENTIAL_PROXY_SPECS, isCredentialProxyToken, isRecord } from "@polvo
 import { AcpError, acpSkillsRoot, type AcpAuth, type AcpCompaction, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
-import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
+import { CRABAGENT_DEFAULT_COMPACT_AT, CRABAGENT_PROVIDER_MODELS, compactAtPct, type CrabagentProvider } from "./models.js";
 
 export const CRABAGENT_HARNESS_ID = "crabagent";
 /** The `bins` key of the binary, and the recipe id (`POLVO_CRABAGENT_BIN`). */
@@ -259,6 +260,27 @@ export const CRABAGENT_TOOL_CALL_HOLD_MS = 180_000;
  */
 export const CRABAGENT_MCP_CALL_TIMEOUT_SECS = CRABAGENT_TOOL_CALL_HOLD_MS / 1000 + 60;
 
+/**
+ * `SANDCRAB_AGENT_MAX_TURNS`: the most model requests crabagent makes in one turn of its own
+ * (`--max-turns`; `CRABAGENT_MAX_TURNS` is its legacy alias, never written here). Beyond it
+ * crabagent stops the turn with `max_turn_requests` and says so; polvo's own run limits
+ * (`DEFAULT_RUN_LIMITS`: 320 turns, 2 h) still end the run on top.
+ */
+export const CRABAGENT_MAX_TURNS_ENV = "SANDCRAB_AGENT_MAX_TURNS";
+/**
+ * `SANDCRAB_AGENT_CONTEXT_WINDOW` (`--context-window`): the model's window in tokens.
+ * `CRABAGENT_CONTEXT_WINDOW` is its legacy alias, never written here.
+ */
+export const CRABAGENT_CONTEXT_WINDOW_ENV = "SANDCRAB_AGENT_CONTEXT_WINDOW";
+/**
+ * `SANDCRAB_AGENT_COMPACT_AT` (`--compact-at`, Sandcrab v0.4.2): compact when the conversation
+ * takes this percent of the window less the answer's reserve. crabagent reads 0 as never; polvo
+ * passes 1 to 100 only.
+ */
+export const CRABAGENT_COMPACT_AT_ENV = "SANDCRAB_AGENT_COMPACT_AT";
+/** The most crabagent's `--max-turns` takes: a u32 (its parser refuses more). */
+export const CRABAGENT_MAX_TURNS_MAX = 4_294_967_295;
+
 export const NOT_SIGNED_IN =
   "crabagent has no API key. Paste the key of the chosen provider on the crabagent plugin page.";
 
@@ -287,10 +309,20 @@ export interface CrabagentProfileOptions {
    */
   templatesDir: string | null;
   /**
-   * `CRABAGENT_CONTEXT_WINDOW`: the model's context window in tokens. Null: crabagent's own
-   * figure (per model family, else 128000).
+   * The context window of a model with none of its own (`contextWindowTokens`), in tokens. Null:
+   * crabagent's own figure (per model family, else 128000).
    */
   contextWindow?: number | null;
+  /**
+   * The compaction target of a model not in `models` (each listed model carries its own). Null:
+   * crabagent's own default.
+   */
+  compactAt?: number | null;
+  /**
+   * `SANDCRAB_AGENT_MAX_TURNS`: the most model requests crabagent makes in one turn of its own,
+   * before it stops with `max_turn_requests`. Null: not set, crabagent's own default.
+   */
+  maxTurns?: number | null;
 }
 
 /** The providers whose runs crabagent gives a cost for (`_meta.sandcrab.runCostUsd`). */
@@ -654,6 +686,26 @@ function modelClientEnv(o: CrabagentProfileOptions, proxied: boolean): Record<st
   return { CRABAGENT_PROVIDER: provider, ...(baseUrl ? { CRABAGENT_BASE_URL: baseUrl } : {}) };
 }
 
+/**
+ * The window and the compaction target of a run (#644). The window: the model's own, else the
+ * plugin's. The target: the agent's (`req.compactAtPct`, when a whole percent from 1 to 100), else
+ * the model's, else the plugin's, else crabagent's own default, passed all the same so the figure
+ * polvo shows is the one crabagent uses.
+ */
+export function crabagentContextEnv(
+  o: Pick<CrabagentProfileOptions, "models" | "contextWindow" | "compactAt">,
+  model: string | null,
+  agentTarget: number | undefined,
+): Record<string, string> {
+  const m = model ? o.models.find((x) => x.id === model) : undefined;
+  const window = m?.contextWindowTokens ?? o.contextWindow ?? null;
+  const target = compactAtPct(agentTarget) ?? m?.compactAtPct ?? o.compactAt ?? CRABAGENT_DEFAULT_COMPACT_AT;
+  return {
+    ...(window ? { [CRABAGENT_CONTEXT_WINDOW_ENV]: String(window) } : {}),
+    [CRABAGENT_COMPACT_AT_ENV]: String(target),
+  };
+}
+
 function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
   const { req, bins } = i;
   // Refused here, before anything starts: crabagent would exit with its own error, and polvo
@@ -678,7 +730,8 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
       ...(roots ? { CRABAGENT_ALLOWED_ROOTS: roots } : {}),
-      ...(o.contextWindow ? { CRABAGENT_CONTEXT_WINDOW: String(o.contextWindow) } : {}),
+      ...crabagentContextEnv(o, model, req.compactAtPct),
+      ...(o.maxTurns ? { [CRABAGENT_MAX_TURNS_ENV]: String(o.maxTurns) } : {}),
       SANDCRAB_AGENT_HOST_OWNED: CRABAGENT_HOST_OWNED,
     },
   };

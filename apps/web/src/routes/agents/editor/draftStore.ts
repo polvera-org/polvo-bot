@@ -34,7 +34,15 @@ function monthlyFromDraft(f: Record<string, unknown>): string {
 }
 
 /** Anything stored may be stale or hand-edited: take only what has the right shape. */
-export function readDraft(key: string, savedDiagnostics = false): StoredDraft | null {
+/**
+ * `savedDiagnostics`, `savedCompactAt`: the saved agent's values, for a draft written before the
+ * field existed, so restoring it never changes what the owner did not touch.
+ */
+export function readDraft(
+  key: string,
+  savedDiagnostics = false,
+  savedCompactAt = "",
+): StoredDraft | null {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
@@ -62,6 +70,7 @@ export function readDraft(key: string, savedDiagnostics = false): StoredDraft | 
         typeof f.canReadDiagnostics === "boolean" ? f.canReadDiagnostics : savedDiagnostics,
       autonomy: typeof f.autonomy === "boolean" ? f.autonomy : d.autonomy,
       voiceId: str(f.voiceId, ""),
+      compactAt: str(f.compactAt, savedCompactAt),
     };
     return {
       form,

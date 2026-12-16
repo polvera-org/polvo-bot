@@ -4,9 +4,7 @@
 // branch, commit and remote (CHAT-27).
 //
 // Split by concern (health design 6.1): this file builds the context (`actions/ctx.ts`) and returns
-// the public object. Pull request proposals are not made here: the extension that provides them
-// (`pullRequests` on `SessionActionsDeps`) is read at each call, and builds its service from the
-// functions returned below.
+// the public object.
 //
 //   actions/types.ts     public types              actions/ctx.ts            context, shared reads
 //   actions/checkout.ts  status, diff, commit      actions/pull-requests.ts  push, pull request
@@ -33,9 +31,9 @@ import { checkBaseBranch, workspaceBranches } from "./actions/branches.js";
 import { diskFile, diskImage, diskTree, folderSource } from "./actions/folder-disk.js";
 import { folderFile, folderImage, folderTree } from "./actions/folder-files.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
-import { checksOf, load, onPublished, tellPublished, writeupOf } from "./actions/ctx.js";
+import { load, onPublished } from "./actions/ctx.js";
 import { freshness, gitCredentialFor, prepareWorkspace, sync } from "./actions/folders.js";
-import { executeApproved, remoteNameFor, requestPr } from "./actions/pull-requests.js";
+import { executeApproved, requestPr } from "./actions/pull-requests.js";
 import type { SessionActionsDeps } from "./actions/types.js";
 import { createWriteups } from "./writeup.js";
 
@@ -128,11 +126,6 @@ export function createSessionActions(d: SessionActionsDeps) {
     listStale,
     saveAttachment: bind(saveAttachment),
     prepareWorkspace: bind(prepareWorkspace),
-    // What pull request proposals read and tell chats with (`proposals/extension.ts`).
-    writeupOf: bind(writeupOf),
-    checksOf: bind(checksOf),
-    remoteNameFor: bind(remoteNameFor),
-    tellPublished: bind(tellPublished),
   };
 }
 

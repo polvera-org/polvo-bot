@@ -25,7 +25,7 @@ import type { Agent, AgentCreate, Child, Message, Workspace } from "@polvo/db";
 
 import { createOrchestration } from "../../src/index.js";
 import type { EngineConfig, Orchestration, OrchestrationConfig } from "../../src/index.js";
-import { TEAM_TOOLS } from "../delegation/support.js";
+import { TEAM_TOOLS } from "../support/team.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 
@@ -145,7 +145,6 @@ export async function startCrew(o: CrewOptions): Promise<Crew> {
     async settle() {
       for (let i = 0; i < 3; i++) {
         await t.engine.idle();
-        await orch.proposals.idle();
         await orch.idle();
       }
       await t.engine.idle();

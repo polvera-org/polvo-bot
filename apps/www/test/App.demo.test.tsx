@@ -82,8 +82,8 @@ describe("the first-fold demo", () => {
     /* back in the chat when you are asked: the hand-offs are printed there */
     playUntil(demo, "ask");
     expect(d.getByText(content.DEMO.scout.title)).toBeInTheDocument();
-    expect(d.getByText(content.DEMO.pixel.title)).toBeInTheDocument();
-    expect(d.getByText(content.DEMO.pixel.workingLine)).toBeInTheDocument();
+    expect(d.getByText(content.DEMO.bram.title)).toBeInTheDocument();
+    expect(d.getByText(content.DEMO.bram.workingLine)).toBeInTheDocument();
     const card = d.getByTestId("demo-approval");
     expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
     expect(within(card).getByText(content.DEMO.approval.summary)).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe("the first-fold demo", () => {
     expect(allow).not.toHaveClass("polvo-button--sky");
     expect(allow).not.toHaveClass("is-pressed");
     /* nothing is published while it waits */
-    expect(d.queryByText(content.DEMO.pixel.done)).toBeNull();
+    expect(d.queryByText(content.DEMO.bram.done)).toBeNull();
 
     playUntil(demo, "tap");
     expect(d.getByRole("button", { name: content.DEMO.approval.allow })).toHaveClass("is-pressed");
@@ -100,7 +100,7 @@ describe("the first-fold demo", () => {
     playUntil(demo, "allowed");
     expect(d.queryByTestId("demo-approval")).toBeNull();
     expect(d.getByText(content.DEMO.approval.yes)).toBeInTheDocument();
-    expect(d.getAllByText(content.DEMO.pixel.done).length).toBeGreaterThan(0);
+    expect(d.getAllByText(content.DEMO.bram.done).length).toBeGreaterThan(0);
 
     playUntil(demo, "result");
     expect(d.getAllByText(content.DEMO.answer).length).toBeGreaterThan(0);
@@ -150,10 +150,10 @@ describe("the first-fold demo", () => {
     /* the chart says who waits on you and who is working */
     const overview = within(d.getByTestId("demo-overview"));
     const asking = overview.getByRole("button", {
-      name: /^Ori, lead\. Needs your OK: Publish page/,
+      name: /^Ori, lead\. Needs your OK: Open a pull request/,
     });
     expect(asking).toHaveTextContent(content.OFFICE.words.needs);
-    /* the header counts the octopuses the chart draws: Pixel works, Ori waits on you */
+    /* the header counts the octopuses the chart draws: Ayan works, Ori waits on you */
     const office = overview.getByTestId("demo-chart");
     expect(office.querySelectorAll("[data-agent]")).toHaveLength(5);
     expect(office.querySelectorAll('[data-agent][data-state="working"]')).toHaveLength(1);
@@ -174,7 +174,7 @@ describe("the first-fold demo", () => {
     /* whoever waits on you opens its chat, where it can be answered */
     fireEvent.click(
       within(d.getByTestId("demo-overview")).getByRole("button", {
-        name: /^Ori, lead\. Needs your OK: Publish page/,
+        name: /^Ori, lead\. Needs your OK: Open a pull request/,
       }),
     );
     expect(d.getByTestId("demo-approval")).toBeInTheDocument();
@@ -186,9 +186,9 @@ describe("the first-fold demo", () => {
     expect(d.getByTestId("demo-chart").querySelector('[data-state="needs"]')).toBeNull();
     /* an octopus opens its chat */
     fireEvent.click(
-      within(d.getByTestId("demo-overview")).getByRole("button", { name: /^Pixel, pages\./ }),
+      within(d.getByTestId("demo-overview")).getByRole("button", { name: /^Ayan, building\./ }),
     );
-    expect(d.getByPlaceholderText(content.TALKS.pixel.composer)).toBeInTheDocument();
+    expect(d.getByPlaceholderText(content.TALKS.bram.composer)).toBeInTheDocument();
 
     /* and the script takes it back */
     fireEvent.click(d.getByRole("button", { name: content.DEMO.replay }));
@@ -200,7 +200,7 @@ describe("the first-fold demo", () => {
     const { container } = render(<App />);
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
-    for (const who of ["scout", "pixel", "quill", "juno"] as const) {
+    for (const who of ["scout", "bram", "quill", "juno"] as const) {
       fireEvent.click(demo.querySelector<HTMLElement>(`[data-chat="${who}"] button`)!);
       expect(demo.querySelector(`[data-chat="${who}"]`)).toHaveAttribute("data-selected");
       expect(d.getByText(content.TALKS[who].lines.at(-1)!.text)).toBeInTheDocument();
@@ -223,8 +223,8 @@ describe("the first-fold demo", () => {
     expect(demo.dataset.step).toBe("ask");
     fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.deny }));
     expect(d.getByText(content.DEMO.approval.no)).toBeInTheDocument();
-    expect(d.getByText(content.DEMO.pixel.stopped)).toBeInTheDocument();
-    expect(d.queryByText(content.DEMO.pixel.done)).toBeNull();
+    expect(d.getByText(content.DEMO.bram.stopped)).toBeInTheDocument();
+    expect(d.queryByText(content.DEMO.bram.done)).toBeNull();
     expect(d.queryByText(content.DEMO.receipt)).toBeNull();
   });
 

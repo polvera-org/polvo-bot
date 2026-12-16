@@ -5,26 +5,16 @@ import type { GithubFindingV2 } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
 import { ciReadyLine, unreadWords } from "../src/ci.js";
-import { buildCiPaused } from "../src/ci-pause.js";
-import { CI_UNREAD } from "../src/loop.js";
 import { hasValidMark, markedLedgerId, markKeyOf, runMark } from "../src/mark.js";
 import {
   agentInline,
   agentMarkdown,
-  buildEscalation,
-  buildFixPr,
-  buildFixReply,
-  buildFixStopped,
   buildQuestion,
   buildReady,
   buildReview,
   buildReviewsUsed,
-  buildRoundsUsed,
   buildTooLarge,
-  CI_CHECKS,
   diffIndex,
-  fixCommitMessage,
-  fixMarker as fixMarkerOf,
   fixTitle,
   POLVO_MARKER_RE,
 } from "../src/markdown.js";
@@ -81,44 +71,8 @@ describe("the frozen forms (#234)", () => {
     );
   });
 
-  it("heads and signs a fix `[auto-fix]`, stopped or not", () => {
-    const base = {
-      prNumber: 3,
-      reviewUrl: null,
-      findings: [minor],
-      checks: { kind: "none" as const },
-      ledgerId: ID,
-      redact: same,
-    };
-    const pr = buildFixPr(base);
-    expect(pr.startsWith("### [auto-fix]\n")).toBe(true);
-    expect(pr).toContain("\n_Made by an automated fixer. Review it like any other change._\n");
-    const stopped = buildFixPr({ ...base, stopped: "The fix was not added." });
-    expect(stopped.startsWith("### [auto-fix]\n")).toBe(true);
-    expect(stopped).toContain("\n_Made by an automated fixer._\n");
-  });
-
-  it("says a stop as `[auto-fix] stopped`", () => {
-    const text = buildFixStopped({
-      why: "the fix run did not finish.",
-      ledgerId: ID,
-      label: "needs-human",
-    });
-    expect(text.startsWith("### [auto-fix] stopped\n")).toBe(true);
-    expect(text).toContain("\n[auto-fix] stopped: the fix run did not finish.\n");
-    expect(text).toContain("It is labelled `needs-human`. Re-run it, or push a fix.");
-  });
-
-  it("says a CI wait as `[auto-fix] waiting for CI`", () => {
-    expect(buildCiPaused("a".repeat(40)).startsWith("### [auto-fix] waiting for CI\n")).toBe(true);
-  });
-
-  it("titles the fix `[auto-fix] findings in #N` and ends its commit with `Auto-Run:`", () => {
+  it("titles a fix `[auto-fix] findings in #N`, which still tells the fix PRs made before #623", () => {
     expect(fixTitle(45)).toBe("[auto-fix] findings in #45");
-    expect(fixCommitMessage(45, ID, "f".repeat(64))).toBe(
-      `[auto-fix] findings in #45\n\nAuto-Run: ${ID} ${"f".repeat(64)}`,
-    );
-    expect(fixCommitMessage(45, ID)).toBe(`[auto-fix] findings in #45\n\nAuto-Run: ${ID}`);
   });
 
   it("posts an in-app answer as the owner's", () => {
@@ -130,39 +84,7 @@ describe("the frozen forms (#234)", () => {
 
 describe("no product name on GitHub (#234)", () => {
   const POLVO = /polvo/i;
-  const failed = {
-    command: "pnpm test",
-    status: "failed" as const,
-    exit: 1,
-    timedOut: false,
-    durationMs: 1000,
-    tail: "",
-  };
-  const checks = {
-    kind: "ran" as const,
-    tries: 1,
-    brokenAfterTries: false,
-    rows: [
-      {
-        command: "pnpm test",
-        install: false,
-        baseline: failed,
-        fix: failed,
-        secondRun: null,
-        verdict: "env" as const,
-        diff: null,
-      },
-    ],
-  };
-
   it("in every comment, body and title the builders make", () => {
-    const fix = {
-      prNumber: 3,
-      reviewUrl: "https://github.com/acme/app/pull/3#review-1",
-      findings: [minor],
-      ledgerId: ID,
-      redact: same,
-    };
     const texts = [
       buildReview({
         findings: { version: 2, summary: "s", findings: [minor, question] },
@@ -174,26 +96,7 @@ describe("no product name on GitHub (#234)", () => {
       buildQuestion({ finding: question, questionId: ID, redact: same, wholePr: true }),
       buildReviewsUsed({ reviews: 2, ledgerId: ID }),
       buildTooLarge({ lines: "4,000", limit: "3,000", ledgerId: ID }),
-      buildFixStopped({ why: "it could not finish the fix.", ledgerId: ID, label: "needs-human" }),
       fixTitle(3),
-      buildFixPr({ ...fix, checks }),
-      buildFixPr({ ...fix, checks: { kind: "ci" } }),
-      buildFixPr({
-        ...fix,
-        checks: { kind: "dev_mode" },
-        landed: { sha: "c".repeat(40), branch: "feature-1", opened: false },
-      }),
-      buildFixPr({
-        ...fix,
-        checks: { kind: "none" },
-        landed: { sha: "c".repeat(40), branch: "feature-1", opened: true },
-      }),
-      buildFixPr({ ...fix, checks: { kind: "none" }, stopped: "The fix was not added." }),
-      buildFixReply({ fixPrNumber: 4, draft: true, ledgerId: ID }),
-      buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID }),
-      buildFixReply({ fixPrNumber: 4, draft: false, ledgerId: ID, into: { branch: "v0.5.0", held: "a version branch", findings: [minor], redact: same } }),
-      buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID, into: { branch: "v0.5.0", held: "the default branch", findings: [minor], redact: same } }),
-      buildFixPr({ ...fix, checks: { kind: "ci" }, into: { branch: "v0.5.0", held: "a version branch" } }),
       buildReady({
         fixed: 1,
         decisions: 0,
@@ -201,12 +104,7 @@ describe("no product name on GitHub (#234)", () => {
         headSha: "a".repeat(40),
         ledgerId: ID,
       }),
-      buildRoundsUsed({ rounds: 2, findings: [minor], ledgerId: ID, redact: same }),
-      buildEscalation({ findings: [question], reviewId: ID, redact: same }),
-      buildCiPaused("a".repeat(40)),
-      buildCiPaused("a".repeat(40), { state: "unknown", text: CI_UNREAD }),
       buildInAppReply("Valkey", ID),
-      CI_CHECKS,
       unreadWords([
         { source: "check runs", denied: true },
         { source: "commit statuses", denied: false },
@@ -331,7 +229,7 @@ describe("the trailer, old and new (#234)", () => {
 
   it("reads `Auto-Run:` and the old `Polvo-Run:` alike: the mark does not cover the name", () => {
     for (const message of [
-      fixCommitMessage(1, ID, mark),
+      `[auto-fix] findings in #1\n\nAuto-Run: ${ID} ${mark}`,
       `polvo: fix findings in #1\n\nPolvo-Run: ${ID} ${mark}`,
     ]) {
       expect(hasValidMark(key, "acme/app", commit(message))).toBe(true);
@@ -572,18 +470,6 @@ describe("agent markdown: the allowlist (contract §5)", () => {
     const inline = agentInline("see https://e.example/x|@alice #12 and www.e.example|#3", 200, { table: true });
     expect(inline).toBe(`see \`https://e.example/x\`\\|@${ZWSP}alice #${ZWSP}12 and \`www.e.example\`\\|#${ZWSP}3`);
     for (const cell of cells(inline)) expect(outsideCode(cell)).not.toMatch(BARE);
-    // The host's own table in a fix: the title's cell.
-    const pr = buildFixPr({
-      prNumber: 3,
-      reviewUrl: null,
-      findings: [{ ...minor, title: "https://e.example/x|@alice #12" }],
-      checks: { kind: "none" },
-      ledgerId: ID,
-      redact: same,
-    });
-    const row = pr.split("\n").find((l) => l.startsWith("| 🟡"))!;
-    expect(row).toBe(`| 🟡 Minor | \`https://e.example/x\`\\|@${ZWSP}alice #${ZWSP}12 | \`src/a.ts:2\` |`);
-    for (const cell of cells(row)) expect(outsideCode(cell)).not.toMatch(BARE);
   });
 
   it("never carries a hidden marker in a finding's path, which the schema lets through (review)", () => {
@@ -592,9 +478,6 @@ describe("agent markdown: the allowlist (contract §5)", () => {
     const texts = [
       buildReview({ findings: { version: 2, summary: "s", findings: [f] }, diff: diffIndex([]), ledgerId: ID, redact: same }).body,
       buildQuestion({ finding: { ...question, path: fake, line: 1 }, questionId: ID, redact: same }),
-      buildEscalation({ findings: [f], reviewId: ID, redact: same }),
-      buildRoundsUsed({ rounds: 2, findings: [f], ledgerId: ID, redact: same }),
-      buildFixPr({ prNumber: 3, reviewUrl: null, findings: [f, f], checks: { kind: "none" }, ledgerId: ID, redact: same }),
     ];
     for (const text of texts) {
       const lines = text.split("\n");
@@ -691,53 +574,4 @@ describe("the layout", () => {
     expect(built.body).toContain("_One is a note on the changed lines; the rest are below._");
   });
 
-  it("a landed fix: the headline, a table of what it fixed, and the details folded away", () => {
-    const text = buildFixPr({
-      prNumber: 3,
-      reviewUrl: "https://github.com/acme/app/pull/3#pullrequestreview-1",
-      findings: [bug, { ...minor, title: "a|b" }],
-      checks: { kind: "ci" },
-      ledgerId: ID,
-      redact: same,
-      landed: { sha: "c".repeat(40), branch: "feature-1", opened: false },
-    });
-    expect(text).toContain(
-      [
-        "### [auto-fix]",
-        "",
-        "[auto-fix] added `cccccccccccc` to `feature-1` for GitHub CI to check. It fixes 2 findings from the [review](https://github.com/acme/app/pull/3#pullrequestreview-1) of #3.",
-        "",
-        "| Severity | Finding | Where |",
-        "| --- | --- | --- |",
-        "| 🟠 Major | A fatal error before the `get_state` answer does not stop `run()` | `packages/plugins/pi/src/rpc.ts:316` |",
-        "| 🟡 Minor | a\\|b | `src/a.ts:2` |",
-        "",
-        "<details>",
-        "<summary>What each finding said, and the suggested fix</summary>",
-        "",
-        "#### 🟠 A fatal error",
-      ].join("\n"),
-    );
-    expect(text).toContain("Rename it.\n\n</details>\n\n**Decisions**\n- A fatal error before the `get_state` answer does not stop `run()`: Chose a guard over a rewrite because it is local.\n");
-    // One finding reads in place, with no fold.
-    expect(buildFixPr({ prNumber: 3, reviewUrl: null, findings: [minor], checks: { kind: "none" }, ledgerId: ID, redact: same })).not.toContain("<details>");
-  });
-
-  // #226: a head the loop may not push to gets a fix PR into it, and the reviewed PR is told why.
-  it("a fix PR into a held head: the reply names the head, why, the fix PR and each finding", () => {
-    const into = { branch: "v0.5.0", held: "a version branch", findings: [minor, { ...minor, title: "Second `one`", path: null, line: null }], redact: same };
-    const reply = buildFixReply({ fixPrNumber: 12, draft: false, ledgerId: ID, into });
-    expect(reply).toContain("[auto-fix] does not push to `v0.5.0`, this pull request's branch: it is a version branch. It opened #12 into `v0.5.0`");
-    expect(reply).toContain("Merging it adds them to this pull request.");
-    expect(reply).toContain("| Severity | Finding | Where |");
-    expect(reply).toContain("the whole pull request");
-    expect(reply).toContain(fixMarkerOf(ID));
-    expect(buildFixReply({ fixPrNumber: 12, draft: true, ledgerId: ID, into })).toContain("opened #12 as a draft into `v0.5.0`");
-    expect(buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID, into })).toContain("the pull request into `v0.5.0` could not be opened.");
-    // A branch name is host text from GitHub: one line of inline code, no backtick breaks out.
-    const odd = buildFixReply({ fixPrNumber: 12, draft: false, ledgerId: ID, into: { ...into, branch: "v1`x\nmore" } });
-    expect(odd).not.toContain("v1`x");
-    const body = buildFixPr({ prNumber: 1, reviewUrl: null, findings: [minor], checks: { kind: "ci" }, ledgerId: ID, redact: same, into: { branch: "v0.5.0", held: "the default branch" } });
-    expect(body).toContain("This pull request goes into `v0.5.0`, the branch of #1, which is the default branch: [auto-fix] does not push to it.");
-  });
 });

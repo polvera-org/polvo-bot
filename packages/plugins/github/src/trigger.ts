@@ -10,15 +10,14 @@
 // design §3.2) reads GitHub CI on each open PR's head until it finishes: green asks `sayReady` again
 // for a clean review of that head; red re-runs the failed jobs once (Actions write) and, still red,
 // fires `ci_failed` once per head for automations that list it; CI GitHub never started (`not_run`)
-// is read again slowly, with no re-run and no firing. Where a fix or sync of the head waited for CI
-// that did not run or could not be read (`ci_not_run`, `ci-pause.ts`), CI turning green (or none) fires that work again
-// once (`ci_resumed` for the fix, `base_sync` for the sync); red goes the `ci_failed` way. The base
+// is read again slowly, with no re-run and no firing. The base
 // watch (design §4.2): with `base_sync` in its events, a new head that is behind its base (where branch protection wants it
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. A head whose review
 // was skipped for a reason that passes by itself (`REVIEW_RETRIES`) fires again once it has passed,
-// under a key of its own (`retryKey`): once per skip and day; so does a fix or sync of the head skipped
-// for a busy branch or the daily cap (`FIX_RETRIES`, #542), once the branch is free or the day turned. With `onlyLabel` (#235), a PR without
+// under a key of its own (`retryKey`): once per skip and day. Since the bundled fix and sync steps
+// went (#623), nothing fires a skipped fix or sync again, or a fix that waited for CI
+// (`ci_resumed`). With `onlyLabel` (#235), a PR without
 // that label fires nothing and its CI and threads are not read; labelled later, its current head
 // fires on the next poll (the list's ETag changes with a label). Polling only.
 import {
@@ -45,20 +44,20 @@ import {
 } from "@polvo/shared";
 
 import { isGithubError, type GhPull } from "./api.js";
-import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
 import { githubSubjectRef } from "./eval-provenance.js";
-import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
-import { busyReason, sayFree } from "./busy.js";
 import { markSwept, sweepDue } from "./sweep.js";
-import { dayOf, isBusySkip, nextMidnight, skippedAt } from "./store.js";
+import { dayOf, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
 import { botIdOrNull, hasToken, ownCommit, withApi, type Scope } from "./scope.js";
+
+/** The sandbox cache of a pull request (`Sandbox.exec`'s `cache.key`), left by fixes that ran checks before #623. */
+const sandboxCacheKey = (fullName: string, prNumber: number) => `github:${fullName}#${prNumber}`;
 
 type Outcome = "ok" | "not_modified" | "rate_limited" | "error";
 
@@ -241,91 +240,6 @@ async function retryDue(s: Scope, pr: GhPr, automationId: string, now: Date): Pr
   return now.getTime() >= from.getTime() ? newest : null;
 }
 
-/**
- * Fix and base-sync skips that pass by themselves (#542), and when the same head may be tried
- * again: once `busyReason` finds the branch free (`free`: a busy skip, `isBusySkip`), or after the
- * next local midnight (the daily cap). Asked afresh each tick; the stored reason is never trusted.
- * The fix of answers is not here: `deferAnswers` fires it again.
- */
-export const FIX_RETRIES: Readonly<Record<string, "free" | "midnight">> = {
-  stale_head: "free",
-  daily_cap: "midnight",
-};
-
-/** A skip of `FIX_RETRIES`: a busy `stale_head`, or the daily cap. */
-const retryableSkip = (r: GhRun): "free" | "midnight" | null => {
-  const when = r.state === "skipped" && r.reason ? FIX_RETRIES[r.reason] : undefined;
-  if (when === "free") return isBusySkip(r) ? "free" : null;
-  return when ?? null;
-};
-
-/**
- * The fix or sync a head may be tried again from, or null: this automation's newest fix (or sync)
- * of the PR's current head is a `FIX_RETRIES` skip whose time has come, and nothing of the PR is
- * queued or running. A fix only of a review's findings (`minor` set: the `all` and `minor` scopes;
- * answers and CI have their own way back), with the review it came from. A head that moved since
- * the skip has its own firing. The busy check reads GitHub, and only once the ledger says so.
- */
-async function fixRetryDue(
-  s: Scope,
-  pr: GhPr,
-  automationId: string,
-  now: Date,
-  asked: ReadonlySet<string>,
-): Promise<{ kind: "fix" | "sync"; skip: GhRun; key: string } | null> {
-  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
-  if (runs.some((r) => r.state === "queued" || r.state === "running")) return null;
-  const mine = (kind: string) => runs.find((r) => r.kind === kind && r.headSha === pr.headSha && r.automationId === automationId);
-  for (const kind of ["fix", "sync"] as const) {
-    const skip = mine(kind);
-    const when = skip ? retryableSkip(skip) : null;
-    if (!skip || !when) continue;
-    if (kind === "fix" && (!skip.reviewRunId || skip.minor <= 0)) continue;
-    if (when === "midnight" && now.getTime() < nextMidnight(skippedAt(skip), s.space.timezone).getTime()) continue;
-    const key = fixRetryKey(pr, skip, dayOf(now, s.space.timezone));
-    if (asked.has(key)) continue;
-    if (when === "free" && (await busyReason(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, headSha: pr.headSha }))) continue;
-    return { kind, skip, key };
-  }
-  return null;
-}
-
-/**
- * The key a skipped fix's or sync's retry fires with: the skip's ledger row, and for the daily cap
- * the local day too. One retry per skip however often the poll comes round; a retry skipped in
- * turn writes a new row, which waits for its own reason to pass.
- */
-const fixRetryKey = (pr: GhPr, skip: GhRun, day: string) =>
-  `${pr.fullName}#${pr.number}@${pr.headSha}:${skip.kind}-again:${skip.id}${skip.reason === "daily_cap" ? `:${day}` : ""}`;
-
-/**
- * Fires a retry of `FIX_RETRIES`: the fix as `ci_resumed` (the review's findings on this head,
- * with no second review, the step "Review and fix issues" has for it), the sync as `base_sync`
- * when GitHub still says the head is behind or in conflict. Each only for an automation that lists
- * the event. True when it fired.
- */
-async function fireRetry(
-  s: Scope,
-  tctx: TriggerContext<GithubPullRequestTriggerConfig>,
-  pr: GhPr,
-  due: { kind: "fix" | "sync"; skip: GhRun; key: string },
-  now: Date,
-): Promise<boolean> {
-  const events = tctx.config.events as readonly string[];
-  const { key } = due;
-  if (due.kind === "fix") {
-    if (!events.includes("ci_resumed")) return false;
-    const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_resumed", reviewId: due.skip.reviewRunId });
-    await tctx.fire({ key, payload, overlap: "allow" });
-    return true;
-  }
-  if (!events.includes("base_sync")) return false;
-  const sync = await syncPayload(s, pr, now, "the sync that waited for a busy branch is not started");
-  if (!sync) return false;
-  await tctx.fire({ key: `${key}:base:${sync.baseSha}`, payload: sync.payload, overlap: "allow" });
-  return true;
-}
-
 /** One poll of one repo for one automation. */
 export async function pollOnce(
   s: Scope,
@@ -389,19 +303,6 @@ export async function pollOnce(
     if (!key || asked.has(key)) continue;
     await tctx.fire({ key, payload: payloadOf(pr, now), overlap: "allow" });
     asked.add(key);
-    again++;
-  }
-  // Fixes and syncs of a head skipped for a busy branch or the daily cap, once that has passed
-  // (#542): once more, within what is left of `catchUp`. Forks get no fix; `wanted` keeps the
-  // trigger's own filters (label, base branch, drafts).
-  for (const pr of open) {
-    if (again >= config.catchUp) break;
-    if (firing.includes(pr) || pr.fromFork || !wanted(pr, config, now)) continue;
-    const due = await fixRetryDue(s, pr, tctx.automation.id, now, asked);
-    if (!due) continue;
-    asked.add(due.key);
-    if (!(await fireRetry(s, tctx, pr, due, now))) continue;
-    if (retryableSkip(due.skip) === "free") await sayFree(s, s.ctx.log, { repo: pr.fullName, prNumber: pr.number });
     again++;
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
@@ -546,7 +447,6 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
     await save({ ciSha: head, ciState: ci.state, ciCheckedAt: now, ciNextAt: waiting ? again() : null, ciUnread: unreadToStore(ci) });
     if (waiting) return;
     if (ci.state === "green" || ci.state === "none") {
-      await resume(s, tctx, pr, now);
       return ready(s, pr, ci);
     }
     if (await rerun(s, pr, ci, now, save)) return;
@@ -573,48 +473,6 @@ async function watchOne(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerC
   const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_failed", reviewId: b.reviewId });
   await tctx.fire({ key: `${pr.fullName}#${pr.number}@${head}:ci`, payload, overlap: "allow" });
   await save({ ciFiredSha: head, ciNextAt: null });
-}
-
-/**
- * Green (or no CI) on a head whose fix or sync waited for CI (`pausedWork`): that work goes on,
- * keyed by the refused row, so once per pause however often the head is read. The fix as
- * `ci_resumed` with the head's review; the sync as `base_sync` again, when GitHub still says the
- * head is behind or in conflict. Each only for an automation that lists the event.
- */
-async function resume(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerConfig>, pr: GhPr, now: Date): Promise<void> {
-  const events = tctx.config.events as readonly string[];
-  const work = pausedWork(await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 100 }), pr.headSha);
-  if (!work) return;
-  const key = `${pr.fullName}#${pr.number}@${pr.headSha}`;
-  if (work.kind === "fix") {
-    if (!events.includes("ci_resumed")) return;
-    const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_resumed", reviewId: work.reviewId });
-    await tctx.fire({ key: `${key}:resume:${work.rowId}`, payload, overlap: "allow" });
-    return;
-  }
-  if (!events.includes("base_sync")) return;
-  const sync = await syncPayload(s, pr, now, "the sync that waited for CI is not started");
-  if (!sync) return;
-  await tctx.fire({ key: `${key}:base:${sync.baseSha}:resume:${work.rowId}`, payload: sync.payload, overlap: "allow" });
-}
-
-/**
- * The `base_sync` payload for a sync of the PR's head fired again, when GitHub still says that head
- * is behind its base or in conflict with it; null otherwise, or when the pull cannot be read
- * (logged, with `unread` saying what is not started).
- */
-async function syncPayload(s: Scope, pr: GhPr, now: Date, unread: string): Promise<{ baseSha: string; payload: GithubPullRequestPayload } | null> {
-  let pull: GhPull;
-  try {
-    pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
-  } catch (err) {
-    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha, unread }, "github: could not read whether the head merges");
-    return null;
-  }
-  const state = pull.mergeable_state;
-  if (pull.head.sha.toLowerCase() !== pr.headSha || (state !== "behind" && state !== "dirty")) return null;
-  const baseSha = pull.base.sha.toLowerCase();
-  return { baseSha, payload: githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "base_sync", baseSha, baseState: state }) };
 }
 
 /** Green (or no CI): the ready comment, when the latest review of this head was clean. */
@@ -673,8 +531,7 @@ async function answers(
         readFailed(s, err, { source: "review threads", repo: pr.fullName, pr: pr.number }),
       );
     const due = await dueAnswers(s, pr, { settleMs: config.debounceMinutes * 60_000, now, skip });
-    // Their fix waited for GitHub CI: they fire once CI on the head has run.
-    if (!due || (await answersWaitForCi(s, pr))) continue;
+    if (!due) continue;
     const payload = githubPullRequestPayload.parse({
       ...payloadOf(pr, now),
       event: "answered",

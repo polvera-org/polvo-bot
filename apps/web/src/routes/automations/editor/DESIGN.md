@@ -92,6 +92,7 @@ setting: the real runner has one fixed rule (within 30 minutes it still runs; la
 ## Mock fidelity
 
 The catalog, the bundled automations and the validation goldens are generated from the real packages by
-`apps/web/test/automations-gen/` (see the header of `catalog.mjs`); `test/automation-fixtures.test.ts`
-runs the same generator in memory and fails when the committed files differ. The mock validator is
+`apps/web/test/automations-gen/`: `pnpm web:fixtures` builds those packages and rewrites the files,
+`pnpm web:fixtures --check` only lists the ones that differ. `test/automation-fixtures.test.ts` runs
+the same generator in memory and fails when the committed files differ. The mock validator is
 checked against the real one in `test/automation-validate.test.ts`.

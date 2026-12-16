@@ -75,7 +75,6 @@ import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
 import { FolderSync } from "./FolderSync";
-import { ProposalStack } from "./ProposalStack";
 import { BranchState, StatusLine } from "./StatusLine";
 import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
@@ -216,7 +215,7 @@ export function ThreadScreen() {
  * would be.
  */
 function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () => void }) {
-  const { tail, history, hasOlder, loadingOlder, olderFailed, loadOlder } =
+  const { tail, history, behind, hasOlder, loadingOlder, olderFailed, loadOlder } =
     useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
   const skills = useSkills().data;
@@ -238,7 +237,11 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const navigate = useNavigate();
   const phone = useIsPhone();
   const { toast } = useToast();
-  const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
+  const heldRuns = history?.runs;
+  const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh, {
+    at: tail.dataUpdatedAt,
+    statusOf: (runId) => heldRuns?.[runId]?.status,
+  });
 
   // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
   // the chat opens and again when a recording is refused.
@@ -269,13 +272,11 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
     setWasRunning(running);
     if (!running && live?.status === "succeeded") setCheering(true);
   }
-  // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
   const invalidate = useInvalidateSpace();
   const sessionId = tail.data?.session?.id ?? null;
   const ranBefore = useRef(running);
   useEffect(() => {
     if (ranBefore.current && !running) {
-      void invalidate("proposals", "thread", threadId);
       // What the folder holds moved with the turn: the Changes sheet reads it again, and the
       // status line counts again how far the branch is from its base.
       if (sessionId) {
@@ -284,7 +285,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       }
     }
     ranBefore.current = running;
-  }, [running, invalidate, threadId, sessionId]);
+  }, [running, invalidate, sessionId]);
   // Keeping, discarding or a pull request going out moves the branch against its base: the status
   // line counts again, rather than at its next minute.
   const changesNow = tail.data?.session?.changes;
@@ -509,7 +510,8 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       </PageScaffold>
     );
   }
-  if (tail.isError || !thread || !data || !history) {
+  // A page that failed after one was read leaves the chat on screen, saying it may be behind.
+  if (tail.isLoadingError || !thread || !data || !history) {
     return (
       <PageScaffold title="Chat" back="/" backOn="phone" bar={phone}>
         <Banner
@@ -696,7 +698,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
-  const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
+  const doing = live ? activityOf(live) : null;
   // The expression and the words beside it say the same thing, always.
   const face: AgentAvatarState = gone
     ? "idle"
@@ -1085,11 +1087,13 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
               ))}
             </div>
           ) : null}
-          {lost ? (
+          {lost || behind ? (
             <div className="chat">
               <Banner
                 tone="warning"
-                title="Lost the connection."
+                // Lost: the run's stream gave up. Behind: the chat's newest messages could not be
+                // read (it is asked for again with every reading of the chat list).
+                title={lost ? "Lost the connection." : "Couldn't load the newest messages."}
                 action={
                   <Button size="sm" onClick={() => void refresh().catch(() => undefined)}>
                     Reload
@@ -1147,12 +1151,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
           />
           </>
         }
-        more={
-          <>
-            {isChild ? null : <ProposalStack threadId={threadId} />}
-            <WorkRows threadId={threadId} />
-          </>
-        }
+        more={<WorkRows threadId={threadId} />}
       />
       <DiscardChanges
         open={discarding}

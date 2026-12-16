@@ -19,9 +19,7 @@ The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
   bubble around the agent's words, no box around a hand-off, a failure, a link or a run report.
 - **Two things earn a box.** What the owner wrote (a sunken bubble on the right, tail at the
   corner nearest them) and what waits on a yes or a no (the kit's consent card: an ink edge).
-  The page card is the one object that keeps an outline, because a page is a thing you pick up.
 - **No card inside a card.** Facts are hairline rows with a small mono label, not a filled panel.
-  The page card's preview is a band of the card, flush inside it.
 - **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
   work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
   "Needs your OK" pill, the top bar's status, the row of the call it stopped at). Flame is
@@ -55,7 +53,7 @@ The agent's face is the status, and one mapping feeds every place it shows:
   a no ("Lesson Writer needs you", or "2 chats need you") and opens it. It does not count the
   chat on screen. Home says the same in one lime line. The dock badge and the back arrow's count
   are unchanged.
-- **Not on consent surfaces.** The approval card, the page card while a publish waits, and every confirm sheet carry no character. The face stays
+- **Not on consent surfaces.** The approval card and every confirm sheet carry no character. The face stays
   beside the turn; the card is plain so the owner reads the question, not the mascot.
 - The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
   an agent.
@@ -223,7 +221,7 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | --- | --- |
 | First use | Hello, suggested first messages, the box focused on wide screens |
 | Loading | A skeleton; older pages load upward under "Show earlier messages" without moving what is read |
-| Error | A banner that says what happened and offers Try again; a lost live connection says so, keeps the history and offers Reload |
+| Error | A banner that says what happened and offers Try again; a lost live connection, or newest messages that could not be read, say the chat may be behind, keep what is on screen and offer Reload |
 | Normal | Your bubbles on the right, the agent's words printed beside its face with its tool calls as rows between them, day labels, a receipt at the foot of each turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
 | Running | The running call's row in sky with its time so far, streamed answer, Stop; new messages wait their turn |
@@ -235,6 +233,33 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 
 `/clear` always asks, because it hides messages, and asks about uncommitted files when there are
 some (keep them, discard them, or cancel). Drafts are kept per thread on this device.
+
+## Turns this screen did not start
+
+Most turns in a chat are not started from it: a child's report wakes its lead, a routine posts,
+a message comes from another tab or a channel, a queued message starts later (#474). The open
+chat learns of them from the chat list, which the app reads every few seconds anyway
+(`useKeepThreadsFresh`), not from a socket of its own.
+
+- **The signal.** The list's row for this chat (`useListedThread`) carries its state, its last
+  message and its activity time. When those differ from what the open chat's newest page says,
+  and the list's are not older, the page is read again, once per change (`useThreadHistory`). A
+  chat the list does not carry is read on its own as often.
+- **Attaching.** The page read again has the run in flight (`activeRun`): the live view attaches
+  and streams it from its first event (`useLiveRun`), so a run started elsewhere looks the same
+  as one sent from here. A run that started and ended between two readings is folded in with its
+  answer.
+- **Letting the live turn go.** When the stream ends the page is read again, and the live turn
+  stays until a page read after the end has the run finished (or no longer holds it). A turn
+  never goes back to an older state than the stream had reached ("Getting ready…" after the
+  answer was on screen).
+- **When the server lags at the end.** If the page read after the end still has the run going
+  (the server has not written its end yet), the page is read once more 1.5 s later
+  (`RE_READ_AFTER_END_MS`), so the turn folds in even when the chat list does not move. Once per
+  run, not a poll: if that read lags too, the next move of the chat list catches it up.
+- **When it cannot catch up.** A page that fails after one was read keeps the chat on screen with
+  a banner: "Couldn't load the newest messages. What you see may be behind.", with Reload. The
+  page is asked for again at each reading of the list, and the banner goes once one comes.
 
 ## The message box
 
@@ -370,8 +395,8 @@ folders part gives way first.
   or last synced. Ahead: commits on the conversation's branch that the base does not have (kept
   changes, and the merge commit a sync makes); both from `GET /sessions/:id/freshness`. "Not
   pushed" only once the branch is on GitHub and only while it is ahead of its base (before that,
-  "ahead" counts the same commits; at 0 ahead there is nothing to push); `New
-  commits not sent yet` on an open proposal. A count the server could not tell is left out.
+  "ahead" counts the same commits; at 0 ahead there is nothing to push). A count the server
+  could not tell is left out.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and
     sync** (`FolderSync.tsx`), the same action as Sync on each folder's row in the setup panel. Not drawn when level. A sync is a plain merge, tried without
@@ -380,12 +405,7 @@ folders part gives way first.
     the conversation (as if typed) asking the agent to merge the base in and resolve those
     files, then closes the sheet. It waits while a run is going. There are no merge or rebase
     controls;
-  - last, under a hairline and a small label, **Pull requests**: the chat's proposals, the stack
-    bottom first with Approve, Edit, Reject…, Retry, "Approve stack", then the ones that ended with
-    their links (`ProposalStack.tsx`). A child's chat links here with `?prs=open`, which opens the
-    sheet once (the parameter is then dropped from the address, so a `/clear`, a reload or a way
-    back does not open it again);
-  - then **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
+  - last, **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
     helpers', with the pull request, the checks and "View changes" (`WorkRows.tsx`). Read-only.
 - **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. The one
   exception is the pair of counts: lines added in `--polvo-diff-add` (a muted green), lines

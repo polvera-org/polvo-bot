@@ -317,7 +317,7 @@ const forUpdate = (db: Db): Sql => (db.kind === "pg" ? sql` FOR UPDATE` : sql``)
 
 /**
  * Hard-deletes one space in a single transaction: its schema (every table in it: chats, agents,
- * automations, pages, keys, research), its invitations, membership and registry row. Nothing is
+ * automations, keys, research), its invitations, membership and registry row. Nothing is
  * kept. Returns the row that was deleted, or null when there was no such space. Files on disk are
  * the caller's to remove.
  */

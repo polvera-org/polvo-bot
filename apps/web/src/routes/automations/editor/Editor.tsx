@@ -144,7 +144,7 @@ export function Editor({
   const dirty = saved ? !sameDoc(doc, saved) : true;
 
   // `?update=1` (the detail page's "See what changed"): open where the update can be taken.
-  // `?step=<id>` (the Work loop's "Choose an agent"): open on that step's settings.
+  // `?step=<id>`: open on that step's settings.
   const [search] = useSearchParams();
   const [selected, setSelected] = useState<string | null>(() => search.get("step"));
   const [addSlot, setAddSlot] = useState<Slot | null>(null);

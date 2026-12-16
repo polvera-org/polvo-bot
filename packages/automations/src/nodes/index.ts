@@ -8,6 +8,8 @@ import {
   waitApprovalNode,
 } from "./actions.js";
 import type { NodeWithExtras } from "./extras.js";
+import { agentRunsNode, agentsWorkingNode, dbWorkReads, waitingOnOwnerNode } from "./reads.js";
+import type { WorkReads } from "./reads.js";
 import { manualNode, scheduleNode } from "./triggers.js";
 
 export const CORE_NODE_TYPES = [
@@ -18,13 +20,22 @@ export const CORE_NODE_TYPES = [
   "core.branch",
   "core.wait_approval",
   "core.send_message",
+  "core.read_agent_runs",
+  "core.read_agents_working",
+  "core.read_waiting_on_owner",
 ] as const;
 
 /**
- * The seven core node types. `hub` is the schedule hub `core.schedule` arms on; `now` is the
- * clock a step that waits on a time reads (default: the system clock).
+ * The ten core node types. `hub` is the schedule hub `core.schedule` arms on; `now` is the clock
+ * a step that waits on a time, or reads today's runs, reads (default: the system clock); `reads`
+ * is where the read steps read (default: the space's database).
  */
-export function createCoreNodes(deps: { hub: ScheduleHub; now?: () => Date }): NodeWithExtras[] {
+export function createCoreNodes(deps: {
+  hub: ScheduleHub;
+  now?: () => Date;
+  reads?: WorkReads;
+}): NodeWithExtras[] {
+  const reads = deps.reads ?? dbWorkReads;
   return [
     scheduleNode(deps.hub),
     manualNode(),
@@ -33,6 +44,9 @@ export function createCoreNodes(deps: { hub: ScheduleHub; now?: () => Date }): N
     branchNode(),
     waitApprovalNode(),
     sendMessageNode(),
+    agentRunsNode({ reads, now: deps.now ?? (() => new Date()) }),
+    agentsWorkingNode({ reads }),
+    waitingOnOwnerNode({ reads }),
   ];
 }
 
@@ -51,3 +65,4 @@ export {
   type NodeWithExtras,
   type SpaceLookup,
 } from "./extras.js";
+export { dbWorkReads, localClock, type WorkReads } from "./reads.js";

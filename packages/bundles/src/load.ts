@@ -16,6 +16,8 @@ export const SKILL_FILE_MAX_BYTES = 256 * 1024;
 export const SKILL_FILES_MAX_BYTES = 1024 * 1024;
 /** Most files a skill may ship beside its SKILL.md. */
 export const SKILL_FILES_MAX = 64;
+/** Longest path of a file in a skill's folder, in characters: the skills API's cap (`@polvo/shared`). */
+export const SKILL_FILE_PATH_MAX = 255;
 
 /** One file or folder name: no `..`, no separators, no spaces; a leading dot is skipped before this. */
 const FILE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
@@ -32,16 +34,21 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
  * Every file in a skill's folder except its top-level SKILL.md, nested folders included, sorted by
  * path (the order is part of the source hash). Names starting with a dot are left out. Throws on a
  * symlink (file or folder, wherever it points), an unusual name, a name the image build leaves
- * out, a file that is not UTF-8 text, or one over the caps above.
+ * out, two names in one folder that differ only in case (one file on a file system that ignores
+ * case), a file that is not UTF-8 text, or one over the caps above.
  */
 function skillFiles(root: string, dir: string): { path: string; content: string }[] {
   const files: { path: string; content: string }[] = [];
   let total = 0;
   const walk = (rel: string) => {
+    const lowered = new Set<string>();
     for (const name of readdirSync(root + dir + rel).sort()) {
       if (name.startsWith(".")) continue;
       const path = rel + name;
       const source = `${dir}${path}`;
+      if (lowered.has(name.toLowerCase())) throw new Error(`${source}: another name in this folder differs from it only in case`);
+      lowered.add(name.toLowerCase());
+      if (path.length > SKILL_FILE_PATH_MAX) throw new Error(`${source}: path longer than ${SKILL_FILE_PATH_MAX} characters`);
       if (!FILE_NAME_RE.test(name)) throw new Error(`${source}: file and folder names may only use letters, digits, ".", "-" and "_"`);
       if (IMAGE_EXCLUDED_RE.test(name)) throw new Error(`${source}: this name is left out of the image build (.dockerignore)`);
       const stat = lstatSync(root + source);

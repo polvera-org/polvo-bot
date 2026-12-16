@@ -54,7 +54,6 @@ describe("the run reducer", () => {
   });
 
   it("keeps tool calls out of the answer: they are steps, and one line at a time", () => {
-    const names = (id: string) => (id === "a2" ? "Researcher" : "a helper");
     let run = reduce([ev(1, { type: "run.status", status: "queued" })]);
     expect(activityOf(run)).toEqual({ tone: "starting", label: "Getting ready…" });
 
@@ -75,12 +74,15 @@ describe("the run reducer", () => {
     run = applyRunEvent(run, ev(6, { type: "text.delta", messageId: "m", text: "So" }, t(5)));
     expect(activityOf(run)).toEqual({ tone: "writing", label: "Writing…" });
 
+    // Stored before the `delegate` tool was removed (#666): an old run's hand-off events change
+    // nothing it shows.
+    const before = run;
     run = applyRunEvent(
       run,
       ev(7, { type: "delegation.started", delegationId: "d", toAgentId: "a2", childSessionId: "s2", childRunId: "r2", task: "Find sources" }, t(6)),
     );
-    expect(activityOf(run, names)).toEqual({ tone: "waiting", label: "Waiting for Researcher" });
     run = applyRunEvent(run, ev(8, { type: "delegation.finished", delegationId: "d", state: "succeeded", summary: "3 sources", costMicrousd: 100 }, t(7)));
+    expect({ ...run, lastSeq: before.lastSeq }).toEqual(before);
 
     run = applyRunEvent(
       run,
@@ -304,14 +306,14 @@ describe("a tool call as a row", () => {
     expect(run.steps).toEqual([
       { ...step, id: "t1", seq: 4, name: "Bash", origin: "harness", kind: "terminal", title: "Bash git status --short", summary: "Checking what changed", input: { command: "git status --short" }, ok: true, result: "2 files", startedAt: t(2), durationMs: 1000 },
       { ...step, id: "t2", seq: 6, name: "read_file", origin: "harness", kind: "other", title: "Reading the brief", summary: "Reading the brief", input: { path: "brief.md" }, ok: false, error: "Not found", startedAt: t(4), durationMs: 1000 },
-      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploying the page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
+      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploy page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
     ]);
     // The text match still decides which allowed requests are rows of their own.
     expect(workRows(run).map((s) => [s.summary, s.allowed])).toEqual([
       ["Ran a command: gh auth status", "Run a command: Scout wants to run: gh auth status"],
       ["Checking what changed", undefined],
       ["Reading the brief", undefined],
-      ["Deploying the page", undefined],
+      ["Deploy page", undefined],
     ]);
     expect(run.allowed.map((n) => n.toolCallId)).toEqual([null, null]);
   });
@@ -371,8 +373,6 @@ const PROMPTS: Record<ScriptKind, string> = {
   approval: "Install the dependencies",
   expire: "This one expires",
   diff: "Fix the date format in the footer",
-  page: "Build a landing page for the mugs",
-  delegation: "Ask the stock checker what is left",
   budget: "This will be expensive",
   failure: "Make it crash",
   restart: "Run the tests, then restart",
@@ -386,14 +386,12 @@ const PROMPTS: Record<ScriptKind, string> = {
 
 describe("what streams is what replays", () => {
   it("every keyword in the trigger table picks its script", () => {
-    const all = { hasWorkspace: true, hasDelegate: true };
+    const all = { hasWorkspace: true };
     for (const kind of SCRIPT_KINDS) expect(pickScript(PROMPTS[kind], all)).toBe(kind);
     for (const { kind, words } of SCRIPT_TRIGGERS)
       for (const word of words) expect(pickScript(`please ${word} now`, all)).toBe(kind);
-    // Without a folder or a helper, those two fall back to a plain reply.
-    const none = { hasWorkspace: false, hasDelegate: false };
-    expect(pickScript(PROMPTS.diff, none)).toBe("default");
-    expect(pickScript(PROMPTS.delegation, none)).toBe("default");
+    // Without a folder, an edit falls back to a plain reply.
+    expect(pickScript(PROMPTS.diff, { hasWorkspace: false })).toBe("default");
   });
 
   it.each(SCRIPT_KINDS.filter((k) => k !== "expire"))(
@@ -427,9 +425,7 @@ describe("what streams is what replays", () => {
       if (kind === "steps") expect(live.steps.length).toBeGreaterThan(4);
       if (kind === "computer") expect(live).toMatchObject({ about: [{}, {}], allowed: [{}, {}], steps: [{}] });
       if (kind === "diff") expect(live.report?.files.length).toBeGreaterThan(0);
-      if (kind === "page") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "page")).toBe(true);
       if (kind === "image") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "image")).toBe(true);
-      if (kind === "delegation") expect(live.parts.find((p) => p.kind === "delegation")).toMatchObject({ state: "succeeded" });
       if (kind === "restart") {
         expect(live.parts.find((p) => p.kind === "notice")).toMatchObject({ code: "restart" });
         expect(live.steps).toMatchObject([{ ok: false }]);

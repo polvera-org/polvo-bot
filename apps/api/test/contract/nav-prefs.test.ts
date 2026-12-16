@@ -73,7 +73,7 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     c2.cookie = m.c.cookie;
     c2.space = other;
     expect((await c2.get(URL_)).json).toMatchObject({ sectionOrder: [], agentOrder: [], updatedAt: null });
-    await c2.call("PUT", URL_, { sectionOrder: ["pages"] });
+    await c2.call("PUT", URL_, { sectionOrder: ["review"] });
     expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["chats", "overview"]);
   });
 
@@ -82,6 +82,12 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     expect(put.status).toBe(200);
     expect(put.json.sectionOrder).toEqual(["folders", "chats"]);
     expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["folders", "chats"]);
+  });
+
+  it("saves the GitHub section in the order (#625)", async () => {
+    const put = await m.c.call<{ sectionOrder: string[] }>("PUT", URL_, { sectionOrder: ["github", "chats"] });
+    expect(put.status).toBe(200);
+    expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["github", "chats"]);
   });
 
   it.each([

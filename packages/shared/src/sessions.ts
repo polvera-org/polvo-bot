@@ -299,8 +299,8 @@ export interface SessionDetail {
 
 /* ---- approvals: a resource of their own, because not every approval has a run ---- */
 
-/** What is being asked: a tool call of a run, or an action the owner started (PR, publish). */
-export const APPROVAL_KINDS = ["tool", "pull_request", "page_publish"] as const;
+/** What is being asked: a tool call of a run, or an action the owner started (a pull request). */
+export const APPROVAL_KINDS = ["tool", "pull_request"] as const;
 
 export const approvalSchema = z.object({
   id: z.uuid(),

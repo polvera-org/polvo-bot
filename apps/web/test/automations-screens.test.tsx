@@ -97,7 +97,7 @@ describe("automations list", () => {
     const user = userEvent.setup();
     const { router } = renderApp("/automations", polvera);
     const p = await inPage();
-    const row = await p.findByRole("link", { name: /Publish the zine page/ });
+    const row = await p.findByRole("link", { name: /Check the zine.s source/ });
     expect(row).toHaveTextContent(/\d things? to fix/);
     await user.click(p.getAllByRole("button", { name: "Fix it" })[0]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/automations/${ZINE}/edit`));

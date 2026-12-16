@@ -15,8 +15,6 @@ const copywriter = `/chat/${threadOf(AGENT.cobuCopy)}`;
 const main = () => screen.getByRole("main");
 /** The chat's own controls (its status, folder, "…" menu): at the end of the shell's top bar. */
 const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__context")!);
-/** The bar of a screen that is not a chat: back, the title, its actions. */
-const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen__bar")!);
 
 /**
  * A thread end to end on the mock: open it from the chat list, send, watch the reply arrive with
@@ -26,14 +24,18 @@ const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen_
 describe("a thread on the mock", () => {
   it("opens from the chat list, at the newest message, and reading it clears the count", async () => {
     const u = user();
-    const { router } = renderApp("/", polvera);
+    const { router } = renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
+    // The chat list has the agent's chats, the fold below its main chat.
     const list = await screen.findByRole("complementary", { name: "Chats" });
-    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
+    const row = await within(list).findByRole("link", { name: /^Zine Editor/ });
+    // Its chats are open for the agent on show: the main chat is the first of them.
+    const main = await within(list).findByRole("link", { name: /^Main chat/ });
+    await u.click(main);
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
     expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor");
     // Opening the thread read it: the row no longer counts anything new.
     await waitFor(() =>
-      expect(within(list).getByRole("link", { name: "Zine Editor" })).toBeInTheDocument(),
+      expect(row.querySelector(".polvo-chat-row__unread")).toBeNull(),
     );
   });
 
@@ -413,26 +415,6 @@ describe("a thread on the mock", () => {
     await waitFor(() => expect(screen.getAllByTestId("routine-run")).toHaveLength(5));
     await u.click(within(main()).getByRole("button", { name: "Open the automation" }));
     expect(router.state.location.pathname).toBe(`/automations/${AUTOMATION.digest}`);
-  });
-
-  it("a handed-off task opens as read-only work, with the way back", async () => {
-    const u = user();
-    const { router } = renderApp(`/chat/${threadOf(AGENT.polLesson)}`, polvera);
-    const row = await screen.findByTestId("handoff-card");
-    expect(row).toHaveTextContent("Researcher");
-    const toggle = within(row).getAllByRole("button")[0]!;
-    expect(toggle).toHaveAccessibleName(/^Researcher, Done: /);
-    await u.click(toggle);
-    await u.click(within(row).getByRole("link", { name: "Open" }));
-    expect(router.state.location.pathname).toMatch(/\/work\//);
-    await waitFor(() => expect(screen.getAllByTestId("turn").length).toBeGreaterThan(0));
-    expect(screenBar().getByRole("heading", { level: 1 })).toHaveTextContent("Researcher");
-    expect(screen.queryByTestId("composer")).toBeNull();
-    // The task is shown as coming from the agent that asked; nothing here can be answered.
-    expect(screen.getAllByTestId("message")[0]).toHaveTextContent("Lesson Writer asked");
-    expect(main().textContent).not.toMatch(/Allow/);
-    await u.click(within(main()).getByRole("button", { name: "Back to Lesson Writer" }));
-    expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polLesson)}`);
   });
 
   it("a paused agent says so above the box, and resumes from there", async () => {

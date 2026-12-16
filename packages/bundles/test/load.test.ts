@@ -1,12 +1,12 @@
 // The loader reads a skill's folder: SKILL.md is the body, every other file ships as `files`.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { checkBundle } from "@polvo/kernel";
 
-import { SKILL_FILE_MAX_BYTES, SKILL_FILES_MAX, SKILL_FILES_MAX_BYTES, loadContent } from "../src/load.js";
+import { SKILL_FILE_MAX_BYTES, SKILL_FILE_PATH_MAX, SKILL_FILES_MAX, SKILL_FILES_MAX_BYTES, loadContent } from "../src/load.js";
 import { catalog, sourceHash } from "../src/index.js";
 
 const SKILL_MD = [
@@ -165,6 +165,26 @@ describe("skill files", () => {
   it("refuses a skill with more files than the cap", () => {
     const files = Object.fromEntries(Array.from({ length: SKILL_FILES_MAX + 1 }, (_, i) => [`r/${i}.md`, "x"]));
     expect(() => loadContent(content(files))).toThrow(new RegExp(`skills/sample: more than ${SKILL_FILES_MAX} files`));
+  });
+
+  it(`takes a path of ${SKILL_FILE_PATH_MAX} characters and refuses one longer`, () => {
+    // Folders of 100 characters, so no single name nears the file system's own limit.
+    const at = (n: number) => `${"a".repeat(100)}/${"b".repeat(100)}/${"c".repeat(n - 205)}.md`;
+    expect(at(SKILL_FILE_PATH_MAX)).toHaveLength(SKILL_FILE_PATH_MAX);
+    expect(skillOf(content({ [at(SKILL_FILE_PATH_MAX)]: "x" })).files).toHaveLength(1);
+    rmSync(root, { recursive: true, force: true });
+    root = mkdtempSync(join(tmpdir(), "polvo-bundles-"));
+    expect(() => loadContent(content({ [at(SKILL_FILE_PATH_MAX + 1)]: "x" }))).toThrow(
+      new RegExp(`path longer than ${SKILL_FILE_PATH_MAX} characters`),
+    );
+  });
+
+  it("refuses two names in one folder that differ only in case", (ctx) => {
+    const dir = content({ "refs/a.md": "x" });
+    writeFileSync(join(root, "skills/sample/refs/A.md"), "y");
+    // A file system that ignores case wrote both into one file: there is no pair to refuse (macOS).
+    if (readdirSync(join(root, "skills/sample/refs")).length < 2) ctx.skip();
+    expect(() => loadContent(dir)).toThrow(/skills\/sample\/refs\/a\.md: another name in this folder differs from it only in case/);
   });
 
   it("keeps a byte order mark, so the file ships exactly as it is in the repository", () => {

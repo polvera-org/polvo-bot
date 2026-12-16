@@ -17,7 +17,7 @@ import path from "node:path";
 import { createLocalLauncher } from "@polvo/kernel/harness";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-import { MEMORY_DIFF_MAX_FILES, createWorkspaces } from "../src/index.js";
+import { MEMORY_DIFF_MAX_FILES, createWorkspaces, memoryLogDate } from "../src/index.js";
 import { makeFixture, sh, type Fixture } from "./helpers.js";
 
 describe("memory history", () => {
@@ -229,6 +229,38 @@ describe("memory history", () => {
     // Without that file there, just the most recent.
     const other = await f.ws.listMemory({ dir, runAs: null, maxFiles: 2, order: "newest", first: "INDEX.md" });
     expect(other.files.map((x) => x.path)).toEqual(["z-new.md", "y-mid.md"]);
+  });
+
+  test("listing with files set aside: left out of the list and the totals, returned by path", async () => {
+    const dir = (await f.ws.ensureMemory({ root, agentSlug: "aside", gid: null })).dir;
+    mkdirSync(path.join(dir, "log"));
+    const at = (name: string, iso: string, body = "x") => {
+      writeFileSync(path.join(dir, name), body);
+      utimesSync(path.join(dir, name), new Date(iso), new Date(iso));
+    };
+    at("MEMORY.md", "2026-10-01T00:00:00Z", "12");
+    at("log/2026-12-15.md", "2026-12-15T09:00:00Z", "abc");
+    at("log/2026-12-14.md", "2026-12-14T09:00:00Z", "abcd");
+    at("log/notes.md", "2026-12-13T09:00:00Z");
+    at("old.md", "2026-10-02T00:00:00Z");
+    const r = await f.ws.listMemory({
+      dir,
+      runAs: null,
+      maxFiles: 2,
+      order: "newest",
+      first: "MEMORY.md",
+      aside: (p) => memoryLogDate(p) !== null,
+    });
+    expect(r.files.map((x) => x.path)).toEqual(["MEMORY.md", "log/notes.md"]);
+    expect(r).toMatchObject({ totalFiles: 3, totalBytes: 4, truncated: true });
+    expect(r.aside?.map((x) => [x.path, x.bytes])).toEqual([
+      ["log/2026-12-14.md", 4],
+      ["log/2026-12-15.md", 3],
+    ]);
+    // Without the option, no `aside`, and every file counts.
+    const all = await f.ws.listMemory({ dir, runAs: null });
+    expect(all.aside).toBeUndefined();
+    expect(all.totalFiles).toBe(5);
   });
 
   test("listing: regular files with sizes and times, no links, no other agent", async () => {

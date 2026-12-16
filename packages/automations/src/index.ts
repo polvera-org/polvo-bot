@@ -18,10 +18,18 @@ export {
   type InstanceView,
   type KernelLike,
   type RunDetail,
+  type SkillRefreshRequest,
+  type SkillRefreshResult,
   type UpdatePreview,
 } from "./automations.js";
 export { AutomationError, deletedAgentsMessage, type AutomationErrorCode } from "./errors.js";
 export { checkInput, refuseIfOn, refuseUnreadable } from "./service/save.js";
+export {
+  RETIRED_TOOLS,
+  RETIRED_TOOL_REASON,
+  callsRetiredTool,
+  editedSkillReason,
+} from "./service/migrate.js";
 
 // Graph: validation and what a graph says about its automation.
 export {
@@ -60,13 +68,16 @@ export {
   NO_MAIN_AGENT,
   PICKED_CHAT_OF_FORMER_MAIN,
   createCoreNodes,
+  dbWorkReads,
   evaluateBranch,
   extrasOf,
+  localClock,
   type BranchOp,
   type FieldProblem,
   type NodeExtras,
   type NodeWithExtras,
   type SpaceLookup,
+  type WorkReads,
 } from "./nodes/index.js";
 
 // The editor's catalog.

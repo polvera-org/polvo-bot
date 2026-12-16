@@ -12,9 +12,6 @@ import { marketInstalls } from "./market";
 import { OFFICE } from "../domains/office";
 import { office } from "./office";
 import { orchestration } from "./orchestration";
-import { PROPOSALS } from "../domains/proposals";
-import { proposals } from "./proposals";
-import { pages } from "./pages";
 import { pluginStates } from "./plugins";
 import { budgets, credentials, workspaces } from "./settings";
 import { skills } from "./skills";
@@ -24,7 +21,7 @@ import { threads } from "./threads";
 import { MEMORY } from "../domains/memory";
 import { memory } from "./memory";
 import { WORK } from "../domains/work";
-import { runEgress, work, workLoopGoals } from "./work";
+import { runEgress, work } from "./work";
 
 /**
  * Every table, freshly built (timestamps relative to now).
@@ -54,18 +51,15 @@ export function seed(): Seed {
     [T.edges]: edges(),
     [T.automations]: autos,
     [T.automationRuns]: automationRuns(),
-    [T.pages]: pages(),
     [T.threads]: [...threads(a, autos, c.sessions), ...o.threads],
     [ORCH.children]: o.children,
     [ORCH.reviews]: o.reviews,
     [ORCH.notes]: o.notes,
     [ORCH.capacity]: o.capacity,
-    [PROPOSALS]: proposals(),
     [CHANGE_PROPOSALS]: changeProposals(),
     [PROMPT_VERSIONS]: promptVersions(),
     [WORK.sessions]: work(o.threads, o.children),
     [WORK.egress]: runEgress(c.runs, o.threads),
-    [WORK.goals]: workLoopGoals(),
     [OFFICE]: office(),
     [MEMORY.runs]: mem.runs,
     [MEMORY.folders]: mem.folders,

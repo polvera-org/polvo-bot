@@ -780,10 +780,10 @@ describe("the owner's screen", () => {
     // The note is the turn's last message, after the owner's words.
     expect(fake.calls[1]!.messages.at(-1)!.content).toBe(note);
 
-    env.control.setScreen(env.host.space, CONV, screen({ onCallScreen: false, page: { area: "pages", label: "Pages" }, cards: [], focusedCardId: null }));
+    env.control.setScreen(env.host.space, CONV, screen({ onCallScreen: false, page: { area: "automations", label: "Automations" }, cards: [], focusedCardId: null }));
     await talk.say("Still there?");
     const next = screenNote(fake.calls[2]!.messages)!;
-    expect(next).toContain("elsewhere in the app (the pages area)");
+    expect(next).toContain("elsewhere in the app (the automations area)");
     expect(next).toContain("Nothing is on the call screen.");
     expect(next).not.toContain("Espresso links");
 

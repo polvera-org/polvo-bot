@@ -35,6 +35,7 @@ export {
   foldName,
   hasGitSegment,
   isGitName,
+  isSensitiveDir,
   isSensitivePath,
   makeSlug,
   PACKAGE_DEPENDENCY_KEYS,
@@ -88,8 +89,20 @@ export {
   SHARED_INDEX_FILE,
   SHARED_INDEX_MAX_BYTES,
   SHARED_INDEX_MAX_LINES,
+  memoryIndexCut,
 } from "./memory-index.js";
-export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
+export type { MemoryIndex, MemoryIndexCut, ReadIndexInput } from "./memory-index.js";
+
+export {
+  MEMORY_LOG_CUT_MARK,
+  MEMORY_LOG_DIR,
+  MEMORY_LOG_LINE_CHARS,
+  MEMORY_LOG_MAX_FILES,
+  MEMORY_LOG_READ_BYTES,
+  MEMORY_LOG_TAIL_LINES,
+  memoryLogDate,
+} from "./memory-log.js";
+export type { MemoryLogLine, ReadLogInput } from "./memory-log.js";
 
 export {
   MEMORY_FILE_MAX_BYTES,
@@ -99,9 +112,14 @@ export {
   MEMORY_SEARCH_LINE_CHARS,
   MEMORY_SEARCH_MAX_HITS,
   MEMORY_SEARCH_MAX_QUERY,
+  MEMORY_WRITE_MAX_BYTES,
 } from "./memory-files.js";
 export type {
+  MemoryFileDelete,
   MemoryFileHead,
+  MemoryFileReadOnly,
+  MemoryFileWrite,
+  MemoryFilesChangeRefusal,
   MemoryFilesEntry,
   MemoryFilesHit,
   MemoryFilesHits,

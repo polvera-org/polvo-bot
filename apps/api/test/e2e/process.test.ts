@@ -72,12 +72,12 @@ describe.skipIf(!reachable)("the built process", () => {
     db = await throwawayDb();
     dataDir = tempDir();
     pidDir = tempDir("polvo-e2e-pids-");
-    // Both ports are picked again when another process took one before the server listened.
+    // The port is picked again when another process took it before the server listened.
     let apiPort = 0;
     server = await retryOnPortClash(async () => {
       apiPort = await freePort();
       env = {
-        ...stackEnv({ dbUrl: db.url, dataDir, pagesPort: await freePort() }),
+        ...stackEnv({ dbUrl: db.url, dataDir }),
         POLVO_PORT: String(apiPort),
         POLVO_CLAUDE_BIN: FAKE_CLAUDE,
         POLVO_CURSOR_BIN: path.join(pidDir, "no-cursor-agent"),
@@ -105,7 +105,7 @@ describe.skipIf(!reachable)("the built process", () => {
   it("replies through the real Claude adapter and records the cost", async () => {
     const setup = await c.get<{ harnesses: { id: string; ready: boolean }[] }>("/api/setup");
     expect(setup.json.harnesses.find((h) => h.id === "claude")?.ready).toBe(true);
-    const s = await setupOwner(c, "core/pixel");
+    const s = await setupOwner(c, "core/sweep");
     agentId = s.agentId!;
     const thread = await threadOf(c, agentId);
     const { runId } = await send(c, thread, "Reply with the single word: ok");

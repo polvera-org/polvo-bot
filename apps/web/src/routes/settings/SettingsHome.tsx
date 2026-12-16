@@ -1,15 +1,7 @@
 import { Avatar, RowGroup, StatusPill } from "@polvo/ui";
 import type { ReactNode } from "react";
 
-import {
-  useAgents,
-  useBudget,
-  useCredentials,
-  useMe,
-  usePlugins,
-  useSkills,
-  useWorkspaces,
-} from "../../api";
+import { useAgents, useBudget, useCredentials, useMe, useSkills, useWorkspaces } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useProgramPlugins } from "../../components/programs/usePrograms";
@@ -17,7 +9,6 @@ import { ACCOUNT_DESTINATION, SETTINGS_GROUPS } from "../../layout/destinations"
 import { initialsOf } from "../../layout/initials";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { connectionValue } from "./AiSettings";
-import { PLUGIN_SCREENS, PLUGIN_SCREENS_GROUP } from "./nav";
 import { money, monthName } from "./shared";
 
 /**
@@ -49,9 +40,6 @@ export function SettingsHome() {
     "/settings/credentials": useCredentials().data?.length,
     "/settings/budgets": budget ? `${money(budget.spentThisMonthUsd)} in ${monthName()}` : undefined,
   };
-  const pluginScreens = (usePlugins().data ?? [])
-    .filter((p) => p.state.enabled)
-    .flatMap((p) => PLUGIN_SCREENS[p.id] ?? []);
 
   return (
     <PageScaffold title="Settings">
@@ -74,18 +62,16 @@ export function SettingsHome() {
       </RowGroup>
       {SETTINGS_GROUPS.map((group) => (
         <RowGroup key={group.title} title={group.title}>
-          {[...group.items, ...(group.title === PLUGIN_SCREENS_GROUP ? pluginScreens : [])].map(
-            ({ to, label, gloss, icon: Glyph }) => (
-              <LinkRow
-                key={to}
-                to={to}
-                icon={<Glyph />}
-                label={label}
-                description={gloss}
-                value={values[to]}
-              />
-            ),
-          )}
+          {group.items.map(({ to, label, gloss, icon: Glyph }) => (
+            <LinkRow
+              key={to}
+              to={to}
+              icon={<Glyph />}
+              label={label}
+              description={gloss}
+              value={values[to]}
+            />
+          ))}
         </RowGroup>
       ))}
     </PageScaffold>

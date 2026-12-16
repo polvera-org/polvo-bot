@@ -6,7 +6,6 @@ import type {
   CredentialDto,
   DelegationEdgeDto,
   MessageDto,
-  PageDetailDto,
   PluginState,
   RunDto,
   RunEvent,
@@ -34,7 +33,6 @@ export type CredentialRow = Scoped<CredentialDto>;
 export type EdgeRow = Scoped<DelegationEdgeDto>;
 export type AutomationRow = Scoped<AutomationDto>;
 export type AutomationRunRow = Scoped<AutomationRunDto>;
-export type PageRow = Scoped<PageDetailDto>;
 export type SessionRow = Scoped<SessionDto>;
 export type MessageRow = Scoped<MessageDto>;
 export type RunRow = Scoped<RunDto>;
@@ -119,7 +117,6 @@ export const T = {
   edges: "edges",
   automations: "automations",
   automationRuns: "automationRuns",
-  pages: "pages",
   threads: "threads",
   sessions: "sessions",
   messages: "messages",

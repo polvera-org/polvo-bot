@@ -13,20 +13,11 @@ export const FIXTURE_FILES = {
 };
 
 /**
- * The fixtures' data. `pkgs`: { kernel, automations, pagesTools (the pages package's tools module),
- * workStatus (the engine's work-status module), bundles, research, slack }; `root`: the repository.
+ * The fixtures' data. `pkgs`: { kernel, automations, bundles, research, slack }; `root`: the repository.
  */
 export function fixtureData(pkgs, root) {
   const { kernel, automations: autos, bundles, research, slack: slackPkg } = pkgs;
   const core = autos.createCoreNodes({ hub: {} });
-  const pageTools = pkgs.pagesTools.pageTools({});
-  // `work_status`, the read the Work loop and the Morning brief branch on: registered under `core`
-  // by the API (`workStatusHost`). The stub reader is never called: nothing is executed here.
-  const workStatus = pkgs.workStatus.workStatusKernelTool({
-    readNote: () => {
-      throw new Error("not called");
-    },
-  });
 
   // The Research plugin's own steps and tools (`buildContributions`, exactly what it registers per
   // space; the stub deps are never called: nothing is executed here).
@@ -79,8 +70,6 @@ export function fixtureData(pkgs, root) {
     ...researchNodes.map((n) => reg("research", n)),
   ];
   const tools = [
-    ...pageTools.map((t) => reg("core", t)),
-    reg("core", workStatus),
     reg("slack", slackPost),
     ...researchTools.map((t) => reg("research", t)),
   ];
@@ -339,7 +328,7 @@ function goldenCases() {
     tool: {
       nodes: [
         n("when", "core.manual"),
-        n("pub", "core.call_tool", { tool: "page_publish", input: {} }),
+        n("pub", "core.call_tool", { tool: "slack_post", input: {} }),
         n("bad", "core.call_tool", { tool: "nope_tool" }),
       ],
       edges: [e("e1", "when", "pub"), e("e2", "pub", "bad")],

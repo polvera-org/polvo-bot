@@ -29,6 +29,8 @@ import {
   credentialCreateInput,
   credentialSchema,
   credentialUpdateInput,
+  folderBrowseQuery,
+  folderBrowseSchema,
   GITHUB_PLUGIN_ID,
   harnessCheckSchema,
   setupStatusQuery,
@@ -48,7 +50,8 @@ import type { RouteContext, ZApp } from "../../app.js";
 import { credentialDto, credentialProxyOf, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
-import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
+import { browseFolders } from "./folder-browse.js";
+import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, cloneAddress, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
 import { spaceRefOf } from "../../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -275,6 +278,13 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     items: (await listWorkspaces(spaceOf(req))).map((w) => folderDto(w)),
   }));
 
+  // The folder picker of "A folder I have" (#626): folders on this computer, the owner's alone.
+  app.get("/api/workspaces/browse", { schema: { querystring: folderBrowseQuery, response: { 200: folderBrowseSchema } } }, async (req) => {
+    await requireSpaceOwner(req, "Only the space's owner can look at folders on this computer.");
+    const showHidden = req.query.showHidden === "1" || req.query.showHidden === "true";
+    return browseFolders(req.query.path, showHidden, ctx.deps.config.hostEnv);
+  });
+
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
     const space = spaceOf(req);
     const b = req.body;
@@ -293,7 +303,9 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       }
     }
     // A GitHub folder clones, fetches and pushes with the GitHub plugin's token, when there is one.
-    const cloneUrl = b.source.kind === "clone" ? githubHttpsUrl(b.source.url) : null;
+    const address = b.source.kind === "clone" ? cloneAddress(b.source.url) : null;
+    if (address && "problem" in address) throw invalid(address.problem);
+    const cloneUrl = address?.url ?? null;
     const credentialId = cloneUrl ? await engine.sessions.gitCredentialFor(space, cloneUrl) : null;
     let row;
     try {

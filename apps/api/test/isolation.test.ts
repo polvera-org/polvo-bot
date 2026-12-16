@@ -27,7 +27,7 @@ import {
   permissionsMaySkip,
   reportLines,
 } from "../src/ops/isolation.js";
-import { freePort, removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
+import { removeDir, stackEnv, tempDir, throwawayDb } from "./e2e/support/stack.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -532,7 +532,7 @@ describe.skipIf(!reachable)("compose", () => {
     const dataDir = tempDir();
     try {
       const env = {
-        ...stackEnv({ dbUrl: db.url, dataDir, pagesPort: await freePort() }),
+        ...stackEnv({ dbUrl: db.url, dataDir }),
         POLVO_ISOLATION: "users",
         POLVO_AGENT_POOL: "61001-61008",
         POLVO_WORKSPACE: "container",

@@ -72,10 +72,6 @@ export const NOTICE_CODES = [
   "restart",
   "budget_warning",
   "harness_note",
-  /** Delegation: a helper was refused, stopped with its caller, or its end was written after a restart. */
-  "delegation_refused",
-  "delegation_stopped",
-  "delegation_interrupted",
   /** A run's own test database could not be made; it runs without one. */
   "test_db_unavailable",
   /** The run works without asking (design 9.3), or the agent's setting is on and the gate said no, and why. */
@@ -160,7 +156,6 @@ export type Card =
       links?: { label: string; url: string }[];
     }
   | { kind: "link"; title: string; url: string }
-  | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   /** An approval with no run behind it (a routine's thread). */
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }
@@ -256,8 +251,6 @@ export const RUN_EVENT_TYPES = [
   "tool.finished",
   "approval.requested",
   "approval.resolved",
-  "delegation.started",
-  "delegation.finished",
   "run.queue",
   "child.started",
   "child.merged",
@@ -356,22 +349,6 @@ export type RunEventBody =
       approvalId: string;
       status: ApprovalOutcome;
       via?: "app" | "channel";
-    }
-  /** Work handed to another agent. The helper works in its own session with its own log. */
-  | {
-      type: "delegation.started";
-      delegationId: string;
-      toAgentId: string;
-      childSessionId: string;
-      childRunId: string;
-      task: string;
-    }
-  | {
-      type: "delegation.finished";
-      delegationId: string;
-      state: RunState;
-      summary: string;
-      costMicrousd: number;
     }
   /** In a queued run's own log: how many queued runs start before it. 0 means it is next. */
   | { type: "run.queue"; ahead: number }

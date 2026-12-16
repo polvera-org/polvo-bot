@@ -1,6 +1,6 @@
 import { silhouetteColor, silhouetteSpecForSeed, type SilhouetteSpec } from "@polvo/ui";
 
-export type CastId = "polvo" | "scout" | "pixel" | "quill" | "juno";
+export type CastId = "polvo" | "scout" | "bram" | "quill" | "juno";
 
 /**
  * Who appears on the page, by the avatar seed the bundled agent is saved with
@@ -11,7 +11,7 @@ export type CastId = "polvo" | "scout" | "pixel" | "quill" | "juno";
 export const CAST_SEEDS: Readonly<Record<CastId, string>> = {
   polvo: "otto-lead",
   scout: "scout-researcher",
-  pixel: "pixel-page-maker",
+  bram: "bram-builder",
   quill: "quill-writer",
   juno: "juno-planner",
 };
@@ -19,7 +19,7 @@ export const CAST_SEEDS: Readonly<Record<CastId, string>> = {
 const NAMES: Readonly<Record<CastId, string>> = {
   polvo: "Ori",
   scout: "Mila",
-  pixel: "Pixel",
+  bram: "Ayan",
   quill: "Pena",
   juno: "Iza",
 };

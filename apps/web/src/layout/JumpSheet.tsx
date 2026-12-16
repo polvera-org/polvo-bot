@@ -1,10 +1,9 @@
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { AgentAvatar, EmptyState, Icon, Input, Sheet } from "@polvo/ui";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { useAgents, useAutomations, usePages, useThreads } from "../api";
+import { useAgents, useAutomations, useThreads } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { LinkRow } from "../components/LinkRow";
 import { agentSeed } from "../lib/agents";
@@ -23,14 +22,13 @@ interface Jump {
   haystack: string;
 }
 
-const GROUP_ORDER = ["Chats", "Automations", "Pages", "Go to"];
+const GROUP_ORDER = ["Chats", "Automations", "Go to"];
 
 /** Everything you can jump to, built from what the app already loaded. */
 function useJumps(): Jump[] {
   const threads = useThreads().data ?? [];
   const agents = useAgents().data ?? [];
   const automations = useAutomations().data ?? [];
-  const pages = usePages().data ?? [];
   const statuses = useAgentStatus().data ?? [];
   const paused = new Set(statuses.filter((s) => s.paused).map((s) => s.agentId));
   const agentOf = new Map(agents.map((a) => [a.id, a]));
@@ -70,16 +68,6 @@ function useJumps(): Jump[] {
       to: `/automations/${a.id}`,
       icon: <Icon icon={LightningIcon} />,
       haystack: a.name.toLowerCase(),
-    });
-  }
-  for (const p of pages) {
-    jumps.push({
-      id: `page-${p.name}`,
-      group: "Pages",
-      label: p.title || p.name,
-      to: `/pages/${encodeURIComponent(p.name)}`,
-      icon: <Icon icon={FileTextIcon} />,
-      haystack: `${p.title} ${p.name}`.toLowerCase(),
     });
   }
   for (const place of PLACES) {
@@ -125,9 +113,7 @@ function Results({
 }) {
   const jumps = useJumps();
   const list = useRef<HTMLDivElement>(null);
-  const shown = jumps.filter((j) => matchesQuery(j.haystack, query));
-  // With nothing typed, the sheet is a map of the app, not a dump of every page.
-  const visible = query.trim() === "" ? shown.filter((j) => j.group !== "Pages") : shown;
+  const visible = jumps.filter((j) => matchesQuery(j.haystack, query));
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

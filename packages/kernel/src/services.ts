@@ -1,5 +1,5 @@
 // Cross-package service keys (architecture 2.3). `engine` provides them at boot (`FastModel`: the
-// API, beside it); `automations`, the plugins and `pages` consume them and never import `engine`.
+// API, beside it); `automations` and the plugins consume them and never import `engine`.
 // Fakes for all of them but `RunNetwork` and `RunPermissions` (each test writes its own) are in
 // `@polvo/kernel/testing`.
 import { serviceKey, type Disposable, type SpaceRef } from "./kernel.js";

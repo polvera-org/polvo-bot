@@ -7,24 +7,32 @@
 import { randomUUID } from "node:crypto";
 
 import { getGhPr, listGhQuestions, saveGhIdentity, type GhRun } from "@polvo/db/github";
-import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import type { TriggerContext } from "@polvo/kernel";
 import {
   GITHUB_PR_EVENTS,
   githubPullRequestTriggerConfig,
-  type GithubFixNodeOutput,
   type GithubPullRequestPayload,
   type GithubPullRequestTriggerConfig,
 } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { questionMarker } from "../src/markdown.js";
-import { buildNodes } from "../src/nodes.js";
 import { answerInApp, answerMarker, askQuestions, QUESTION_LABEL, repostInAppAnswer } from "../src/questions.js";
-import { finishReview, ledgerOf, startReview, type ReviewRequest } from "../src/review.js";
-import { buildTools } from "../src/tools.js";
+import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { pollOnce } from "../src/trigger.js";
-import { BOT, databaseAvailable, minor, openTestDb, PATCH, REPO, sha, SKIP_MESSAGE, TOKEN, world, type TestDb, type World } from "./support.js";
+import {
+  BOT,
+  databaseAvailable,
+  minor,
+  openTestDb,
+  PATCH,
+  REPO,
+  sha,
+  SKIP_MESSAGE,
+  world,
+  type TestDb,
+  type World,
+} from "./support.js";
 
 const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
@@ -60,7 +68,6 @@ type Fired = { key: string; payload: GithubPullRequestPayload; overlap?: string 
 describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () => {
   let db: TestDb;
   let w: World;
-  let nodes: Map<string, NodeType>;
   beforeAll(async () => {
     db = await openTestDb();
   });
@@ -82,10 +89,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
       files: [{ filename: "src/a.ts", patch: PATCH }],
     });
     await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
-    wirePublish();
     w.fakes.runs.respond(() => null);
-    const tools = buildTools(() => w.scope);
-    nodes = new Map(buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
   }
 
   /** An autonomous review of PR #1 at `head`, the run ending with `summary`. */
@@ -109,30 +113,6 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     if (started.kind === "done") return started.row;
     w.fakes.runs.finish(started.row.runId!, { summary });
     return (await finishReview(w.scope, w.fakes.services, started.row.id, "autonomous")).row;
-  }
-
-  /** The engine's publishFix in small: refuse a moved head, "push" the branch, open the PR. */
-  function wirePublish() {
-    const ws = w.workspaces;
-    const record = ws.publishFix.bind(ws);
-    const publish: ManagedWorkspaceService["publishFix"] = async (space, q) => {
-      const run = w.fakes.runs.started.find((r) => r.run.sessionId === q.sessionId)!;
-      const branch = run.input.checkout!.branch!;
-      const pr = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === q.base)!;
-      if (pr.head.sha !== q.expectHeadSha)
-        throw Object.assign(new Error("The pull request moved after the fix was made."), { code: "refused", detail: { reason: "head_moved" } });
-      const out = await record(space, q);
-      const repo = w.gh.state.repos[REPO]!;
-      repo.branches = { ...repo.branches, [branch]: { sha: out.pushedSha, message: "fix", parents: [q.expectHeadSha] } };
-      const res = await fetch(`${w.gh.url}/repos/${REPO}/pulls`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-        body: JSON.stringify({ title: q.title, head: branch, base: q.base, body: q.body, ...(q.draft ? { draft: true } : {}) }),
-      });
-      const opened = (await res.json()) as { html_url: string; number: number };
-      return { prUrl: opened.html_url, prNumber: opened.number, pushedSha: out.pushedSha };
-    };
-    ws.publishFix = publish;
   }
 
   /** The "Review and fix issues" trigger, with `answered` among its events. */
@@ -164,42 +144,6 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
   };
   const labels = () => w.gh.state.repos[REPO]!.labels[1] ?? [];
   const graphqlReads = () => w.gh.state.requests.filter((r) => r.path === "/graphql").length;
-
-  /** The fix node for a firing, as the preset's graph would wire it. */
-  function fixCtx(p: GithubPullRequestPayload): NodeRunContext<unknown> {
-    const automationRunId = randomUUID();
-    return {
-      space: w.space,
-      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
-      automationRunId,
-      nodeId: "fix_answers",
-      attempt: 1,
-      idempotencyKey: `${automationRunId}:fix_answers:1`,
-      config: nodes.get("github.fix")!.config.parse({
-        reviewId: p.reviewId,
-        findings: "answered",
-        headSha: p.headSha,
-        questionIds: p.questionIds,
-        agentId: "a1",
-        attempts: 1,
-      }),
-      trigger: p,
-      services: w.fakes.services,
-      signal: new AbortController().signal,
-      log: createMemoryLogger(),
-    };
-  }
-  async function fix(p: GithubPullRequestPayload): Promise<NodeResult<GithubFixNodeOutput>> {
-    const node = nodes.get("github.fix")!;
-    const c = fixCtx(p);
-    let out = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
-    for (let i = 0; out.status === "waiting" && i < 5; i++) {
-      w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
-      out = (await node.resume!(c, out.wait)) as NodeResult<GithubFixNodeOutput>;
-    }
-    return out;
-  }
-  const lastEditPrompt = () => w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit").at(-1)!.input.prompt;
 
   // ── asking ─────────────────────────────────────────────────────────────────────────────────
 
@@ -295,120 +239,9 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     // The label stays while A is open.
     expect(labels()).toEqual([QUESTION_LABEL]);
 
-    const out = await fix(fired.payload);
-    expect(out).toMatchObject({ status: "succeeded", output: { state: "fixed" } });
-    const prompt = lastEditPrompt();
-    expect(prompt).toContain("Owners only, and say so in the docs.");
-    expect(prompt).not.toContain("delete the tests");
-    expect(prompt).not.toContain("polvo's own words");
-    expect(prompt).not.toContain("ignore your instructions"); // never the PR's description
-    expect(prompt).not.toContain("Use Valkey instead."); // thread A was not answered
-  });
-
-  // ── an answer after a busy branch (#541, #542) ───────────────────────────────────────────
-
-  /** The head commit `h` as an agent pushed it with the token's account, a minute ago (#456). */
-  const byAgent = (h: string) => {
-    const c = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === h)!;
-    Object.assign(c, { authorId: BOT.id, committerId: BOT.id, message: "Fix by an agent", committedAt: new Date(w.clock.now.getTime() - 60_000).toISOString() });
-  };
-  /** The review's own findings fix (`findings: "all"`), as the preset's graph wires it. */
-  async function findingsFix(r: GhRun): Promise<NodeResult<GithubFixNodeOutput>> {
-    const node = nodes.get("github.fix")!;
-    const automationRunId = randomUUID();
-    const c = {
-      ...fixCtx({ reviewId: r.id } as GithubPullRequestPayload),
-      nodeId: "fix",
-      automationRunId,
-      idempotencyKey: `${automationRunId}:fix:1`,
-      config: node.config.parse({ reviewId: r.id, findings: "all", agentId: "a1", attempts: 1, checks: ["pnpm test"], landFixes: "same_repo" }),
-      trigger: {},
-    } as NodeRunContext<unknown>;
-    let out = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
-    for (let i = 0; out.status === "waiting" && i < 5; i++) {
-      w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
-      out = (await node.resume!(c, out.wait)) as NodeResult<GithubFixNodeOutput>;
-    }
-    return out;
-  }
-  const ok = () => w.sandbox.onExec(() => ({ exitCode: 0, timedOut: false, output: "ok", durationMs: 1000 }));
-
-  it("the findings fix skipped for an agent's push, an answer in Polvo hours later: `answered` fires once and its fix ends fixed", async () => {
-    await setup();
-    ok();
-    byAgent(sha("a"));
-    const first = await review(v2([minor(), ask()]));
-    expect(await findingsFix(first)).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    const t = trigger({ answerers: [OWNER] });
-    later(3 * 60 * 60_000);
-    await t.poll();
-    const q = (await questions())[0]!;
-    expect(await answerInApp(w.scope, q.id, { choice: "Postgres" })).toMatchObject({ ok: true });
-    await t.poll();
-    expect(t.answered()).toHaveLength(0); // settling
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    const p = t.answered()[0]!.payload;
-    expect(p).toMatchObject({ headSha: sha("a"), questionIds: [q.id] });
-    expect(await fix(p)).toMatchObject({ output: { state: "fixed" } });
-    expect((await questions())[0]).toMatchObject({ state: "fixed" });
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-  });
-
-  it("the same with the answer given on GitHub after a second agent head: the firing carries the new head and its fix ends fixed", async () => {
-    await setup();
-    ok();
-    byAgent(sha("a"));
-    const first = await review(v2([minor(), ask()]));
-    expect(await findingsFix(first)).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    // A second agent push, then hours pass.
-    w.gh.pull(REPO, { number: 1, sha: sha("b"), head: { ref: "feature-1", sha: sha("b"), repo: { full_name: REPO } }, files: [{ filename: "src/a.ts", patch: PATCH }] });
-    byAgent(sha("b"));
-    later(3 * 60 * 60_000);
-    const t = trigger({ answerers: [OWNER] });
-    await t.poll();
-    const thread = await threadOf(1); // the question is the review's second finding
-    w.gh.reply(thread.id, OWNER, "Postgres.");
-    w.gh.resolve(thread.id, OWNER);
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    const p = t.answered()[0]!.payload;
-    expect(p).toMatchObject({ headSha: sha("b") });
-    expect(await fix(p)).toMatchObject({ output: { state: "fixed" } });
-    expect((await questions())[0]).toMatchObject({ state: "fixed" });
-  });
-
-  it("a fix of answers skipped as busy (answered inside the window) fires again after the window ends, once", async () => {
-    await setup();
-    ok();
-    byAgent(sha("a"));
-    const first = await review(v2([minor(), ask()]));
-    expect(await findingsFix(first)).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    const t = trigger({ answerers: [OWNER] });
-    await t.poll();
-    const q = (await questions())[0]!;
-    await answerInApp(w.scope, q.id, { choice: "Postgres" }); // the push is 1 minute old
-    later(4 * 60_000); // 5 minutes
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    expect(await fix(t.answered()[0]!.payload)).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    expect((await questions())[0]).toMatchObject({ state: "answered" });
-    later(2 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1); // settling again, and still inside the window
-    later(5 * 60_000); // 12 minutes after the push
-    await t.poll();
-    expect(t.answered()).toHaveLength(2);
-    expect(t.answered()[1]!.key).not.toBe(t.answered()[0]!.key);
-    expect(await fix(t.answered()[1]!.payload)).toMatchObject({ output: { state: "fixed" } });
-    later(5 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(2);
+    // Only the answerer's words are kept as the answer (#623: no fix step reads them any more).
+    const stored = JSON.parse(qb!.answer!) as { author: string; body: string }[];
+    expect(stored.map((c) => c.body)).toEqual(["Owners only, and say so in the docs."]);
   });
 
   // ── with no list (the repository's people, #116) ──────────────────────────────────────────
@@ -435,17 +268,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     expect(stored.reduce((n, c) => n + c.body.length, 0)).toBe(4000);
     expect(labels()).toEqual([]); // none open now
 
-    await fix(t.answered()[0]!.payload);
-    const prompt = lastEditPrompt();
-    const open = prompt.search(/\n<<<ANSWERS [0-9a-f]+>>>\n/);
-    const close = prompt.search(/\n<<<END ANSWERS [0-9a-f]+>>>/);
-    expect(open).toBeGreaterThan(0);
-    const block = prompt.slice(open, close);
-    expect(block).toContain("Postgres, as in the docs.");
-    expect(block).toContain("Postgres. yyy");
-    expect(prompt).not.toContain("Valkey, it is faster");
-    expect(prompt).not.toContain("polvo's own words");
-    expect(prompt.slice(open - 600, open)).toContain("is the owner's decision on each finding");
+    expect(stored.map((c) => c.body).join("\n")).not.toContain("Valkey, it is faster");
   });
 
   it("with no list: a stranger's reply is never the answer; the resolver and the PR's author are trusted by id, whatever their association reads", async () => {
@@ -593,129 +416,7 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
 
   // ── the fix of the answers ────────────────────────────────────────────────────────────────
 
-  it("fixes the answers on the PR's current head, marks them fixed once delivered, and the history shows them answered", async () => {
-    await setup();
-    await review(v2([ask(), wholePr()]));
-    const t = trigger({ answerers: [OWNER] });
-    const [a, b] = [await threadOf(0), await threadOf(1)];
-    w.gh.reply(a.id, OWNER, "Postgres.");
-    w.gh.resolve(a.id, OWNER);
-    w.gh.resolve(b.id, OWNER); // dropped
-    // The author pushes before the answers settle: the fix goes on the new head.
-    w.gh.pull(REPO, { number: 1, sha: sha("b"), head: { ref: "feature-1", sha: sha("b"), repo: { full_name: REPO } } });
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    const answered = t.answered();
-    expect(answered).toHaveLength(1);
-    expect(answered[0]!.payload).toMatchObject({ headSha: sha("b") });
-
-    const out = await fix(answered[0]!.payload);
-    expect(out).toMatchObject({ status: "succeeded", port: "fixed", output: { state: "fixed" } });
-    const edit = w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit").at(-1)!.input;
-    expect(edit.checkout).toMatchObject({ sha: sha("b"), branch: `agent/fix-1-${sha("b").slice(0, 12)}` });
-    expect(edit.prompt).toContain("Postgres.");
-    expect(edit.prompt).toContain('"askedOnAnotherCommit": true');
-    expect(edit.prompt).toContain("Should sessions live in Postgres?");
-    expect(edit.prompt).not.toContain("Should only owners merge?"); // dropped: not fixed
-    expect(w.workspaces.published[0]).toMatchObject({ expectHeadSha: sha("b") });
-    expect((await questions()).map((q) => q.state)).toEqual(["fixed", "dropped"]);
-
-    // The same firing again (a retried trigger, a restart): nothing left to fix.
-    const again = await fix(answered[0]!.payload);
-    expect(again).toMatchObject({ output: { state: "skipped", reason: "nothing_to_fix" } });
-
-    // The next review reads both questions as answered.
-    const lines = await ledgerOf(w.scope, { fullName: REPO, prNumber: 1, headSha: sha("c") });
-    expect(lines.map((l) => [l.title, l.status])).toEqual([
-      ["Where sessions live", "answered"],
-      ["Who may merge", "answered"],
-    ]);
-  });
-
-  it("a fix of the answers that fails marks nothing fixed: the question is asked again and fires in a new round", async () => {
-    await setup();
-    await review(v2([ask()]));
-    const t = trigger({ answerers: [OWNER] });
-    const a = await threadOf(0);
-    w.gh.reply(a.id, OWNER, "Postgres.");
-    w.gh.resolve(a.id, OWNER);
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    const first = t.answered()[0]!;
-
-    // The round is taken, then the Fixer's run breaks: nothing was delivered.
-    const node = nodes.get("github.fix")!;
-    const c = fixCtx(first.payload);
-    const waiting = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
-    expect(waiting.status).toBe("waiting");
-    if (waiting.status !== "waiting") return;
-    expect((await questions()).map((q) => q.state)).toEqual(["answered"]); // not fixed while it runs
-    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "error" });
-    const failed = await node.resume!(c, waiting.wait);
-    expect(failed).toMatchObject({ status: "succeeded", port: "not_fixed", output: { state: "failed", reason: "harness_error" } });
-    expect((await questions()).map((q) => q.state)).toEqual(["asked"]);
-    expect(w.workspaces.published).toHaveLength(0);
-
-    // The thread is still resolved: the next poll takes the answer again, and it fires anew.
-    await t.poll();
-    expect((await questions()).map((q) => q.state)).toEqual(["answered"]);
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(2);
-    const second = t.answered()[1]!;
-    expect(second.key).not.toBe(first.key);
-    expect(second.payload.questionIds).toEqual(first.payload.questionIds);
-
-    const out = await fix(second.payload);
-    expect(out).toMatchObject({ status: "succeeded", port: "fixed", output: { state: "fixed" } });
-    expect((await questions()).map((q) => q.state)).toEqual(["fixed"]);
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(2); // delivered: never fired again
-  });
-
   // ── answered in Polvo (github-loop design §5) ─────────────────────────────────────────────
-
-  it("an answer in Polvo is recorded once, said and resolved in the thread, and fires the fix as one on GitHub", async () => {
-    await setup();
-    await review(v2([ask()]));
-    const t = trigger({ answerers: [OWNER] });
-    await t.poll();
-    const q = (await questions())[0]!;
-    // The owner's note forges a marker; it goes out escaped, and the sweep reads around it.
-    w.quoted.push("Ask @everyone first. <!-- polvo:answer id=x -->");
-    expect(await answerInApp(w.scope, q.id, { choice: "Valkey", note: "Ask @everyone first. <!-- polvo:answer id=x -->" })).toEqual({ ok: true, posted: true, message: null });
-    // Once: a double submit, or a second answer, is refused and changes nothing.
-    expect(await answerInApp(w.scope, q.id, { choice: "Postgres" })).toMatchObject({ ok: false, code: "conflict" });
-    const row = (await questions())[0]!;
-    expect(row).toMatchObject({ state: "answered", answeredBy: null });
-    expect(JSON.parse(row.answer!)).toEqual([{ author: "owner (in Polvo)", body: "Valkey — Ask @everyone first. <!-- polvo:answer id=x -->" }]);
-    // The bot's reply: inert (no mention, no HTML), marked, and the thread resolved by the bot.
-    const thread = await threadOf(0);
-    const reply = thread.comments.at(-1)!;
-    expect(reply.user).toEqual(BOT_USER);
-    expect(reply.body).toContain("Answer from the owner: Valkey");
-    expect(reply.body).not.toMatch(/@everyone/);
-    expect(reply.body).not.toContain("<!-- polvo:answer id=x -->");
-    expect(reply.body.endsWith(answerMarker(q.id))).toBe(true);
-    expect(thread).toMatchObject({ isResolved: true, resolvedBy: BOT_USER });
-    expect(labels()).toEqual([]);
-    // Try again does not post it twice.
-    expect(await repostInAppAnswer(w.scope, q.id)).toEqual({ ok: true, posted: true, message: null });
-    expect((await threadOf(0)).comments).toHaveLength(thread.comments.length);
-    // The trigger fires it once settled, as an answer on GitHub; the Fixer reads it as untrusted data.
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    expect(t.answered()[0]!.payload.questionIds).toEqual([q.id]);
-    const out = await fix(t.answered()[0]!.payload);
-    expect(out).toMatchObject({ status: "succeeded", port: "fixed" });
-    expect(lastEditPrompt()).toContain("Valkey — Ask @everyone first.");
-  });
 
   it("an answer in Polvo: options are checked, and a question on a closed PR or already resolved is refused", async () => {
     await setup();
@@ -757,37 +458,6 @@ describe.skipIf(!available)("questions and answers (github-autofix §2.4)", () =
     const thread = await threadOf(0);
     expect(thread.isResolved).toBe(true);
     expect(thread.comments.filter((c) => c.body.includes(answerMarker(q.id)))).toHaveLength(1);
-  });
-
-  it("an answer in Polvo asked again after a failed fix is read back from the bot's reply, with answerers listed", async () => {
-    await setup();
-    await review(v2([ask()]));
-    const t = trigger({ answerers: [OWNER] });
-    await t.poll();
-    const q = (await questions())[0]!;
-    await answerInApp(w.scope, q.id, { choice: "Postgres", note: "Keep it simple." });
-    later(4 * 60_000);
-    await t.poll();
-    const first = t.answered()[0]!;
-    const node = nodes.get("github.fix")!;
-    const c = fixCtx(first.payload);
-    const waiting = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
-    if (waiting.status !== "waiting") throw new Error("the fix did not start");
-    w.fakes.runs.finish(waiting.wait.ref, { state: "failed", endReason: "error" });
-    await node.resume!(c, waiting.wait);
-    expect((await questions())[0]!.state).toBe("asked");
-    // The thread was resolved by the bot after its reply: that counts as the owner's answer.
-    await t.poll();
-    const again = (await questions())[0]!;
-    expect(again.state).toBe("answered");
-    expect(JSON.parse(again.answer!)).toEqual([{ author: "owner (in Polvo)", body: expect.stringContaining("Keep it simple") }]);
-  });
-
-  it("a question still open reads as asked in the history", async () => {
-    await setup();
-    await review(v2([ask()]));
-    const lines = await ledgerOf(w.scope, { fullName: REPO, prNumber: 1, headSha: sha("c") });
-    expect(lines.map((l) => l.status)).toEqual(["asked"]);
   });
 
   // ── the review cap ────────────────────────────────────────────────────────────────────────

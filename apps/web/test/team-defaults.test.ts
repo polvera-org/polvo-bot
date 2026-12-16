@@ -1,20 +1,14 @@
-// The default team under the main agent, on the mock: the starters picked at setup, and Vero and
-// Ayan when the GitHub plugin adds them. The same rules as the API (`market.bundleDeps`,
-// `drawLeadLines`): only an agent the plugin added gets a line, once; a space with no main agent
-// gets none; what the owner drew or removed stays.
-import { GITHUB_NODE_TYPES, type StarterAgent } from "@polvo/shared";
+// The default team under the main agent, on the mock: the starters picked at setup. Connecting
+// GitHub adds nobody (#622): it installs no automation, so it brings no agent and draws no line.
+import type { StarterAgent } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
-import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { githubNote } from "../src/routes/auth/lead";
 import { startMockServer } from "./helpers";
 
 type Server = ReturnType<typeof startMockServer>;
 type Agent = { id: string; name: string };
 type Edge = { id: string; fromAgentId: string; toAgentId: string };
-type Node = { type: string; config: { agentId?: string } };
-
-const BOT = "polvera-org/polvo-bot";
 
 async function call<T>(s: Server, space: string, method: string, path: string, body?: unknown): Promise<T> {
   const res = await s.fetch(`/api${path}`, {
@@ -54,16 +48,6 @@ async function lines(s: Server, space: string): Promise<string[]> {
   return (await edgesOf(s, space)).map((e) => `${name.get(e.fromAgentId)}>${name.get(e.toAgentId)}`).sort();
 }
 
-/** Connects GitHub (the mock's "ok" scenario) and has the plugin render a repo's automation. */
-async function githubOn(s: Server, space: string, reviewsPerDay = 7): Promise<Node[]> {
-  await call(s, space, "PATCH", "/plugins/github", { enabled: true });
-  await call(s, space, "POST", "/plugins/github/demo", { scenario: "ok" });
-  const repo = await call<{ automation: { automationId: string } }>(s, space, "PATCH", `/plugins/github/repos/${BOT}`, {
-    reviewsPerDay,
-  });
-  return (await call<{ nodes: Node[] }>(s, space, "GET", `/automations/${repo.automation.automationId}`)).nodes;
-}
-
 describe("the main agent's team at setup", () => {
   it("draws a line to Vero and Ayan when both are picked", async () => {
     const { s, space } = await setUp(["core/bram", "core/wren"]);
@@ -79,47 +63,19 @@ describe("the main agent's team at setup", () => {
   });
 });
 
-describe("Vero and Ayan added by the GitHub plugin", () => {
-  it("adds both under the main agent, once, and its automation asks them", async () => {
+describe("connecting GitHub adds nobody (#622)", () => {
+  it("switching the plugin on and connecting a token adds no agent, no line and no automation", async () => {
     const { s, space } = await setUp([]);
-    const nodes = await githubOn(s, space);
-    const agents = await agentsOf(s, space);
-    expect(agents.map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Vero"]);
-    expect(await lines(s, space)).toEqual(["Mara>Ayan", "Mara>Vero"]);
-    const id = (name: string) => agents.find((a) => a.name === name)!.id;
-    expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(id("Vero"));
-    for (const n of nodes.filter((x) => x.type === GITHUB_NODE_TYPES.fix)) expect(n.config.agentId).toBe(id("Ayan"));
-
-    // Rendered again: the same two agents, no second line.
-    await githubOn(s, space, 9);
-    expect((await agentsOf(s, space)).map((a) => a.name).sort()).toEqual(["Ayan", "Mara", "Vero"]);
-    expect(await lines(s, space)).toEqual(["Mara>Ayan", "Mara>Vero"]);
-  });
-
-  it("reuses the Vero picked at setup, and leaves a line the owner removed alone", async () => {
-    const { s, space } = await setUp(["core/wren"]);
-    const wren = (await agentsOf(s, space)).find((a) => a.name === "Vero")!.id;
-    // The owner takes Vero out from under the main agent before connecting GitHub.
-    const line = (await edgesOf(s, space)).find((e) => e.toAgentId === wren)!;
-    await call(s, space, "DELETE", `/team/edges/${line.id}`);
-
-    const nodes = await githubOn(s, space);
-    const agents = await agentsOf(s, space);
-    expect(agents.filter((a) => a.name === "Vero").map((a) => a.id)).toEqual([wren]);
-    expect(nodes.find((n) => n.type === GITHUB_NODE_TYPES.review)!.config.agentId).toBe(wren);
-    // Ayan is new, so it joins; Vero was there already, so its line is not drawn again.
-    expect(await lines(s, space)).toEqual(["Mara>Ayan"]);
-  });
-
-  it("draws no line in a space with no main agent", async () => {
-    const s = startMockServer();
-    // The demo's only agent with Can lead would be the main agent: switch it off.
-    await call(s, SPACE.polvera, "PATCH", `/agents/${AGENT.polLesson}`, { canLead: false });
-    const before = await edgesOf(s, SPACE.polvera);
-    await githubOn(s, SPACE.polvera);
-    const names = (await agentsOf(s, SPACE.polvera)).map((a) => a.name);
-    expect(names).toEqual(expect.arrayContaining(["Vero", "Ayan"]));
-    expect(await edgesOf(s, SPACE.polvera)).toEqual(before);
+    const automations = async () => (await call<{ items: { id: string }[] }>(s, space, "GET", "/automations")).items;
+    const before = await automations();
+    await call(s, space, "PATCH", "/plugins/github", { enabled: true });
+    await call(s, space, "POST", "/plugins/github/demo", { scenario: "no_token" });
+    await call(s, space, "POST", "/plugins/github/connection", { token: "github_pat_11ABCDEFG0123456789_x" });
+    const repos = await call<{ items: { automations: unknown[] }[] }>(s, space, "GET", "/plugins/github/repos");
+    expect(repos.items.length).toBeGreaterThan(0);
+    expect((await agentsOf(s, space)).map((a) => a.name)).toEqual(["Mara"]);
+    expect(await lines(s, space)).toEqual([]);
+    expect(await automations()).toEqual(before);
   });
 });
 

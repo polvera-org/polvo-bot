@@ -4,6 +4,8 @@
 // the reason, and resuming lets work in again.
 import { schemaNameForSpace } from "@polvo/db";
 import { countRows, updateRows } from "@polvo/db/testing";
+import { definePlugin, defineTool } from "@polvo/kernel";
+import type { Plugin } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { agentEditorOptions, agentProfileSchema, agentSchema, agentSkillSchema, agentStatusSchema, skillSchema, spaceSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, AgentPauseInput } from "@polvo/shared";
@@ -29,6 +31,35 @@ interface AgentsClient {
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
 }
 
+/** A plugin with one tool an agent opts into (the composed server's own tools are all every agent's). */
+function noteKit(): Plugin {
+  return definePlugin({
+    manifest: {
+      id: "notekit",
+      name: "Note kit",
+      version: "1.0.0",
+      apiVersion: 1,
+      summary: "Reads a note.",
+      description: "For the agent profile contract test.",
+      provides: ["tool_provider"],
+      defaultEnabled: true,
+    },
+    enable(ctx) {
+      ctx.register.tool(
+        defineTool({
+          name: "notekit_read",
+          title: "Read a note",
+          description: "Returns a note's text.",
+          input: z.object({ name: z.string() }),
+          output: z.object({ text: z.string() }),
+          effect: "read",
+          execute: () => Promise.resolve({ output: { text: "" } }),
+        }),
+      );
+    },
+  });
+}
+
 describe.skipIf(!reachable)("agent profile contract (web client against the composed server)", () => {
   let m: Manage;
   let web: ProfileClient;
@@ -39,10 +70,10 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
   const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
 
   beforeAll(async () => {
-    m = await startManage({ mode: "fake" });
+    m = await startManage({ mode: "fake", extraPlugins: [noteKit()] });
     web = await m.web<ProfileClient>("api/agentProfile.ts");
     agents = await m.web<AgentsClient>("api/agents.ts");
-    ada = agentSchema.parse(await agents.createAgent({ name: "Ada", job: "Leads the work", harness: "claude" })).id;
+    ada = agentSchema.parse(await agents.createAgent({ name: "Ada", job: "Leads the work", harness: "claude", canLead: true })).id;
     bea = agentSchema.parse(await agents.createAgent({ name: "Bea", job: "Looks things up", avatarSeed: "bea-1" })).id;
     expect((await m.c.post("/api/team/edges", { fromAgentId: ada, toAgentId: bea })).status).toBe(201);
   });
@@ -63,7 +94,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     });
     // A tool of a plugin that is on, by its own title; one whose plugin is gone, in plain words.
     const options = agentEditorOptions.parse((await m.c.get("/api/agent-editor/options")).json);
-    const tool = options.tools.find((t) => !t.alwaysOn)!;
+    const tool = options.tools.find((t) => t.id === "notekit_read" && !t.alwaysOn)!;
     await agents.updateAgent(ada, { allowedTools: [tool.id, "gone_tool"] });
     // Then the tools every agent has, unlisted: web search and web questions, which never ask first.
     expect((await profile(ada)).access.tools).toEqual([
@@ -129,7 +160,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
 
   it("a paused helper refuses work handed to it; the asking agent is told why", async () => {
     await web.setAgentPaused(bea, { paused: true });
-    m.fake!.script(fakeScripts.appTool("delegate", { agent: "Bea", task: "Look into it." }));
+    m.fake!.script(fakeScripts.appTool("spawn", { agent: "Bea", task: "Look into it.", title: "Look", folder: "none" }));
     const before = m.fake!.toolResults.length;
     const { runId } = await send(m.c, await threadOf(m.c, ada), "Ask Bea to look into it.");
     await finished(m.c, runId);

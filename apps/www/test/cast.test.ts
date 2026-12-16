@@ -39,7 +39,7 @@ describe("the cast", () => {
     expect(look(CAST.polvo)).toEqual({ shape: "octopus", color: "lagoon" });
   });
 
-  it("lists all nine bundled agents in the Market by their saved seed", () => {
+  it("lists every bundled agent in the Market by their saved seed", () => {
     expect(CONNECTIONS.agents.map((a) => a.name).sort()).toEqual([...bundled.keys()].sort());
     for (const a of CONNECTIONS.agents) expect(a.seed, a.name).toBe(bundled.get(a.name));
     // and draws each one from its saved seed, as the app does

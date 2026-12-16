@@ -1,5 +1,245 @@
 # Changelog
 
+## 0.5.4 (2026-12-15)
+
+Less handholding. An agent on a computer now pushes its own branch and opens its own pull request
+with git and gh, stacks pull requests that build on each other, and keeps a daily log of what it
+did. The lead hands every job to children it can steer, and the old pull request proposal path,
+Pages and GitHub's ready-made review and fix automations are gone. Folders lets the space's owner
+edit and delete files, Plugins and the Marketplace are one page of cards, an open chat catches up
+with turns it did not start, and the Work loop runs on read steps any routine can use.
+
+Upgrading from 0.5.3 works from Settings › Updates or with `sudo polvo upgrade` once this release
+is published. Three things are removed on upgrade, with no export: Pages and their published files,
+the pull request proposal tables, and every automation installed from GitHub's three ready-made
+review and fix automations. Run `polvo backup` first if you want to keep a published page; `polvo
+upgrade` takes a backup before it starts. Installed copies of the main agent's instructions and the
+"Break down a request" skill are offered as updates in the Market.
+
+### Server install
+
+- **Pages are gone: their data is deleted on upgrade, with no export.** Agents no longer build,
+  preview or publish small websites, and the Pages screen, the page tools and the "Build a page"
+  skill are removed. The upgrade drops the page tables from every space, and at the first start
+  polvo deletes the published page files from its data folder and says so once in its log ("Pages
+  were removed in this version…"). Copy anything you want to keep from a published page before you
+  upgrade: `polvo backup` (deploy/workspace/backup.sh) saves the published pages with the rest of
+  your data, and `polvo upgrade` takes such a backup first. Pixel stays, as a designer with no page
+  tools: an installed Pixel is offered that update in the Market (#620).
+
+### Agents
+
+- **Set when crabagent compacts a conversation, per model and per agent.** Each crabagent model now
+  carries a compaction target: a share of its context window from 1 to 100 %, set for every model
+  under Compact at or per model under Model context on the plugin page (crabagent's own default is
+  40 %). An agent can set its own target under Advanced, Long conversations, which wins over the
+  model's; leave it empty for the model's default. The SubQ Savant models now carry their true
+  4M-token window, so they no longer compact near 52k tokens as if they had crabagent's 128000-token
+  fallback (#644).
+- **Agents are no longer offered the pull request proposal tools.** An agent without a computer
+  leaves its work uncommitted in its copy, and the owner opens the pull request from the Changes
+  sheet of the chat, as before. An agent on a computer pushes its branch and opens the pull request
+  itself with git and gh. The agent's guide says so, and no guide or prompt names the removed tools
+  any more (#647).
+- **An agent's pull request reaches GitHub one way: the agent opens it itself.** The pull request
+  proposal area is removed from the engine and the API: no proposal service, stack or watcher, no
+  proposal routes or tools, and the proposal entries of the review queue and the status line's
+  counter are gone with it. An agent pushes its branch and runs `gh pr create` on its computer, and
+  the owner reviews and merges on GitHub. A lead still merges stacked children into its own branch,
+  and an independent child is refused when a lead tries to merge it: it sends its own work out. A
+  chat without a computer can no longer push: its work stays on its branch, and it says in its
+  report that it is ready for a pull request. What a run is told about branches, pushing and pull
+  requests now follows what it has, a git checkout and a computer: a lead in a scratch folder hears
+  nothing of a branch, and a lead without a computer is never told to push. The proposal tables drop
+  in a later upgrade (#650).
+- **Pulling a branch request out of the old proposal flow is gone for good: the proposal tables are
+  dropped on upgrade.** The engine and API no longer read them, and this upgrade drops
+  `pr_proposals` from every space, with its rows, indexes and constraints. A proposal
+  still waiting for your decision when the upgrade runs is dropped with it: its branch is still in
+  the chat's folder, so nothing is lost from your work. A pull request a proposal already opened on
+  GitHub stays open, and is yours to review and merge there (#651).
+- **crabagent's per-turn model-request limit is a setting, and it starts at 1000 instead of the
+  agent's 100.** The crabagent plugin page has "Most model requests per turn" under Advanced, passed
+  to the agent as `SANDCRAB_AGENT_MAX_TURNS`: a long task is no longer cut short with "say continue"
+  and a new run. Polvo's own run limits still apply on top (320 turns, 2 hours, the budget), so a
+  very high value cannot make a run endless, only expensive within it (#660).
+- **The lead always hands work over through children it can steer.** The `delegate` tool is gone:
+  an agent no longer stops and waits while a teammate works in its folder. It hands every job, a
+  short one too, to a child with `spawn`, stays free to answer you in the chat, and steers the
+  child with `message_child` while it works; the child reports back when done. The main agent's
+  instructions and the "Break down a request" skill say so, in new versions the Market offers as
+  updates. Old chats keep their history: a hand-off made before shows as its tool step, without
+  the helper's row. During a voice call the agent now does handed-off work itself; the call screen
+  shows one row per hand-off (#666).
+- **Edit and delete files in the space's own folders.** In Folders, the space's owner can edit a
+  text file in Shared knowledge or an agent's memory: a plain text editor with Save, Cancel and
+  Cmd+S or Ctrl+S, which asks before unsaved changes are lost. If an agent changed the file while
+  you typed, the save is refused and nothing is overwritten; your text stays on screen to copy.
+  Files whose shown text hides a secret, binary files and files over 256 KB cannot be edited. A
+  file or a folder inside them can be deleted from its menu, after a confirmation; the roots
+  themselves cannot, nor can a folder holding hidden or protected files, so nothing you cannot see
+  is deleted with it. Members of the space see the files but cannot edit or delete them (#668).
+- **Agents stack pull requests that build on each other.** An agent on its computer opens each
+  pull request on the branch below it and links them into a GitHub stack with `gh api`, merges a
+  lower branch into the ones above once its head is stable, and you merge them from the bottom up.
+  `gh stack` itself does not run in a run: it is a gh extension that would need the checkout and
+  force-pushes, and gh runs on the host. `gh stack` now says what to do instead, and
+  `gh extension` says why it is refused. Merging a whole stack through `gh api`
+  (`pulls/<n>/merge-async`) or the merge queue now counts as a merge, so production protection
+  holds for it too. Pull requests based on an `agent/` or `polvo/` branch are checked by
+  `scripts/ci-scope.mjs` (#678).
+- **Agents keep what they did in a daily log, and `MEMORY.md` for how to work.** Agents used to
+  write a log of their work, with dates, pull requests and CI status, into `MEMORY.md`, which loads
+  into every new conversation, so it grew past its 500-line cut and the end was lost. Every agent is
+  now told that `MEMORY.md` holds durable knowledge only (how to work, your preferences, decisions,
+  where things live, recurring gotchas), about 200 lines, and that what it did goes in
+  `log/YYYY-MM-DD.md` in its memory folder, one file per day, one timed line per entry. A new
+  conversation gets the last 15 lines of that log after `MEMORY.md`, each with its date and marked
+  as the agent's own record, not instructions; the file list counts the daily logs in one line
+  instead of listing them. The "Keep memory tidy" skill (version 3) moves dated entries out of
+  `MEMORY.md` into the log of their day: nothing is moved for you, so ask each agent to run it. When
+  an agent's `MEMORY.md` is longer than what loads, the Folders tab says so on the file. A voice
+  call's talker is told where the daily log is (#679).
+- **Four more working methods in the Market, and support files for every skill.** The Market adds
+  `financial-analysis` (runway, pricing, unit economics and token budgets, every figure computed by
+  a bundled script) for the researcher, `skill-craft` (write, trim and audit a skill, then propose
+  it) for the main agent, `content-strategy` for the writer and `design-direction` for the designer.
+  Pixel is back in the Market as that designer: it sets a visual system and shows a landing page or
+  an app screen as an HTML mockup before anyone builds it, and an installed Pixel is offered the
+  update. `update-the-docs` now also keeps the space's shared knowledge true, with a check of its
+  links, index and dates, and `comms-craft` and `house-voice` gain pt-BR references. A skill made
+  through the API can now carry its own `references/`, `scripts/` and `assets/`: create and update
+  take `files`, every answer lists their paths and sizes, and a run writes them beside the skill's
+  SKILL.md, so a skill no longer needs its files kept in the shared folder. `break-down-a-request`
+  checks a plan with a bundled script before handing it back, `skill-craft`'s audit warns on front
+  matter no loader reads and counts tokens, and the review, testing, design, research and writing
+  skills gain sharper checklists (#684, #685, #686, #687).
+
+### Chat
+
+- **An open chat shows turns it did not start.** A child's report waking its lead, a routine
+  posting, a message from another tab or a channel: the open chat used to stay on its previous
+  message until a reload, while the chat list already showed the answer. It now notices from the
+  chat list, follows the run live and keeps its answer when it ends. A turn no longer falls back to
+  "Getting ready" when the chat could not be read at the run's end, and when it cannot catch up the
+  chat says it may be behind instead of closing. When the server is a moment late writing a run's
+  end, the chat reads it once more shortly after, so the finished turn does not stay on screen as
+  still going (#474).
+- **The chat's pull request proposal cards are gone.** The stack in the Changes sheet, its
+  Edit and Reject dialogs, the "View changes" of a proposal, the proposal entries' card in the
+  review queue, the pull request line in the status under the message box and the helper rows'
+  pull request pill are removed, with their web client and demo data. A pull request proposal
+  now shows only as a read-only entry of the review queue, under the "Pull requests" chip, with
+  nothing to press; the owner's own "Open a pull request…" in the Changes sheet still asks
+  through its approval card. #650 removes the entries with the engine. The Changes sheet keeps
+  its own actions: the diff, Discard, Keep changes, Open a pull request… and Fetch and sync (#649).
+- **Clicking an agent in the sidebar opens the chat you were last active in, not its main chat.**
+  With several chats per agent, the row used to open the main one and you had to find the
+  conversation again. It now opens your most recent chat with that agent, by when you last wrote in
+  it, from the chat list already loaded; the main chat opens when it has no other. A click with a
+  modifier still follows the row's link to the agent's page. A deleted agent's row still opens its
+  readable chat. Home and the other ways into an agent's chat are unchanged: they open the main chat
+  (#661).
+
+### Setup and settings
+
+- **Connecting GitHub is a token and a repository list.** Settings no longer has a GitHub row; the
+  GitHub screen stays at `/settings/github`, named in the plugin's setup guide. On that screen each
+  repository now lists only the automations of yours that watch it, with Pause while one does: the
+  Auto review switch, the fix mode, the program picker, the per-repository Advanced settings (label
+  filter, where fixes land, checks, who may answer, daily limits) and "Custom automation" with its
+  Reset are gone, as the ready-made automations they set up went in 0.5.4. Connecting a token or
+  listing the repositories installs nothing. The repository list's API answer says the same: each
+  repository has `paused` and `automations`, and no `view`, `settings` or `automation` (#622).
+- **Plugins and the Marketplace are one page.** The Plugins page now shows the marketplace of
+  ready-made agents, skills and routines right under your installed plugins, with the same groups,
+  search and one-tap Add. Settings has one row, Plugins, for both. A listing now lives at
+  `/plugins/catalog/…`. Old `/market` links still work: they open the Plugins page, on the same
+  group, or the listing at its new address. "Add a ready-made agent" and "Looking for a ready-made
+  one" scroll the page down to the right group (#624, #646).
+- **GitHub is a place on the left strip.** Its icon sits after Folders (on a phone, in the
+  navigation drawer) and opens `/github`: the bot account's connection, then the repositories it can
+  reach, each with its name linking to GitHub, Private or Archived, its default branch and whether
+  the bot can push. Nothing about pull requests, issues, automations or recent runs is on it, and it
+  no longer starts a pause: a repository or the whole space paused earlier shows Paused with Resume.
+  It is the one GitHub entry of the app: the old address `/settings/github` leads to it, and the
+  plugin's setup guide, the Review page and the automation editor point there. The place can be
+  moved on the strip like the others (#625).
+- **"A folder I have" opens a folder picker instead of asking for a typed path.** In the "Add a
+  folder" sheet, the same one in Settings › Folders and on the Folders page, "A folder I have" now
+  shows the folders on the computer running polvo, starting at its home folder: open a folder to go
+  into it, go up or jump along the path, and "Use this folder" fills it in and suggests its name,
+  which you can change before you click "Add folder". Only folders are shown, never files;
+  dot-folders show when you switch on "Show hidden"; folders that hold keys and passwords (`.ssh`,
+  `.gnupg`, `.aws` and the like) are never listed or opened. A line in the sheet says the folders
+  are those of the computer running polvo (which may not be the one you are on). Pasting a path is
+  still there, under Advanced. Only the space's owner can browse (#626).
+- **A GitHub repository can be added by its address.** "From GitHub" in "Add a folder" used to list
+  only the repositories of the account behind the GitHub token, and made you pick one of them. It
+  now takes a pasted address, `https://github.com/owner/repo` or `git@github.com:owner/repo.git`,
+  and a public repository needs no GitHub connection: polvo copies it over HTTPS. The connected
+  account's repositories are still there to pick from. An address that names no repository is
+  refused before anything is saved, and a private or missing repository says so and how to copy a
+  private one (#627).
+- **Plugins are cards you can set up or switch without opening them.** Each installed plugin now
+  shows as a card on the Plugins page, with its icon, how it is doing, a gear that opens its page
+  and a switch that turns it on or off right there. Switching one off keeps its settings and keys
+  (#645).
+
+### Look
+
+- **Folders no longer lists leftover memory folders.** The space's own files show Shared knowledge
+  and the live agents only, without the "Former agent" entries for memory folders left behind by
+  deleted agents; their files stay on disk. The space's row wears a cube instead of a planet (#667).
+
+### Review loop
+
+- **GitHub's ready-made review and fix automations are gone.** "Review new PRs", "Review and fix
+  PRs" and "Review and fix issues" went, with the review, ask-me, fix and bring-up-to-date steps they
+  were built from, and the per-repository Auto review and Auto fix settings that installed them. The
+  pull-request trigger, the comment, label and list steps, and reviews an agent asks for stay; build
+  your own flows from them. The upgrade deletes every copy installed from the three automations,
+  switches off any automation of yours that still uses a removed step (it says why), and ends a run
+  that was waiting in one. Fix pull requests already open on GitHub stay as they are (#623).
+
+### Work loop
+
+- **The Work loop and the Morning brief run on read steps any routine can use.** Three new steps,
+  Agent runs today, Agents working now and Waiting on you, read what the space is doing, and the
+  Work loop's hours and caps are now branch steps you can read and change in the editor, with the
+  same numbers in its prompt; a quiet hour still wakes no agent. The prompts say where the goals
+  are, and the main agent checks them itself, so the routine's page no longer shows a goals list
+  and the bespoke work status tool is gone. A copy you never changed moves to the new version when
+  the app starts and stays on, and so does its "Run the work loop" skill; an edited copy, or one
+  whose skill you edited, is switched off with a note saying what to update (#643).
+
+### Contributing
+
+- **A plugin can serve a folder of static files without changing core.** The kernel has a static
+  folders point: a plugin provides `staticFolderKey("<id>")` with the folder's absolute path, and
+  the API serves it at `/api/static/<id>/` to signed-in users. Only GET and HEAD are taken (405
+  otherwise), a folder answers its `index.html`, and nothing outside the folder is ever sent: dot
+  segments, encoded steps, null bytes, hidden files and links that lead out all answer 404. The
+  files run no script and cannot be framed. No plugin uses it yet; it is the seam a future
+  publishing service plugs into (#621).
+
+### Fixes
+
+- **A helper whose pull request is merged closes by itself, and an open one no longer says it needs
+  you.** Before, a helper whose pull request Polvo had opened stayed "Pull request open" after
+  GitHub merged it, even through a merge queue, until you ticked it off on the Review page. Now a
+  merge closes the helper and clears its review item within one check, and a pull request closed
+  without merging hands the helper back to its lead. An open pull request reads "Waiting for a
+  merge" in the helpers strip and under way on the Review page, and it is no longer counted in "N
+  things need you": only a decision of yours is. Any helper row that is not working, and that has
+  no decision of yours open on it, now has Close, so a stale row cannot get stuck (#499).
+- **A Markdown table with an untitled column stays readable.** A column whose header cell was empty
+  could be squeezed to one or two characters, stacking its text one letter per line. Table cells now
+  keep a minimum width and wrap at spaces, and a table wider than its bubble scrolls sideways inside
+  its own themed scroller instead of widening the page. Tables in messages are drawn by the same
+  `Table` component as the rest of the app, so a wide table stays a table on a phone rather than
+  turning into unlabelled blocks (#683).
+
 ## 0.5.3 (2026-12-14)
 
 Polvo gets a Folders tab that shows your folders and your agents' memory, live from disk with

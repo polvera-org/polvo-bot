@@ -128,11 +128,9 @@ export const ISOLATION = pathsRegex(ISOLATION_PATHS);
  * What the app image's `prod` stage is built from (deploy/workspace/Dockerfile): the image build
  * runs when one of these changed. Not every source file the build stage compiles: the static job
  * builds those the same way. These are what only an image build exercises: the Dockerfile, its
- * context allowlist, the install's root files, and the page kit its smoke step deploys and builds
- * (@polvo/site-kit, and its workspace dependencies @polvo/ui, @polvo/character and @polvo/base:
- * `pnpm deploy --prod` lays them out by their `files` with production dependencies only, and the
- * smoke step builds a page from that production output, which no other job does). Plus this
- * workflow. Same form as ISOLATION_PATHS.
+ * context allowlist and the install's root files. @polvo/ui, @polvo/character and @polvo/base stay
+ * listed from when the image also laid out the page kit (#620 removed it): an image build more is
+ * cheap. Plus this workflow. Same form as ISOLATION_PATHS.
  */
 export const IMAGE_PATHS = [
   "deploy/workspace/",
@@ -140,7 +138,6 @@ export const IMAGE_PATHS = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "packages/site-kit/",
   "packages/ui/",
   "packages/character/",
   "packages/base/",
@@ -541,16 +538,23 @@ export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBra
   );
 }
 
+/** A pull request stacked on one of polvo's own branches (#678): base `agent/<name>` or `polvo/<name>`. */
+export function isStackedPr({ baseRef }) {
+  return typeof baseRef === "string" && /^(agent|polvo)\/./.test(baseRef);
+}
+
 /**
  * Whether a pull request is checked: one into a version branch or main (but the release pull
- * request, isReleasePr), or polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
- * ci.yml's `if:` can only test that the base starts with "v" (expressions have no regex); this is
- * the exact rule.
+ * request, isReleasePr), polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes), or a
+ * pull request stacked on one of polvo's branches (isStackedPr), checked against that base so it
+ * sees only its own layer. ci.yml's `if:` can only test what the base starts with ("v", `agent/`
+ * or `polvo/`; expressions have no regex); this is the exact rule.
  */
 export function prChecked(input) {
   const { baseRef, headRef } = input;
   if (baseRef === "main") return !isReleasePr(input);
   if (isVersionBranch(baseRef)) return true;
+  if (isStackedPr(input)) return true;
   return typeof headRef === "string" && headRef.startsWith("polvo/fix-");
 }
 
@@ -566,7 +570,7 @@ export function scope(input, r) {
         ? `the release pull request ${input.headRef} into main: its push run checked it, ` +
           "not checked again"
         : `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
-          "(nor a polvo fix PR): not checked";
+          "(nor a polvo fix PR or one stacked on agent/ or polvo/): not checked";
     s = { ...fullScope(null, [why]), ...SKIPPED };
   } else if (input.event === "merge_group") {
     s = mergeGroupScope(input, r);

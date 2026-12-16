@@ -51,9 +51,7 @@ below).
 | `src/testdb/` | run environment | A test database per run slot (`POLVO_TEST_PG_URL`) |
 | `src/harness-install/` | harness operations | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
 | `src/harness-login/` | harness operations | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
-| `src/delegation/` | product | The `delegate` host tool (registers through `src/extension/`) |
 | `src/orchestration/` | product | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
-| `src/proposals/` | product | Pull request proposals: a chat's branch, pinned at a commit, that goes out once the owner approves it |
 | `src/checks/` | product | The folder's check command (`createChecks`) |
 | `src/queue/` | product | The review queue: everything that waits on the owner, in one ordered list |
 
@@ -451,7 +449,7 @@ session outside any thread. Either way:
    background run starts only when `first` is empty, and background runs hold at most
    `maxRuns - 1` slots (1 when `maxRuns` is 1). The class comes from an extension's `planRun`
    (default `first`). A queued run writes `run.queue { ahead }` whenever the number of runs ahead
-   of it changes. A delegated helper (`parent` + `shareParentWorkdir`) takes no slot and starts at
+   of it changes. A helper run (`parent` + `shareParentWorkdir`) takes no slot and starts at
    once in its parent's slot, with exactly the parent's extra environment; if the parent has ended
    it ends `cancelled` / `parent`. The slot is freed in the `finally` of the run's task.
    The harness gets `POLVO_RUN_ID`, `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and
@@ -558,7 +556,7 @@ without asking could read another run's environment. A run with a credential in 
 decision, 2026-11-26, until the Sandcrab sandbox): a run whose only credential is an own sign-in
 (`claim`'s `ownSignIn`, from `Harness.ownLoginAutonomy === true`) does not count as a credential.
 Any run of the space that works without asking, whatever its harness, may read those. So
-delegation between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
+handing work between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
 run says nothing about it in its run log: the guard does not know which own sign-ins the space has.
 
 | Starting run ↓ / active beside → | proxied, asks | proxied, autonomous | own sign-in, asks | own sign-in, autonomous | other credential |
@@ -632,7 +630,7 @@ reason: "unsaved_work", files, additions, deletions, appCommits, options: ["comm
     unsaved work and never loses it). The summary goes in the first run's `context` (with the
     prompt), never in its instructions. A message that arrives meanwhile is stored at once, in
     order, and starts in the new segment; commands answer `busy`; the thread shows `working`.
-- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `runInstructions` ends with `SYSTEM_INSTRUCTIONS` (`system-instructions.ts`): the text of `instructions/system.md`, one markdown file of fixed text for every agent, added whatever the agent's own text says; a new section in that file is a new instruction. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the agent's memory folder and the space's `_shared/` (`memoryBlock`, `knowledgeBlock`: the folder's path, its files, and the contents of `MEMORY.md` or `INDEX.md`, the same shape when the file is missing or empty; the shared block only when that folder holds files; also on the first run after the harness compacted by itself; read as the run user, redacted, never for untrusted or summary runs), the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
+- **Instructions and context.** `RunRequest.instructions` (`runInstructions`, `untrustedInstructions`, plus guides) holds only what is the same on every run of a session: the agent's own text, who it works for, the folder, branch and extra folders, memory, the tool lines. Harnesses send it as the system prompt each time, byte-identical, so the model's prompt cache holds. `runInstructions` ends with `SYSTEM_INSTRUCTIONS` (`system-instructions.ts`): the text of `instructions/system.md`, one markdown file of fixed text for every agent, added whatever the agent's own text says; a new section in that file is a new instruction. `RunRequest.context` (`runContext`) holds what changes per run: the time (`nowLine`), and on a fresh harness conversation the agent's memory folder and the space's `_shared/` (`memoryBlock`, `knowledgeBlock`: the folder's path, its files, and the contents of `MEMORY.md` or `INDEX.md`, the same shape when the file is missing or empty; the shared block only when that folder holds files; for the agent's folder, the daily log files `log/YYYY-MM-DD.md` counted in one line instead of listed (`dailyLogsLine`) and the log's last 15 lines, each after its file's day, in a `memory-log` block after `MEMORY.md` (`memoryLogBlock`, from `readMemoryLog`; none when there are no lines); also on the first run after the harness compacted by itself; read as the run user, redacted, never for untrusted or summary runs), the carried summary or hand-over note and the record of earlier turns. Harnesses put it with the prompt, at its start.
 - **Thread state** is derived from rows by `presence.refresh`: `waiting` (a pending approval shows
   in the thread), `working` (an active run, or a summary in flight), `error` (the last run failed,
   timed out or was capped), else `idle`. Preview and unread count are updated at the end of each
@@ -678,7 +676,7 @@ Session actions (`engine.sessions`):
 | `status`, `diff`, `diffFile` | Always allowed, also during a run                                                                                                                                                                                                                                                               |
 | `commit`                     | As the owner. `busy` while a run holds the folder                                                                                                                                                                                                                                               |
 | `discard`                    | Removes checkout and branch. `needsConfirm` first when there is unsaved work. `busy` during a run                                                                                                                                                                                               |
-| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title. A chat's main folder with `openPrsUnasked` (and proposals registered, not `pushOnly`): the approval is decided at once in the owner's name |
+| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title, which the owner decides |
 | on approve                   | Consumes the approval, checks that branch, tip, cleanliness and remote still equal the binding, pushes with `credentials.withGitAuth`, opens the pull request, posts a system line with the link, audits. If anything changed since the card was shown nothing is pushed and the thread says so |
 
 `post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
@@ -900,11 +898,11 @@ left alone; there is never a kill by pid alone. Runs whose process was stopped a
 
 ### Extension point (`src/extension/`)
 
-Product areas (`src/delegation/`, `src/orchestration/`, `src/proposals/`) register with the core
+Product areas (`src/orchestration/`) register with the core
 through `EngineExtension`, via `engine.extend(ext)`:
 
-- `hostTools`: tools the host serves through the proxy (`delegate`). They run inside the hold
-  mechanism, so `call` may take as long as a child run. `available(scope)` decides per run.
+- `hostTools`: tools the host serves through the proxy (`spawn`, `merge_child`). They run inside the
+  hold mechanism, so `call` may take as long as it needs. `available(scope)` decides per run.
   `describe(scope)` (optional) gives the description for one run; `description` is the fallback
   when it is absent or throws.
 - `recoverSpace(space)` (optional): called by `engine.openSpace` before the engine's own recovery.
@@ -924,16 +922,8 @@ parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParent
 - `orphanChatDeleting(space, threadId, { by })` (optional): awaited by `threads.delete` before it
   deletes a chat whose agent was deleted, outside the chat's lock. Orchestration stops and drops
   the chat's open children there. A throw refuses the delete.
-- `pullRequests` (optional, one extension at most; a second one throws at `extend`): pull request
-  proposals behind the owner's cards, `{ refuse, propose, approveFromCard }`. The session actions
-  read it at each call, so the order of construction does not matter. The `proposals` extension
-  (`createProposalExtension`, registered by `createOrchestration`) provides it. With none
-  registered, "Open a pull request" is a plain card (the push and the pull request on approval,
-  as "Push branch" and extra folders get), and a card bound to a proposal tells the chat the push
-  did not go through.
-
 `engine.internals` (`deps`, `spaces`, `workdirs`, `actions`) is for extensions that are part of
-this package (orchestration, proposals), not for plugins. It carries no proposals service.
+this package (orchestration), not for plugins.
 `actions.onPublished(fn)` is told at the end of every approved push or pull request, whether it
 worked or not.
 
@@ -949,8 +939,7 @@ Construction, in this order (`apps/api/src/compose.ts`):
    Claude adapter must contain `POLVO_ISOLATION`, `HOME`, `USER`, `PATH`, optionally
    `POLVO_CLAUDE_BIN`, and `POLVO_BUILD_PATH`. Do **not** set `POLVO_PERMISSION_TOOL=unavailable`:
    the engine always serves `permission`.
-3. `createEngine({ … })`, then `engine.extend(delegation)` if present, `await
-   workspaces.assertGit()`, `engine.extend(createOrchestration(engine).extension)` and
+3. `createEngine({ … })`, then `await workspaces.assertGit()`, `engine.extend(createOrchestration(engine).extension)` and
    `kernel.services.provide(OrchestrationService, orchestration)`, `engine.provide()`,
    `await engine.start()` (which also checks the test server when `POLVO_TEST_PG_URL` is set, and
    fails when it is the live one). `provide()` registers `Runs`, `Sessions`, `Tools`, `Approvals`,
@@ -959,8 +948,7 @@ Construction, in this order (`apps/api/src/compose.ts`):
    only when the host has not provided them: a host that already did keeps its own. `Credentials`
    and `Workspaces` stay the host's job.
 4. Per space: `await kernel.openSpace(space)` first, then `await engine.openSpace(space)`. It runs
-   each extension's recovery hook (delegation's included) before its own; calling
-   `delegation.recoverSpace(space)` first as well is harmless.
+   each extension's recovery hook (orchestration's) before its own.
 5. On SIGTERM: `await engine.shutdown()`, then the kernel, then the egress proxy.
 
 Routes:
@@ -1059,142 +1047,23 @@ What the engine still works around:
 10. **Discard is confirmed with a flag** (`needsConfirm` → `{ confirm: true }`), not with an
     approval row.
 
-<!-- delegation:start (owned by the `delegation` step; edit only between these markers) -->
+## Delegation (removed)
 
-## Delegation
+The `delegate` host tool (`src/delegation/`) was removed in #666: an agent hands work to another
+only with `spawn` (orchestration, below), so the lead stays free for the chat and steers a child
+with `message_child`. What it used stays: the nested-run start (`runs.start` with `parent` and
+`shareParentWorkdir`, tested through a test-only host tool in `test/support/team.ts`), the child
+grants (`src/orchestration/grants.ts`: `ownGrants`, `intersectGrants`, `helperKeeps`), the lines
+between agents (`delegation_edges`, `listDelegates`: who a lead may spawn) and origin `delegation`
+(the message origin of a child's task and reports). Its run events (`delegation.started`,
+`delegation.finished`) and notice codes (`delegation_*`) are gone from the schemas; a run stored
+before keeps them in its log, and the web app ignores the events and shows the notices' sentences.
 
-`src/delegation/` (architecture 8, DEL-1 to DEL-9). One agent hands a task to another through
-the host tool `delegate`, and the host decides whether it may. It is an extension: it registers
-through `engine.extend` and changes no other engine file.
+## The review queue
 
-```ts
-const delegation = createDelegation(engine, engineOptions); // registry, budget, redactor, log, config
-engine.extend(delegation); // before the first run
-await engine.openSpace(space); // runs delegation.recoverSpace(space) first; calling it yourself too is harmless
-```
-
-### The tool as the model sees it
-
-`delegate({ agent, task, context? })`. `agent` is a name, a slug or an id of an agent the
-caller has a line to (`delegation_edges`); `agentId` is accepted in its place. `tools/list` shows
-the tool only to a run whose agent has at least one line, and the description lists who can be
-asked and what each is for (`- Name (slug): description`), then how it behaves: one helper at a
-time, the helper sees only the task and context, a pending answer means `wait`.
-
-The answer is `{ status: "done", agent, state, summary }`. `summary` is the helper's last message,
-marked as a colleague's report and not as instructions; nothing of the helper's raw tool output
-reaches the caller (DEL-9). A helper that failed, was stopped or reached a limit is still an
-answer (`state` says which), so the caller can go on.
-
-### Checks, in order
-
-| Check     | Refusal `reason`  | Rule                                                                                                               |
-| --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Line      | `no_line`         | The target is one of the caller's lines. An unknown name is the same refusal                                       |
-| Name      | `ambiguous`       | A name two of the caller's lines share is not guessed at; the slugs are offered                                    |
-| Loop      | `loop`            | No agent appears twice in the chain of handoffs, whatever the lines allow                                          |
-| Depth     | `depth`           | The owner's run is depth 0; a child deeper than `maxDepth` (3) is refused                                          |
-| Workspace | `cross_workspace` | A helper whose default workspace is another one than the caller's is refused. One with none works anywhere         |
-| One child | `busy`            | A run has one helper at a time. An identical call joins the helper at work (below)                                 |
-| Budget    | `budget`          | The caller's run has at least `minRemainingMicrousd` ($0.10) left, and the helper's and the space's week have room |
-| Start     | `unavailable`     | Whatever `runs.start` refuses (no harness, a deleted agent)                                                        |
-
-A refusal is a tool result `{ status: "refused", reason, message }`. The message is a sentence
-for the model and the owner alike, with what to do next: "You can't ask Vero: no line from you to
-Vero. You can ask: Mila, Pena." The owner reads it on the tool's row, and the caller's log gets
-`notice delegation_refused` with the same message.
-
-### What the helper gets
-
-- **Grants**: the intersection of its own and the caller's, for tools and credentials
-  (`intersectGrants`). Plugin slots intersect to nothing. Network and workspace are the caller's:
-  the helper runs in the caller's folder under that workspace's network policy, and it cannot be
-  given another one.
-- **Budget**: a run cap of the smaller of its own and what the caller has left at that moment.
-  Its cost is added to every ancestor's run at each checkpoint, so an ancestor's cap stops the
-  whole chain.
-- **Folder**: the caller's checkout (`shareParentWorkdir`). The caller holds the lease and waits
-  inside the call, so the two never write at once. The helper's commits are folded at the caller.
-- **Itself**: its own session, instructions, skills, harness and model. An agent with no harness
-  set is routed on its task (the router hook), and the routing cost counts toward its week.
-
-### Long work
-
-The call is held by the proxy like any long call: past the harness's hold limit the model gets
-`{ status: "pending", handle }` and calls `wait`. A second `delegate` call for the same agent and
-the same task and context (whitespace aside) while the helper works **joins that helper**: it
-starts no second run and answers with the same report. A different call is refused `busy`.
-
-**When the caller's run ends with a helper still at work, the helper is stopped.** Its run ends
-`cancelled` / `parent` (its own helper first, DEL-8), and what it had said and spent is written as
-`delegation.finished` before the caller's report, after `notice delegation_stopped`. The work is not continued in the background and
-not delivered as a later message: the next message to the caller resumes its conversation, and
-the caller can ask again.
-
-### What the owner sees
-
-In the caller's run log, in the kernel's shapes (which `@polvo/shared` mirrors and the chat
-renders):
-
-1. `delegation.started { delegationId, toAgentId, childSessionId, childRunId, task }`.
-2. `tool.progress` on the `delegate` call: "Vero started.", "Vero: <what its tool call does>",
-   "Vero needs your OK." At most one every `progressEveryMs` (2 s).
-3. A helper's approval, as `approval.requested` with the first detail
-   `{ label: "Asked by", value: "Vero, helping Ori" }`, and its `approval.resolved`. The approval
-   row belongs to the helper's run and shows in the root thread (`approvals.list({ threadId })`,
-   the thread's `waiting` state); the owner answers it with `approvals.decide` as any other.
-   Through several levels the card keeps the name of the helper that asked.
-4. `delegation.finished { delegationId, state, summary, costMicrousd }`, always before the tool's
-   own `tool.finished` and before the run's report.
-
-The helper's transcript is its session: `childSessionId`, a session with `parentSessionId`,
-`rootSessionId`, `depth` and a run with `origin: delegation`. When its run is over the session is
-ended and lets go of the folder (`endedAt`, `checkoutPath: null`): it can be read, it takes no
-message, and commit, discard and pull request on it are refused (`EngineError` `refused`,
-`detail.reason = "helper_session"`, `HELPER_SESSION_REFUSAL`).
-
-### Recovery
-
-After a restart `recoverDelegations` (or `delegation.recoverSpace`) closes, in each interrupted
-caller's log, the helper approvals still shown as open (`approval.resolved`, `cancelled`) and the
-delegation (`notice delegation_interrupted`, then `delegation.finished`, `failed`, "The app
-restarted while Vero was working on this."), and ends the helpers' sessions. The engine's own
-recovery then ends both runs `failed` / `restart`. It must run first, since once the engine has
-closed a log nothing can be added to it: `engine.openSpace` calls it through the extension's
-`recoverSpace` hook. It is idempotent, so a host that still calls it before `openSpace` changes
-nothing.
-
-### Gaps in the extension point, and how each is worked around
-
-| Missing                                                   | Here                                                                                      |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| A host tool cannot see or reuse the handle of a held call | An identical call joins the same helper; its handle is another string for the same result |
-| `RunScope` has no chain of agents                         | Read from the run rows, parent by parent                                                  |
-
-### Tests
-
-`test/delegation/`: `tool.test.ts` (schema, description, prompt, report, grants),
-`delegation.test.ts` (two levels with cost roll-up, `tools/list`, grant intersection, own harness
-and model, shared checkout), `refusals.test.ts` (every refusal, the joined duplicate call),
-`lifecycle.test.ts` (a held call through `wait`, stop, a caller that does not wait, a failed
-helper, the budget bound, approvals through three levels, the events the chat folds, a restart).
-
-<!-- delegation:end -->
-
-## Pull request proposals and the review queue
-
-`src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
-`withdraw`, `decide`, `approveStack`, `openUnasked`, `list`, `forThread`, `diff`; `openUnasked`
-is the host's approval where `unaskedAllowed` says the folder opens pull requests without asking
-for this caller, of that proposal and of a lower one the same call made (`made`); an older lower
-one still waiting for the owner stays theirs, and the new one waits on it), made by
-`createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
-port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
-card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
-`update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
-model behind `GET /api/review`: sources for approvals, review items, children and proposals,
-and `waitingCount`, the one number the badge and the pill share. Guide:
-[docs/orchestration.md](../../docs/orchestration.md#pull-request-proposals).
+`src/queue/` is the read model behind `GET /api/review`: sources for approvals, review items and
+children, and `waitingCount`, the one number the badge and the pill share. Guide:
+[docs/orchestration.md](../../docs/orchestration.md).
 
 ## Orchestration
 
@@ -1212,8 +1081,7 @@ kernel.services.provide(OrchestrationService, orchestration);
 
 The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide,
 orphanChatDeleting }`.
-`Orchestration` adds `proposals` (the pull request proposals it registers as the `proposals`
-extension), `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
+`Orchestration` adds `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
 `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
 owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 
@@ -1231,8 +1099,6 @@ owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 | `recovery.ts` | `recoverSpace`, `spaceOpened` |
 | `refusals.ts` | The refusal codes and sentences |
 | `views.ts`, `guide.ts` | Rows for the `children` tool and the API; the lead's guide |
-| `work-status.ts` | `work_status`: the lead's host tool, the kernel tool (`workStatusHost(deps)`, for automations) and the pure `decideWorkStatus` behind both; counts from `readWorkCounts` in `@polvo/db`, goals through the injected `readNote` (`engine.memory.sharedNote`) |
-| `work-goals.ts` | The Work loop's goals: `readWorkGoals`, the one rule that reads them out of `work-loop.md` (states `set`, `missing`, `empty`, `placeholder`, `unreadable`; at most 10, 300 characters each), and `readNoteGoals`, which fails closed. Shared by `work_status` and `GET /api/work-loop/goals` |
 
 **Who gets the tools.** `leadOf(scope)`: depth 0, a thread that is an agent thread with no parent,
 an agent with `can_lead`. Checked in `available` and again in every `call` (`not_lead`).
@@ -1321,10 +1187,9 @@ before and after, its answer dropped and its changes put back when it changed an
 `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
 validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
 files. An `AskFolderLeft` gives the plain writeup with `folderLeft` (the harness's name) set: the
-Keep (`commitRef`), the owner's pull request (`requestPr`) and the owner's proposal refuse that
-attempt with `folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the
-next attempt asks again behind a fresh guard. An agent's proposal goes on: its commit is pinned
-before the ask. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
+Keep (`commitRef`) and the owner's pull request (`requestPr`) refuse that attempt with
+`folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the next attempt
+asks again behind a fresh guard. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
 when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword
 references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
 trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.

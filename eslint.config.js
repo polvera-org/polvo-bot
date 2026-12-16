@@ -42,7 +42,7 @@ const healthRatchet = [
   },
   {
     files: [
-      "packages/{db,shared,router,web-tools,bundles,site-kit,acp}/src/**/*.ts",
+      "packages/{db,shared,router,web-tools,bundles,acp}/src/**/*.ts",
       "packages/plugins/{claude,cursor,research,codex,antigravity,crabagent,pi}/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
@@ -50,7 +50,7 @@ const healthRatchet = [
   },
   {
     files: [
-      "packages/{bundles,router,shared,site-kit,web-tools,engine,db,acp}/src/**/*.ts",
+      "packages/{bundles,router,shared,web-tools,engine,db,acp}/src/**/*.ts",
       "packages/plugins/*/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
@@ -59,14 +59,14 @@ const healthRatchet = [
   {
     files: [
       "apps/**/src/**/*.{ts,tsx}",
-      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,character,site-kit,acp}/src/**/*.ts",
+      "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,character,acp}/src/**/*.ts",
       "packages/plugins/{claude,slack,codex,antigravity,crabagent,pi}/src/**/*.ts",
     ],
     rules: { "max-depth": ["error", HEALTH_TARGET["max-depth"][1]] },
   },
   {
     files: [
-      "packages/{bundles,router,web-tools,pages,site-kit,acp}/src/**/*.ts",
+      "packages/{bundles,router,web-tools,acp}/src/**/*.ts",
       "packages/plugins/*/src/**/*.ts",
     ],
     rules: { "max-lines": ["error", { max: 600, skipBlankLines: true, skipComments: true }] },
@@ -78,8 +78,6 @@ const healthRatchet = [
       "no-restricted-globals": ["warn", { name: "setInterval", message: "Use ctx.jobs (H-11)." }],
     },
   },
-  // Security parsers: exempt until fuzz tests exist (H-25).
-  { files: ["packages/pages/src/{markup,tar,validate}.ts"], rules: { complexity: "off" } },
 ];
 
 // ---------- no spawn outside the launcher (docs/plans/project-structure/01-launcher.spec.md) ----------
@@ -187,7 +185,7 @@ const TESTING = [
       "@polvo/kernel/testing is for tests: its fakes and the launcher's internals (dropPrivileges, spawnHarness, withRunUser) never run in production. Start a process through the Launcher.",
   },
 ];
-// Every other package's testing entry (`@polvo/pages/testing`, `@polvo/plugin-slack/testing`):
+// Every other package's testing entry (`@polvo/acp/testing`, `@polvo/plugin-slack/testing`):
 // the two above keep their own message.
 const TESTING_PATTERNS = [
   {
@@ -316,7 +314,7 @@ export const ENGINE_AREAS = {
       "threads", "sessions", "intake", "recovery", "work", "compose",
       "publish.ts", "workspaces-service.ts",
     ],
-    product: ["delegation", "orchestration", "proposals", "checks", "queue"],
+    product: ["orchestration", "checks", "queue"],
     "harness-ops": ["harness-install", "harness-login"],
     entry: ["index.ts"],
   },

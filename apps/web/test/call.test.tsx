@@ -18,11 +18,8 @@ import { spaceKey } from "../src/api/queryClient";
 import { CallVoiceError } from "../src/api/calls";
 import {
   askMockCallApproval,
-  delegateInMockCallTask,
   emitCall,
   finishMockCallTask,
-  finishMockDelegation,
-  MOCK_DELEGATION_TASK,
   setCallsMock,
   setDictationMock,
   setMockCallVoice,
@@ -40,7 +37,7 @@ import {
   type Deck,
 } from "../src/routes/call/state";
 import { STICK_PX, Transcript, type CallLine } from "../src/routes/call/Transcript";
-import { DELEGATE_SEEN_MS } from "../src/routes/call/useDelegates";
+import { HAND_OFF_SEEN_MS } from "../src/routes/call/useHandOffs";
 import { CALL_PATH, THREAD, connect, ends, fakeVoice, openCall, sent } from "./call-helpers";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
@@ -570,7 +567,7 @@ describe("an approval from work handed off", () => {
     expect(sent(app.requests, "POST", `/approvals/${id}/decision`)).toHaveLength(1);
   });
 
-  it("an approval another agent asks for (one the hand-off delegated to) names that agent in \"Always allow\"", async () => {
+  it("an approval another agent asks for names that agent in \"Always allow\"", async () => {
     const voice = fakeVoice();
     await openCall(voice);
     await connect(voice);
@@ -613,268 +610,10 @@ describe("an approval from work handed off", () => {
   });
 });
 
-describe("who the call's work was handed on to", () => {
-  const rows = () => screen.queryAllByTestId("call-delegate");
-  const asides = () => screen.queryAllByTestId("call-transcript-helper");
-  const toggle = (row: HTMLElement) => within(row).getAllByRole("button")[0]!;
+describe("the call's hand-offs at work", () => {
+  const rows = () => screen.queryAllByTestId("call-handoff");
 
-  it("one closed row per delegate under its hand-off: its face, its name and its last action", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let run = "";
-    act(() => {
-      run = startMockCallTask(callId, "Check open invoices")!;
-    });
-    await screen.findByTestId("call-handoff");
-    // Running work handed on to nobody: no rows.
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(rows()).toEqual([]);
-
-    act(() => {
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-    });
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    const [row] = rows();
-    expect(row!.dataset.state).toBe("working");
-    expect(row!.querySelector(".polvo-agent-avatar")).not.toBeNull();
-    expect(row).toHaveTextContent("Stock Checker");
-    // Closed: no run, no message; the toggle says whose work and how it goes.
-    expect(within(row!).queryByRole("region")).toBeNull();
-    expect(row).not.toHaveTextContent(MOCK_DELEGATION_TASK.split("\n")[0]!);
-    expect(toggle(row!)).toHaveAttribute("aria-expanded", "false");
-    // Its last action, from the helper's own run (the mock plays it at once in tests).
-    await waitFor(() => expect(row).toHaveTextContent("Comparing what they say"));
-    expect(toggle(row!)).toHaveAccessibleName("Stock Checker, Working: Comparing what they say. Its work");
-    // Its row in the transcript is named apart from it.
-    const [aside] = asides();
-    await waitFor(() => expect(aside).toHaveTextContent("Comparing what they say"));
-    expect(toggle(aside!)).toHaveAccessibleName(
-      "Stock Checker, Working: Comparing what they say. Its work, in the transcript",
-    );
-    // One working row for one piece of work: the hand-off's own row steps aside while it waits.
-    expect(screen.queryByTestId("call-handoff")).toBeNull();
-    // Flat: the row's item holds no list, and its list sits in no item.
-    const item = row!.closest("li")!;
-    expect(item.querySelector("ul, ol")).toBeNull();
-    expect(item.parentElement!.closest("li")).toBeNull();
-  });
-
-  it("finished rows stay, marked done or failed, after the hand-off is done", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let run = "";
-    let stock = "";
-    let mail = "";
-    act(() => {
-      run = startMockCallTask(callId, "Check open invoices")!;
-      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock)!;
-      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock, true)!;
-    });
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    act(() => {
-      finishMockDelegation(callId, run, stock);
-      finishMockDelegation(callId, run, mail, "failed");
-    });
-    await waitFor(() => expect(rows().map((r) => r.dataset.state)).toEqual(["done", "failed"]));
-    expect(rows()[0]).toHaveTextContent("Done.");
-    expect(rows()[1]).toHaveTextContent("Couldn't finish.");
-    expect(toggle(rows()[1]!)).toHaveAccessibleName(/^Stock Checker, Didn't work: Couldn't finish\./);
-
-    // None of its delegates works any more: the hand-off's own row is back, first, at the same level.
-    const handOff = await screen.findByTestId("call-handoff");
-    expect(handOff).toHaveTextContent("Shop Assistant");
-    const list = screen.getByRole("list", { name: "At work" });
-    expect([...list.children].map((li) => li.firstElementChild!.getAttribute("data-testid"))).toEqual([
-      "call-handoff",
-      "call-delegate",
-      "call-delegate",
-    ]);
-
-    act(() => finishMockCallTask(callId, run, "Check open invoices"));
-    await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
-    expect(screen.getByTestId("call-handoff")).toHaveTextContent("Check open invoices");
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(rows().map((r) => r.dataset.state)).toEqual(["done", "failed"]);
-  });
-
-  it("a delegate still open when its hand-off's run ends shows as stopped, not working", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let run = "";
-    act(() => {
-      run = startMockCallTask(callId, "Check open invoices")!;
-    });
-    act(() => {
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
-    });
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    act(() => finishMockCallTask(callId, run, "Check open invoices"));
-    await waitFor(() => expect(rows()[0]!.dataset.state).toBe("stopped"));
-    expect(rows()[0]).toHaveTextContent("Stopped before it finished.");
-  });
-
-  it("opens to the helper's whole run, task first, with a way to its own screen; closes again", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    act(() => {
-      const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
-    });
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    const [first, second] = rows();
-    // Closed, its line is cut to one line; open, it shows whole (jsdom lays nothing out: the mark).
-    const words = () => first!.querySelector(".helper-row__words")!;
-    expect(words()).not.toHaveAttribute("data-full");
-    await user().click(toggle(first!));
-    expect(toggle(first!)).toHaveAttribute("aria-expanded", "true");
-    expect(words()).toHaveAttribute("data-full");
-    const work = within(first!).getByRole("region", { name: "Stock Checker's work" });
-    expect(work).toHaveClass("polvo-scroll", "helper-row__work");
-    // The task as it was handed over, then the helper's work.
-    const [task] = await within(work).findAllByTestId("message");
-    expect(task).toHaveTextContent(MOCK_DELEGATION_TASK.split("\n")[0]!);
-    expect((await within(work).findAllByText(/Three sources found/)).length).toBeGreaterThan(0);
-    expect(within(first!).getByRole("link", { name: "Open" })).toHaveAttribute(
-      "href",
-      expect.stringMatching(new RegExp(`^/chat/${THREAD}/work/`)),
-    );
-    // Read-only: nothing to answer in there.
-    expect(within(work).queryByRole("textbox")).toBeNull();
-    // The other row stays closed.
-    expect(within(second!).queryByRole("region")).toBeNull();
-
-    await user().click(toggle(first!));
-    expect(within(first!).queryByRole("region")).toBeNull();
-    expect(words()).not.toHaveAttribute("data-full");
-  });
-
-  it("a finished row leaves the live area after a minute on screen, not while open; the transcript keeps it", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let run = "";
-    let stock = "";
-    let mail = "";
-    act(() => voice.start!.events.onLine("owner", "Check the invoices."));
-    act(() => {
-      run = startMockCallTask(callId, "Check open invoices")!;
-      stock = delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock)!;
-      mail = delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock)!;
-    });
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    act(() => voice.start!.events.onLine("agent", "On it."));
-    // In the transcript too, where they started: after the owner's line, before the agent's.
-    await waitFor(() => expect(asides()).toHaveLength(2));
-    const transcript = screen.getByTestId("call-transcript");
-    const order = [...transcript.querySelectorAll("[data-testid=call-line], [data-testid=call-transcript-helper]")];
-    expect(order.map((el) => el.getAttribute("data-testid"))).toEqual([
-      "call-line",
-      "call-transcript-helper",
-      "call-transcript-helper",
-      "call-line",
-    ]);
-    // Not a line anybody said, and not read out as it changes. The hand-off's own row is not in it.
-    expect(within(transcript).getAllByTestId("call-line")).toHaveLength(2);
-    expect(within(transcript).getAllByRole("listitem")).toHaveLength(4);
-    expect(within(transcript).queryByTestId("call-handoff")).toBeNull();
-    expect(asides()[0]!.closest("li")).toHaveAttribute("aria-live", "off");
-
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      act(() => {
-        finishMockDelegation(callId, run, stock);
-        finishMockDelegation(callId, run, mail);
-      });
-      await waitFor(() => expect(rows().map((r) => r.dataset.state)).toEqual(["done", "done"]));
-      // The second one is opened: it stays while open.
-      fireEvent.click(toggle(rows()[1]!));
-      act(() => {
-        vi.advanceTimersByTime(DELEGATE_SEEN_MS - 1_000);
-      });
-      expect(rows()).toHaveLength(2);
-      act(() => {
-        vi.advanceTimersByTime(1_000);
-      });
-      expect(rows()).toHaveLength(1);
-      expect(rows()[0]).toHaveAttribute("data-open");
-      // Closed and left: it goes.
-      fireEvent.click(toggle(rows()[0]!));
-      expect(rows()).toEqual([]);
-      // The transcript keeps both, as they ended.
-      expect(asides().map((a) => a.dataset.state)).toEqual(["done", "done"]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("nothing about a delegate reaches the server from the call screen", async () => {
-    const voice = fakeVoice();
-    const app = await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    act(() => {
-      const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-    });
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    await user().click(screen.getByRole("button", { name: "Hang up" }));
-    await waitFor(() => expect(ends(app)).toHaveLength(1));
-    const bodies = (app.requests.mock.calls as [string, RequestInit | undefined][])
-      .filter(([, init]) => (init?.method ?? "GET") !== "GET")
-      .map(([url, init]) => `${url} ${typeof init?.body === "string" ? init.body : ""}`);
-    for (const b of bodies) {
-      expect(b).not.toContain(MOCK_DELEGATION_TASK.split("\n")[0]!);
-      expect(b).not.toContain("Stock Checker");
-    }
-  });
-
-  it("with two hand-offs, each one's rows follow its own in one flat list, oldest first", async () => {
-    const voice = fakeVoice();
-    await openCall(voice);
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let second = "";
-    let shelves = "";
-    act(() => {
-      const first = startMockCallTask(callId, "Check open invoices")!;
-      second = startMockCallTask(callId, "Count the stock")!;
-      shelves = delegateInMockCallTask(callId, second, "Count the shelves.", AGENT.cobuStock)!;
-      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-      delegateInMockCallTask(callId, first, "Count the unread mail.", AGENT.cobuStock);
-    });
-    await waitFor(() => expect(rows()).toHaveLength(3));
-    const list = screen.getByRole("list", { name: "At work" });
-    // Both hand-offs wait on their delegates: their own rows step aside.
-    expect(screen.queryAllByTestId("call-handoff")).toEqual([]);
-    expect(list.querySelector("li ul, li ol")).toBeNull();
-    expect(rows()).toHaveLength(3);
-    // The stock count's delegate finishes: its hand-off's row is back, in its place, before it.
-    act(() => finishMockDelegation(callId, second, shelves));
-    await waitFor(() => expect(screen.queryAllByTestId("call-handoff")).toHaveLength(1));
-    expect(screen.getByTestId("call-handoff")).toHaveTextContent("Count the stock");
-    expect([...list.children].map((li) => li.firstElementChild!.getAttribute("data-testid"))).toEqual([
-      "call-delegate",
-      "call-delegate",
-      "call-handoff",
-      "call-delegate",
-    ]);
-  });
-
-  it("a hand-off handed on to nobody is one row, and leaves after a minute on screen once done", async () => {
+  it("a hand-off is one row, and leaves after a minute on screen once done", async () => {
     const voice = fakeVoice();
     await openCall(voice);
     await connect(voice);
@@ -887,7 +626,6 @@ describe("who the call's work was handed on to", () => {
     const handOff = await screen.findByTestId("call-handoff");
     expect(handOff).toHaveTextContent("Shop AssistantCount the stock");
     expect(screen.getByRole("list", { name: "At work" }).children).toHaveLength(1);
-    expect(rows()).toEqual([]);
     // Not an entry of the transcript.
     expect(within(screen.getByTestId("call-transcript")).getAllByRole("listitem")).toHaveLength(1);
 
@@ -896,7 +634,7 @@ describe("who the call's work was handed on to", () => {
       act(() => finishMockCallTask(callId, run, "Count the stock"));
       await waitFor(() => expect(screen.getByTestId("call-handoff").dataset.state).toBe("done"));
       act(() => {
-        vi.advanceTimersByTime(DELEGATE_SEEN_MS - 1_000);
+        vi.advanceTimersByTime(HAND_OFF_SEEN_MS - 1_000);
       });
       expect(screen.getByTestId("call-handoff")).toBeInTheDocument();
       act(() => {
@@ -917,8 +655,7 @@ describe("who the call's work was handed on to", () => {
     await connect(voice);
     const callId = voice.start!.callId;
     act(() => {
-      const run = startMockCallTask(callId, "Check open invoices")!;
-      for (let i = 0; i < 6; i++) delegateInMockCallTask(callId, run, `Job ${i}.`, AGENT.cobuStock);
+      for (let i = 0; i < 6; i++) startMockCallTask(callId, `Job ${i}.`);
     });
     await waitFor(() => expect(rows()).toHaveLength(6));
     // jsdom lays nothing out: what holds is that every row is inside the notes' own scroll area,
@@ -935,8 +672,7 @@ describe("who the call's work was handed on to", () => {
     await connect(voice);
     let callId = voice.start!.callId;
     act(() => {
-      const run = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, run, "Count the unread mail.", AGENT.cobuStock);
+      startMockCallTask(callId, "Check open invoices");
     });
     await waitFor(() => expect(rows()).toHaveLength(1));
 
@@ -946,16 +682,16 @@ describe("who the call's work was handed on to", () => {
     await user().click(within(over).getByRole("button", { name: "Call again" }));
     await waitFor(() => expect(voice.start).not.toBeNull());
     await connect(voice);
-    callId = voice.start!.callId;
-    act(() => {
-      startMockCallTask(callId, "Count the stock");
-    });
-    await screen.findByTestId("call-handoff");
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(rows()).toEqual([]);
-    expect(asides()).toEqual([]);
+    callId = voice.start!.callId;
+    act(() => {
+      startMockCallTask(callId, "Count the stock");
+    });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveTextContent("Count the stock");
   });
 });
 
@@ -985,58 +721,15 @@ describe("the hand-offs' run feeds", () => {
       const first = startMockCallTask(callId, "Check open invoices")!;
       const second = startMockCallTask(callId, "Count the stock")!;
       handOffs.push(first, second);
-      delegateInMockCallTask(callId, first, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-      delegateInMockCallTask(callId, second, "Count the unread mail.", AGENT.cobuStock);
     });
-    await waitFor(() => expect(screen.queryAllByTestId("call-delegate")).toHaveLength(2));
-    // One per running hand-off (the helpers' own runs are followed too, for their rows' line).
+    await waitFor(() => expect(screen.queryAllByTestId("call-handoff")).toHaveLength(2));
+    // One per running hand-off, for its row's line.
     const ofHandOffs = () => feeds.filter((f) => handOffs.some((id) => f.url.includes(id)));
     expect(ofHandOffs().filter((f) => !f.closed)).toHaveLength(2);
 
     await user().click(screen.getByRole("button", { name: "Hang up" }));
     await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
     expect(feeds.filter((f) => !f.closed)).toEqual([]);
-  });
-
-  it("a running delegate's own run is followed over one feed, though its row shows twice and is opened", async () => {
-    const voice = fakeVoice();
-    const app = await openCall(voice);
-    const feeds: { url: string; closed: boolean }[] = [];
-    const open = app.server.openEventSource.bind(app.server);
-    vi.spyOn(app.server, "openEventSource").mockImplementation((url) => {
-      const source = open(url);
-      if (!url.includes("/runs/")) return source;
-      const feed = { url, closed: false };
-      feeds.push(feed);
-      const close = source.close.bind(source);
-      source.close = () => {
-        feed.closed = true;
-        close();
-      };
-      return source;
-    });
-    await connect(voice);
-    const callId = voice.start!.callId;
-    let handOff = "";
-    act(() => {
-      handOff = startMockCallTask(callId, "Check open invoices")!;
-      delegateInMockCallTask(callId, handOff, MOCK_DELEGATION_TASK, AGENT.cobuStock);
-    });
-    // Closed in the live area and in the transcript: one feed on the helper's run.
-    const live = await screen.findByTestId("call-delegate");
-    await screen.findByTestId("call-transcript-helper");
-    await waitFor(() => expect(live).toHaveTextContent("Comparing what they say"));
-    const ofHelper = () => feeds.filter((f) => !f.url.includes(handOff));
-    expect(ofHelper()).toHaveLength(1);
-    // Opened: still that one feed.
-    await user().click(within(live).getAllByRole("button")[0]!);
-    await within(live).findAllByTestId("message");
-    expect(ofHelper()).toHaveLength(1);
-    const [helperFeed] = ofHelper();
-
-    await user().click(screen.getByRole("button", { name: "Hang up" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/chat/${THREAD}`));
-    expect(helperFeed!.closed).toBe(true);
   });
 });
 
@@ -1403,20 +1096,9 @@ describe("the transcript", () => {
     expect(log.scrollTop).toBe(320);
   });
 
-  it("does not scroll away from what the owner opened: not while an entry is held, nor with focus in the log", () => {
+  it("does not scroll away from what the owner is reading: not with focus in the log", () => {
     let count = 5;
-    let hold: (id: string, on: boolean) => void = () => undefined;
-    const draw = () => (
-      <Transcript
-        lines={linesOf(count)}
-        agentName="Shop Assistant"
-        asides={[{ id: "a1", afterLine: 1 }]}
-        renderAside={(_, h) => {
-          hold = h;
-          return <button type="button">Stock Checker</button>;
-        }}
-      />
-    );
+    const draw = () => <Transcript lines={linesOf(count)} agentName="Shop Assistant" />;
     const { rerender } = render(draw());
     const log = screen.getByRole("log", { name: "Transcript" });
     sized(log, () => count);
@@ -1424,26 +1106,14 @@ describe("the transcript", () => {
     rerender(draw());
     expect(log.scrollTop).toBe(240);
 
-    // Opened: the next line leaves it where it is.
-    hold("a1", true);
+    // Focus in the log: no scroll, until it leaves.
+    act(() => log.focus());
     count = 7;
     rerender(draw());
     expect(log.scrollTop).toBe(240);
-    // Let go: it sticks to the newest line again.
-    hold("a1", false);
+    act(() => log.blur());
     count = 8;
     rerender(draw());
     expect(log.scrollTop).toBe(320);
-
-    // Focus inside the log: no scroll either, until it leaves.
-    const row = screen.getByRole("button", { name: "Stock Checker" });
-    act(() => row.focus());
-    count = 9;
-    rerender(draw());
-    expect(log.scrollTop).toBe(320);
-    act(() => row.blur());
-    count = 10;
-    rerender(draw());
-    expect(log.scrollTop).toBe(400);
   });
 });

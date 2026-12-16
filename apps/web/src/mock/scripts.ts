@@ -23,8 +23,6 @@ import type { Step } from "./player";
  * - `approval`: asks before a command that reaches outside. `expire`: the same, but the card
  *   expires after 20 seconds.
  * - `diff`: edits files and ends with changes to keep or discard. Needs a workspace.
- * - `page`: builds a page that can be previewed and published.
- * - `delegation`: hands part of the work to another agent. Needs someone to ask.
  * - `budget`: stops at the spending limit. `failure`: stops on an error.
  * - `restart`: the app restarts mid-command (a deploy): the engine's restart notice, the open
  *   step closed, the run ended with reason `shutdown`.
@@ -46,8 +44,6 @@ export const SCRIPT_KINDS = [
   "approval",
   "expire",
   "diff",
-  "page",
-  "delegation",
   "budget",
   "failure",
   "restart",
@@ -67,7 +63,6 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "failure", words: ["fail", "crash", "break"] },
   { kind: "restart", words: ["restart", "reboot"] },
   { kind: "compact", words: ["compact", "tidy", "summarise", "summarize"] },
-  { kind: "page", words: ["page", "site", "website", "landing"] },
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
   { kind: "tools", words: ["tools", "terminal"] },
@@ -76,7 +71,6 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
   { kind: "computer", words: ["computer", "unattended", "shell"] },
   { kind: "approval", words: ["approve", "install", "deploy", "push", "run"] },
-  { kind: "delegation", words: ["delegate", "ask", "research"], needs: "an agent it may ask" },
   {
     kind: "diff",
     words: ["fix", "change", "edit", "write", "refactor", "add", "update"],
@@ -86,11 +80,10 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
 
 export function pickScript(
   prompt: string,
-  opts: { hasWorkspace: boolean; hasDelegate: boolean },
+  opts: { hasWorkspace: boolean },
 ): ScriptKind {
   const p = prompt.toLowerCase();
   for (const t of SCRIPT_TRIGGERS) {
-    if (t.kind === "delegation" && !opts.hasDelegate) continue;
     if (t.kind === "diff" && !opts.hasWorkspace) continue;
     if (new RegExp(`\\b(${t.words.join("|")})\\b`).test(p)) return t.kind;
   }
@@ -102,18 +95,10 @@ export interface ScriptInput {
   prompt: string;
   /** Seeds the timing generator (the run id). */
   seed: string;
-  /** Fresh ids for messages, tool calls, approvals, delegations. */
+  /** Fresh ids for messages, tool calls and approvals. */
   id: () => string;
   agentName: string;
   workspaceName?: string | null;
-  delegate?: {
-    agentId: string;
-    name: string;
-    childSessionId: string;
-    childRunId: string;
-  } | null;
-  /** `page`: the page this run builds (the caller stores it). */
-  page?: { name: string; title: string; version: number; previewUrl: string } | null;
   /** `budget`: the per-task limit the run stops at, in dollars. */
   limitUsd?: number;
   /** A canned answer, for fixtures: one message, said in one go. */
@@ -525,59 +510,6 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
 
-    case "delegation": {
-      const d = input.delegate;
-      if (!d) return buildScript({ ...input, kind: "default" });
-      const delegationId = input.id();
-      // "impossible" in the message: the helper fails (`helperFails`).
-      const fails = helperFails(input.prompt);
-      b.text(`Good question. ${d.name} is better placed for the digging, so I'll ask them.`);
-      b.push(
-        {
-          type: "delegation.started",
-          delegationId,
-          toAgentId: d.agentId,
-          childSessionId: d.childSessionId,
-          childRunId: d.childRunId,
-          task: `Find two or three solid sources on: ${ask}`,
-        },
-        b.between(300, 500),
-      );
-      // Long enough for the helper's own run (`buildHelperScript`) to play its steps first.
-      b.push(
-        fails
-          ? {
-              type: "delegation.finished",
-              delegationId,
-              state: "failed",
-              summary: "Couldn't reach the publisher's site.",
-              costMicrousd: 4_200,
-            }
-          : {
-              type: "delegation.finished",
-              delegationId,
-              state: "succeeded",
-              summary: "Three sources found. Two agree; one is older and less reliable.",
-              costMicrousd: 11_100,
-            },
-        b.between(5600, 6400),
-      );
-      if (fails) {
-        b.text(
-          `${d.name} couldn't reach the publisher's site, so I have no sources yet. Want me to ` +
-            "try another way?",
-        );
-        b.finish({ summary: `${d.name} couldn't finish.`, tokens: [6_100, 420] });
-        return { steps: b.steps };
-      }
-      b.text(
-        `${d.name} came back with three sources. Two of them agree, and the third is older, so ` +
-          "I'd lean on the first two. Want me to turn this into an outline?",
-      );
-      b.finish({ summary: `Asked ${d.name} for sources.`, tokens: [8_400, 910] });
-      return { steps: b.steps };
-    }
-
     case "diff": {
       b.text(`Sure. Let me look at the code before changing anything for "${ask}".`);
       b.tool("search", "Looking for formatDay", {
@@ -612,46 +544,6 @@ export function buildScript(input: ScriptInput): Script {
         tokens: [12_300, 1_480],
       });
       return { steps: b.steps, diffFiles: DIFF_FILES };
-    }
-
-    case "page": {
-      const page = input.page;
-      if (!page) return buildScript({ ...input, kind: "default" });
-      b.text(`A page it is. I'll draft it from what we have and build a preview.`);
-      b.tool("read_file", "Reading the brief", {
-        input: { path: "brief.md" },
-        result: "A page and a half",
-      });
-      b.tool("write_file", "Writing the page", {
-        input: { path: `pages/${page.name}/index.html` },
-        progress: ["Laying out the sections", "Writing the copy"],
-        result: "4 sections",
-      });
-      b.tool("bash", "Building the preview", {
-        input: { command: `pnpm build --filter ${page.name}` },
-        progress: ["Bundling", "Checking links and contrast"],
-        result: "6 files, 212 KB",
-      });
-      b.tool("page_publish", "Saving it as a draft", {
-        origin: "app",
-        input: { page: page.name },
-        result: `Version ${page.version}`,
-      });
-      b.push({
-        type: "card",
-        card: {
-          kind: "page",
-          pageName: page.name,
-          version: page.version,
-          previewUrl: page.previewUrl,
-        },
-      });
-      b.text(
-        `Here it is: **${page.title}**. It is a draft, so only you can see it. Open the preview, ` +
-          "and publish it when it reads right. Tell me what to change and I'll build it again.",
-      );
-      b.finish({ summary: `Built the page "${page.title}".`, tokens: [14_800, 2_100] });
-      return { steps: b.steps };
     }
 
     case "long": {
@@ -1052,57 +944,6 @@ export function buildScript(input: ScriptInput): Script {
       return { steps: b.steps };
     }
   }
-}
-
-/** A delegation whose helper fails: the message says "impossible". */
-export const helperFails = (prompt: string): boolean => /\bimpossible\b/i.test(prompt);
-
-/**
- * A helper's run, handed a task by another agent: a few steps a second or so apart (so the row that
- * stands for it shows its last action changing), then a short report. `fails`: its last step
- * fails and the run ends failed.
- */
-export function buildHelperScript(
-  input: Pick<ScriptInput, "seed" | "id" | "prompt"> & { fails?: boolean },
-): Step[] {
-  const b = new Builder(input.seed, input.id);
-  b.push({ type: "run.status", status: "running" }, 120);
-  b.tool("search", "Looking for sources", {
-    input: { query: quote(input.prompt) },
-    progress: ["Reading 9 results"],
-    result: "9 places",
-  });
-  b.tool("read_file", "Reading my list of sources", {
-    input: { path: "notes/sources.md" },
-    progress: ["Checking the dates"],
-    result: "86 lines",
-  });
-  if (input.fails) {
-    b.tool("web_fetch", "Reading the publisher's site", {
-      origin: "app",
-      input: { url: "https://example.com/sources" },
-      progress: ["Waiting for the site"],
-      error: "The site did not answer (tried twice).",
-    });
-    b.push({ type: "error", message: "The site did not answer." }, 120);
-    b.finish({
-      summary: "Couldn't reach the publisher's site.",
-      state: "failed",
-      endReason: "error",
-      error: "The site did not answer, so I could not check the sources.",
-      tokens: [3_100, 80],
-    });
-    return b.steps;
-  }
-  b.tool("web_fetch", "Comparing what they say", {
-    origin: "app",
-    input: { url: "https://example.com/sources" },
-    progress: ["Reading the first two", "Checking the third"],
-    result: "Two agree",
-  });
-  b.text("Three sources found. Two agree; one is older and less reliable.");
-  b.finish({ summary: "Three sources found. Two agree; one is older and less reliable." });
-  return b.steps;
 }
 
 /**

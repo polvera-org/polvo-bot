@@ -32,7 +32,6 @@ const TEAM: readonly (readonly [string, string])[] = [
   ["Ori", "otto-lead"],
   ["Mila", "scout-researcher"],
   ["Vero", "wren-reviewer"],
-  ["Pixel", "pixel-page-maker"],
   ["Pena", "quill-writer"],
   ["Iza", "juno-planner"],
   ["Ayan", "bram-builder"],

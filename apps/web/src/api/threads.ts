@@ -250,6 +250,44 @@ export function useDeleteThread() {
 /** How often the chat list asks again, so "working" and unread badges stay live without a socket. */
 export const THREADS_REFRESH_MS = 4000;
 
+/**
+ * The chats of an agent whose chat the sidebar may open when its row is clicked: not archived,
+ * not a child chat (its lead opened it, the owner reads it there), the agent's own. Routine
+ * threads are not its.
+ */
+export function isAgentChat(t: Thread): boolean {
+  return t.kind === "agent" && !t.archived && !t.parentThreadId;
+}
+
+/** Newest first, a missing time last; then the id, so a tie never depends on the list's order. */
+const newerFirst = (a: string | null | undefined, b: string | null | undefined) =>
+  (b ?? "").localeCompare(a ?? "") || 0;
+
+/**
+ * Best chat first for the sidebar's click: the one the owner was last active in (their last
+ * message there), then the newest created, then the newest activity, then the id.
+ */
+function byOwnerActivity(a: Thread, b: Thread): number {
+  const owner = newerFirst(a.lastOwnerAt, b.lastOwnerAt);
+  if (owner !== 0) return owner;
+  return newerFirst(a.createdAt, b.createdAt) || newerFirst(a.updatedAt, b.updatedAt) || newerFirst(a.id, b.id);
+}
+
+/**
+ * The chat a plain click on the agent opens: its most recent chat by the owner's activity, from
+ * the chat list already loaded (no request). `undefined`: the list has no chat of it to open, so
+ * the caller asks the server for the main chat (which it makes when missing).
+ */
+export function lastChatOf(
+  threads: readonly Thread[] | undefined,
+  agentId: string,
+): Thread | undefined {
+  if (agentId === "") return undefined;
+  return (threads ?? [])
+    .filter((t) => t.agentId === agentId && isAgentChat(t))
+    .sort(byOwnerActivity)[0];
+}
+
 /** Every thread of the space, newest activity first. */
 export const useThreads = () => useSpaceQuery(["threads"], listThreads);
 
@@ -297,18 +335,43 @@ export function useThreadsById(ids: readonly string[]) {
 export const useThreadTranscript = (id: string) =>
   useSpaceQuery(["threads", id, "messages"], () => getThreadTranscript(id), id !== "");
 
-/** Refetch a thread's newest page (after a run ends, to fold the live view into history). */
+/**
+ * This thread as the chat list last read it, and when that was, to tell when the open chat is
+ * behind it (#474): the list is read again every few seconds, the open chat's newest page only
+ * when something asks. A chat the list does not carry is read on its own, as often.
+ */
+export function useListedThread(id: string): { thread: Thread | undefined; readAt: number } {
+  const list = useThreads();
+  const listed = list.data?.find((t) => t.id === id);
+  const spaceId = useActiveSpaceId();
+  const alone = useQuery({
+    queryKey: spaceKey(spaceId, "threads", id),
+    queryFn: () => getThread(id),
+    enabled: spaceId !== null && id !== "" && list.isSuccess && listed === undefined,
+    refetchInterval: THREADS_REFRESH_MS,
+  });
+  return listed
+    ? { thread: listed, readAt: list.dataUpdatedAt }
+    : { thread: alone.data, readAt: alone.dataUpdatedAt };
+}
+
+/**
+ * Refetch a thread's newest page (after a run ends, to fold the live view into history). Rejects
+ * when the page could not be read; the chat list is read again too, its failure not reported.
+ */
 export function useRefreshThread(id: string): () => Promise<void> {
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
   return useCallback(async () => {
     await qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), refetchType: "none" });
-    // What a run did may have changed a page or asked for an OK: the cards in the conversation
-    // show the page's and the question's real state, so those are read again too (not waited for).
-    void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "pages") });
+    // What a run did may have asked for an OK: the cards in the conversation show the question's
+    // real state, so it is read again too (not waited for).
     void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "approvals") });
     await Promise.all([
-      qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads", id, "messages") }),
+      qc.refetchQueries(
+        { queryKey: spaceKey(spaceId, "threads", id, "messages") },
+        { throwOnError: true },
+      ),
       qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true }),
     ]);
   }, [qc, spaceId, id]);

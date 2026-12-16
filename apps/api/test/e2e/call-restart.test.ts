@@ -43,7 +43,7 @@ describe.skipIf(!reachable)("calls across a restart", () => {
   };
 
   it("writes up what the last process did not: the transcript, the card once in the chat the call came from, an empty call deleted", async () => {
-    const owner = await setupOwner(new Client(stack.urls.api), "core/pixel");
+    const owner = await setupOwner(new Client(stack.urls.api), "core/sweep");
     const space: SpaceRef = spaceRefOf((await getSpace(owner.spaceId))!);
     const agentId = owner.agentId!;
     const sessions = () => stack.composed.deps.engine.sessions;

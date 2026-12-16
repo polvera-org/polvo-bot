@@ -33,7 +33,6 @@ answers 400 `validation_error`; a wrong password answers 403.
 | `agent-home/<hex>/` | the harness's home for the space |
 | `harness-state/<hex>/` | what harnesses keep across runs (Cursor's chats) |
 | `policy/<hex>/` | the older permission-rules file |
-| `pages/spaces/<hex>/` | every page and every version (stored read-only; made writable to remove) |
 | `runs/<run id>/` | one folder per run of the space |
 
 If the database part fails, the space is opened again and nothing is lost.

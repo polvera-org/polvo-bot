@@ -6,6 +6,7 @@ import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
 import { routes as calls } from "./calls";
 import { routes as chat } from "./chat";
+import { routes as folderBrowse } from "./folderBrowse";
 import { routes as folderDisk } from "./folderDisk";
 import { routes as folders } from "./folders";
 import { routes as github } from "./github";
@@ -14,10 +15,8 @@ import { routes as memory } from "./memory";
 import { routes as navPrefs } from "./navPrefs";
 import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
-import { routes as pages } from "./pages";
 import { routes as plugins } from "./plugins";
 import { routes as promptVersions } from "./promptVersions";
-import { routes as proposals } from "./proposals";
 import { routes as push } from "./push";
 import { routes as settings } from "./settings";
 import { routes as skills } from "./skills";
@@ -37,7 +36,6 @@ export const allRoutes: MockRoute[] = [
   ...spaces,
   ...threads,
   ...orchestration,
-  ...proposals,
   ...changes,
   ...work,
   ...memory,
@@ -49,8 +47,8 @@ export const allRoutes: MockRoute[] = [
   ...skills,
   ...team,
   ...automations,
-  ...pages,
   ...folders,
+  ...folderBrowse,
   ...folderDisk,
   ...spaceFiles,
   ...plugins,

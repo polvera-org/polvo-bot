@@ -17,8 +17,11 @@ import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/ha
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
 import {
+  CRABAGENT_COMPACT_AT_ENV,
+  CRABAGENT_CONTEXT_WINDOW_ENV,
   CRABAGENT_HOST_OWNED,
   CRABAGENT_KEY_ENV,
+  CRABAGENT_MAX_TURNS_ENV,
   CRABAGENT_MCP_CALL_TIMEOUT_SECS,
   CRABAGENT_PERMISSION_TIMEOUT_SECS,
   CRABAGENT_TOOL_CALL_HOLD_MS,
@@ -52,7 +55,7 @@ import {
   modelHostsOf,
   type CrabagentProfileOptions,
 } from "../src/profile.js";
-import { CRABAGENT_PROVIDERS } from "../src/models.js";
+import { CRABAGENT_DEFAULT_COMPACT_AT, CRABAGENT_PROVIDERS, modelsFromSetting } from "../src/models.js";
 import { API_KEY, BASH_CALL, PROFILE, harness, mcpCall, options, permissionFor, permissions, say, usage } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -116,6 +119,7 @@ describe("the launch", () => {
       CRABAGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_BACKEND: "libkrun",
       SANDCRAB_AGENT_HOST_OWNED: "skills",
+      SANDCRAB_AGENT_COMPACT_AT: String(CRABAGENT_DEFAULT_COMPACT_AT),
       OPENROUTER_API_KEY: API_KEY,
     });
     // HOME is the engine's: crabagent gets no home of its own.
@@ -176,10 +180,43 @@ describe("the launch", () => {
     expect(crabagentAllowedRoots({ ...req, extraDirs: ["relative"] })).toBeNull();
   });
 
-  it("passes the context window only when the settings give one", async () => {
+  it("passes the plugin's context window for a model without one of its own, under the modern name", async () => {
     const req = request();
     await run(req, { profile: profileOf({ contextWindow: 400_000 }) });
-    expect(launched(req).env.CRABAGENT_CONTEXT_WINDOW).toBe("400000");
+    expect(launched(req).env[CRABAGENT_CONTEXT_WINDOW_ENV]).toBe("400000");
+    // The legacy name is never written: the modern one is what crabagent reads.
+    expect(launched(req).env).not.toHaveProperty("CRABAGENT_CONTEXT_WINDOW");
+
+    const none = request();
+    await run(none);
+    expect(launched(none).env).not.toHaveProperty(CRABAGENT_CONTEXT_WINDOW_ENV);
+  });
+
+  it("with the target at 40 % on SubQ Savant, passes its true 4M-token window, so it does not compact near 52k", async () => {
+    const subq = { provider: "subq" as const, backend: "libkrun" as const };
+    const req = request({ request: { model: "subq-savant-1.4", compactAtPct: 40 } });
+    await run(req, { profile: profileOf(subq) });
+    const { env } = launched(req);
+    expect(env[CRABAGENT_CONTEXT_WINDOW_ENV]).toBe("4000000");
+    expect(env[CRABAGENT_COMPACT_AT_ENV]).toBe("40");
+    // crabagent compacts at the target share of the window less its 20000-token answer reserve.
+    const at = ((Number(env[CRABAGENT_CONTEXT_WINDOW_ENV]) - 20_000) * Number(env[CRABAGENT_COMPACT_AT_ENV])) / 100;
+    expect(at).toBe(1_592_000);
+    expect(at).toBeGreaterThan(52_000);
+  });
+
+  it("passes the per-turn model-request limit as SANDCRAB_AGENT_MAX_TURNS, only when one is set", async () => {
+    const req = request();
+    // No setting: the profile leaves it to crabagent's own default, so no variable.
+    await run(req);
+    expect(launched(req).env).not.toHaveProperty(CRABAGENT_MAX_TURNS_ENV);
+
+    const set = request();
+    await run(set, { profile: profileOf({ maxTurns: 250 }) });
+    expect(launched(set).env[CRABAGENT_MAX_TURNS_ENV]).toBe("250");
+
+    // The legacy name is never written: the modern one is what crabagent reads.
+    expect(launched(set).env).not.toHaveProperty("CRABAGENT_MAX_TURNS");
   });
 
   it("an OpenAI-compatible provider gets its base URL, and that host is the model host", async () => {
@@ -198,6 +235,45 @@ describe("the launch", () => {
     expect(modelHostsOf({ provider: "anthropic", baseUrl: "https://elsewhere.example" })).toEqual(["api.anthropic.com"]);
     expect(modelHostsOf({ provider: "openai-compatible", baseUrl: null })).toEqual([]);
     expect(modelHostsOf({ provider: "opencode", baseUrl: "https://opencode.ai/inference/go/openai/v1" })).toEqual(["opencode.ai"]);
+  });
+});
+
+describe("the compaction target", () => {
+  const savant = { provider: "subq" as const, models: modelsFromSetting(undefined, "subq", undefined, { context: "subq-savant-1.4 = 70%" }) };
+  const targetOf = async (over: Partial<CrabagentProfileOptions>, r: Partial<RunRequest>) => {
+    const req = request({ request: r });
+    await run(req, { profile: profileOf(over) });
+    return launched(req).env[CRABAGENT_COMPACT_AT_ENV];
+  };
+
+  it("the agent's override wins over the model's default", async () => {
+    expect(await targetOf(savant, { model: "subq-savant-1.4", compactAtPct: 25 })).toBe("25");
+  });
+
+  it("without an override, the model's default", async () => {
+    expect(await targetOf(savant, { model: "subq-savant-1.4" })).toBe("70");
+  });
+
+  it("without either, the plugin's default, then crabagent's own", async () => {
+    // The plugin's default reaches the listed models through the list (`profileOptions`).
+    const plugin55 = { provider: "subq" as const, compactAt: 55, models: modelsFromSetting(undefined, "subq", undefined, { compactAt: 55 }) };
+    expect(await targetOf(plugin55, { model: "subq-savant-1.4" })).toBe("55");
+    expect(await targetOf({ provider: "subq" }, { model: "subq-savant-1.4" })).toBe(String(CRABAGENT_DEFAULT_COMPACT_AT));
+    // A model not in the list (the agent named its own): the plugin's default too.
+    expect(await targetOf({ compactAt: 55 }, { model: "vendor/unlisted-model" })).toBe("55");
+  });
+
+  it("an override that is not a whole percent from 1 to 100 is not used", async () => {
+    for (const compactAtPct of [0, 101, 40.5, -1, Number.NaN])
+      expect(await targetOf(savant, { model: "subq-savant-1.4", compactAtPct })).toBe("70");
+    expect(await targetOf(savant, { model: "subq-savant-1.4", compactAtPct: 100 })).toBe("100");
+    expect(await targetOf(savant, { model: "subq-savant-1.4", compactAtPct: 1 })).toBe("1");
+  });
+
+  it("a model's own window wins over the plugin's", async () => {
+    const req = request({ request: { model: "subq-savant-1.4" } });
+    await run(req, { profile: profileOf({ provider: "subq", contextWindow: 128_000 }) });
+    expect(launched(req).env[CRABAGENT_CONTEXT_WINDOW_ENV]).toBe("4000000");
   });
 });
 

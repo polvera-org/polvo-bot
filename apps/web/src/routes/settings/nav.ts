@@ -1,26 +1,4 @@
-import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
-
-import { ADVANCED_GROUP, type Destination } from "../../layout/destinations";
-import { house } from "../../layout/glyph";
-
-/**
- * What Settings home and the settings sidebar both list beyond `SETTINGS_GROUPS`.
- *
- * A plugin with a settings screen of its own gets a row while it is switched on, at the end of
- * Connections (`SETTINGS_GROUPS` stays the one list the jump sheet also reads).
- */
-export const PLUGIN_SCREENS: Record<string, Destination> = {
-  github: {
-    to: "/settings/github",
-    label: "GitHub",
-    gloss: "Reviews and small fixes on your pull requests",
-    icon: house(GithubLogoIcon),
-    scope: "space",
-  },
-};
-
-/** The group plugin screens join, after its fixed rows. */
-export const PLUGIN_SCREENS_GROUP = "Connections";
+import { ADVANCED_GROUP } from "../../layout/destinations";
 
 const ADVANCED_TO = "/settings/advanced";
 

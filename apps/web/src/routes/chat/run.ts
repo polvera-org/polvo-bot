@@ -48,20 +48,6 @@ export interface ApprovalPart {
   status: ApprovalStatus;
   at: string;
 }
-export interface DelegationPart {
-  kind: "delegation";
-  id: string;
-  seq: number;
-  toAgentId: string;
-  childSessionId: string;
-  /** The helper's run, followed for its last action while it works. */
-  childRunId: string;
-  task: string;
-  /** Null while the helper is still at it. */
-  state: RunState | null;
-  summary: string | null;
-  at: string;
-}
 export interface CardPart {
   kind: "card";
   id: string;
@@ -142,7 +128,6 @@ export type ChildPart =
 export type RunPart =
   | TextPart
   | ApprovalPart
-  | DelegationPart
   | CardPart
   | NoticePart
   | CompactedPart
@@ -282,9 +267,6 @@ const NOTICE_PLACE: Readonly<Record<NoticeCode, NoticePlace>> = {
   restart: "message",
   budget_warning: "message",
   harness_note: "message",
-  delegation_refused: "message",
-  delegation_stopped: "message",
-  delegation_interrupted: "message",
   test_db_unavailable: "message",
   autonomy: "about",
   auto_approved: "steps",
@@ -295,7 +277,9 @@ const OPENING = /^Working in .+ on branch .+\./;
 
 export function noticePlace(code: NoticeCode, message: string): NoticePlace {
   if (code === "workspace" && OPENING.test(message)) return "about";
-  return NOTICE_PLACE[code];
+  // A code an older version stored and this one no longer has (the removed `delegate` tool's
+  // `delegation_*`, #666): its sentence still reads as a line in the turn.
+  return NOTICE_PLACE[code] ?? "message";
 }
 
 const PAST: Readonly<Record<string, string>> = {
@@ -466,29 +450,6 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         next.parts = replacePart(view.parts, { ...found, status: e.status });
       return next;
     }
-    case "delegation.started":
-      next.parts = [
-        ...view.parts,
-        {
-          kind: "delegation",
-          id: e.delegationId,
-          seq: e.seq,
-          toAgentId: e.toAgentId,
-          childSessionId: e.childSessionId,
-          childRunId: e.childRunId,
-          task: e.task,
-          state: null,
-          summary: null,
-          at: e.at,
-        },
-      ];
-      return next;
-    case "delegation.finished": {
-      const found = view.parts.find((p) => p.kind === "delegation" && p.id === e.delegationId);
-      if (found && found.kind === "delegation")
-        next.parts = replacePart(view.parts, { ...found, state: e.state, summary: e.summary });
-      return next;
-    }
     case "run.queue":
       next.queueAhead = e.ahead;
       return next;
@@ -649,19 +610,13 @@ export const pendingApproval = (view: RunView): ApprovalPart | null => {
 };
 
 export interface Activity {
-  /** `waiting`: on the owner or a helper. `working`: a step is running. `writing`: text streams. */
+  /** `waiting`: on the owner. `working`: a step is running. `writing`: text streams. */
   tone: "starting" | "working" | "writing" | "waiting";
   label: string;
 }
 
-/**
- * The one calm line of a run in flight: what the agent is doing right now, never a list.
- * `helperName` turns an agent id into a name for "Waiting for …".
- */
-export function activityOf(
-  view: RunView,
-  helperName: (agentId: string) => string = () => "a helper",
-): Activity | null {
+/** The one calm line of a run in flight: what the agent is doing right now, never a list. */
+export function activityOf(view: RunView): Activity | null {
   if (!isRunning(view)) return null;
   // Waiting for a run slot: how far back, once the run says.
   if (view.status === "queued")
@@ -670,9 +625,6 @@ export function activityOf(
       label: view.queueAhead === null ? "Getting ready…" : queueWords(view.queueAhead),
     };
   if (pendingApproval(view)) return { tone: "waiting", label: "Needs your OK" };
-  const helper = view.parts.find((p) => p.kind === "delegation" && p.state === null);
-  if (helper && helper.kind === "delegation")
-    return { tone: "waiting", label: `Waiting for ${helperName(helper.toAgentId)}` };
   const open = [...view.steps].reverse().find((s) => s.ok === null);
   if (open) return { tone: "working", label: open.progress ?? open.summary };
   const last = view.parts.at(-1);
@@ -681,15 +633,12 @@ export function activityOf(
 }
 
 /**
- * What a run did last, for the one line a helper shows while it works: what it waits on (your OK,
- * a helper of its own), else its newest step in the owner's words (`activityOf`'s wording), done
- * or not. Null before its first step.
+ * What a run did last, for the one line a helper shows while it works: what it waits on (your OK),
+ * else its newest step in the owner's words (`activityOf`'s wording), done or not. Null before its
+ * first step.
  */
-export function lastActionOf(
-  view: RunView,
-  helperName: (agentId: string) => string = () => "a helper",
-): string | null {
-  const now = activityOf(view, helperName);
+export function lastActionOf(view: RunView): string | null {
+  const now = activityOf(view);
   if (now?.tone === "waiting") return now.label;
   const last = view.steps.at(-1);
   if (!last) return null;

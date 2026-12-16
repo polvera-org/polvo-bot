@@ -2,6 +2,7 @@ import type {
   AboutDto,
   AccountDeleteInput,
   DeleteResult,
+  FolderBrowseDto,
   SpaceDeleteInput,
   BudgetDto,
   BudgetPatch,
@@ -77,7 +78,7 @@ export function useArchiveSpace() {
 /* ---- hard delete: a space, or the whole account (Settings › About, "Danger zone") ---- */
 
 /**
- * Deletes a space for good: its chats, agents, automations, pages, files and keys. `confirm` is
+ * Deletes a space for good: its chats, agents, automations, files and keys. `confirm` is
  * the phrase `sudo delete <space name>`; the server checks it and the password again.
  */
 export const deleteSpace = (id: string, body: SpaceDeleteInput) =>
@@ -209,6 +210,24 @@ export function useRefreshWorkspaceBranches(id: string) {
       qc.setQueryData(key, data);
       void qc.invalidateQueries({ queryKey: key, predicate: (q) => q.queryKey.length > key.length });
     },
+  });
+}
+
+/** The folders of one folder on the computer running polvo (`GET /workspaces/browse`, #626). */
+export const browseFolders = (path: string | null, showHidden: boolean) =>
+  request<FolderBrowseDto>("/workspaces/browse", {
+    query: { ...(path ? { path } : {}), ...(showHidden ? { showHidden: "1" } : {}) },
+  });
+
+/** The folder picker's listing: `path` null is the home folder. Kept while the next one loads. */
+export function useFolderBrowse(path: string | null, showHidden: boolean, enabled = true) {
+  const spaceId = useActiveSpaceId();
+  return useQuery({
+    queryKey: spaceKey(spaceId, "folder-browse", path, showHidden),
+    queryFn: () => browseFolders(path, showHidden),
+    enabled: spaceId !== null && enabled,
+    placeholderData: (previous) => previous,
+    retry: false,
   });
 }
 

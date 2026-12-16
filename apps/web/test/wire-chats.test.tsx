@@ -251,8 +251,9 @@ describe("a queued run says its place", () => {
 
 /** The sidebar's answer: per agent the default chat (with `otherChats`) and its newest five. */
 function sidebarApi(extra: Handler = () => undefined): Call[] {
+  // The owner wrote in each: Chat 1 most recently, then Chat 2, ...
   const others = [1, 2, 3, 4, 5].map((n) =>
-    chat({ id: id(n), isDefault: false, title: `Chat ${n}`, updatedAt: at(n) }),
+    chat({ id: id(n), isDefault: false, title: `Chat ${n}`, updatedAt: at(n), lastOwnerAt: at(n) }),
   );
   return stubApi((c) => {
     const own = extra(c);
@@ -290,7 +291,7 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
 }
 
 describe("the sidebar on the real API", () => {
-  it("each agent row opens its main chat; the fold offers the other chats and all of them", async () => {
+  it("each agent row opens its last chat; the fold offers the other chats and all of them", async () => {
     const u = user();
     sidebarApi();
     const router = mount("/");
@@ -303,8 +304,43 @@ describe("the sidebar on the real API", () => {
     expect(within(zine).getAllByTestId("fold-chat")).toHaveLength(6);
     expect(within(zine).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
 
+    // The owner's last chat is the newest one they wrote in: Chat 1, at(1), over the main chat.
     await u.click(link);
-    expect(router.state.location.pathname).toBe(`/chat/${id(100)}`);
+    expect(router.state.location.pathname).toBe(`/chat/${id(1)}`);
+    // With a modifier the browser gets the click: the row is a link to the agent's page.
+    expect(link).toHaveAttribute("href", `/agents/${A}`);
+  });
+
+  it("a deleted agent's row opens its chat, and asks for no chat of it", async () => {
+    const u = user();
+    const gone = id(300);
+    const calls = sidebarApi((c) => {
+      // Its agent is deleted: it is no agent of the space any more, and its chat stays readable.
+      if (c.path === "/api/agents") return { body: { items: [] } };
+      if (c.path === "/api/threads")
+        return {
+          body: {
+            items: [
+              chat({
+                id: gone,
+                agentId: A,
+                title: "Old helper",
+                archived: true,
+                agentDeleted: true,
+              }),
+            ],
+          },
+        };
+      return undefined;
+    });
+    const router = mount("/");
+    const link = await screen.findByRole("link", { name: /^Old helper/ });
+    // The row is the chat itself: a deleted agent has no page left to link to.
+    expect(link).toHaveAttribute("href", `/chat/${gone}`);
+    await u.click(link);
+    expect(router.state.location.pathname).toBe(`/chat/${gone}`);
+    // Never POST /agents/:id/chat for it: that route answers 404 once the agent is gone.
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
 
   it("the slot meter reads the host's capacity, with no space", async () => {

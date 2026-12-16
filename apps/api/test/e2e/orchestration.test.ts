@@ -10,10 +10,9 @@
 //   3. The API restarts while beta works and delta's report waits in its batch window. After the
 //      restart: beta is failed with the restart report, delta's report is delivered with it, and
 //      gamma's review item is still open.
-//   4. The lead tells beta to continue; beta fixes the markers and the lead merges it. The lead
-//      asks for delta's pull request; the owner approves gamma in the review queue (merged), the
-//      pull request's approval (`workspaces.push` and `openPr` stubbed: pr_open), and ticks the
-//      pull request item off.
+//   4. The lead tells beta to continue; beta fixes the markers and the lead merges it. The owner
+//      approves gamma in the review queue (merged). The lead's merge of delta is refused: an
+//      independent child sends its own work out.
 //   5. The lead's branch holds every stacked child's file, the resolved line and no markers; no
 //      child copy is left; merged children's branches are gone; delta's branch is kept.
 //
@@ -38,8 +37,6 @@ import { fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
 import {
   childListSchema,
-  proposalDecisionResult,
-  proposalSchema,
   reviewDecisionResult,
   reviewListSchema,
 } from "@polvo/shared";
@@ -83,7 +80,6 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 
 const RESTART_REPORT =
   "A restart stopped this child before it finished. What it did so far is in its copy. Use message_child to let it continue.";
-const PR_URL = "https://github.com/polvo-test/repo/pull/7";
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
 const call = (name: string, input: Record<string, unknown>): FakeStep => ({
   callTool: { name, input },
@@ -482,8 +478,9 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
         child: "beta",
         text: "Continue: fix the conflict markers in shared.txt.",
       }),
+      // Delta is independent: its lead gets no pull request for it, and the merge is refused.
       call("merge_child", { child: "delta" }),
-      ...fakeScripts.reply("Beta continues; delta's pull request is asked for."),
+      ...fakeScripts.reply("Beta continues; delta sends its own work out."),
     ]);
     book.add("Beta", [
       { writeFile: { path: "shared.txt", content: "one\ntwo (lead and beta)\nthree\n" } },
@@ -522,20 +519,8 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       );
   });
 
-  it("after the restart: beta fixes its markers and is merged; the owner approves gamma and delta's pull request", async () => {
-    // Stubs: delta's pull request goes nowhere real.
-    const pushed: string[] = [];
-    const ws = stack.composed.engine.internals.deps.workspaces;
-    Object.assign(ws, {
-      push: (ref: { branch: string }) => {
-        pushed.push(ref.branch);
-        return Promise.resolve({ sha: "0".repeat(40) });
-      },
-      openPr: () => Promise.resolve({ url: PR_URL, compareUrl: null, number: 7 }),
-    });
-
+  it("after the restart: beta fixes its markers and is merged; the owner approves gamma", async () => {
     expect((await result("message_child", "beta")).payload).toMatchObject({ queued: false });
-    expect((await result("merge_child", "delta")).payload).toMatchObject({ state: "in_review" });
     // Beta's report: delivered when the lead's run ends, or when its batch window ends (now).
     await until(
       async () => ["reported", "merged"].includes((await childRow(kids.beta)).state),
@@ -555,35 +540,6 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     expect(decided).toMatchObject({ outcome: "merged", item: { id: gammaItemId, state: "done" } });
     expect(await child("gamma")).toMatchObject({ state: "merged", closed: true });
 
-    // Delta's pull request: a proposal on the lead's chat, in the queue. The owner approves it
-    // at its route, then ticks the item off.
-    const entry = await until(async () => {
-      const r = reviewListSchema.parse((await c.get("/api/review")).json);
-      return r.entries.find((e) => e.kind === "proposal");
-    }, "the pull request proposal");
-    expect(entry).toMatchObject({
-      link: `/chat/${leadThreadId}`,
-      actions: ["approve", "reject", "open"],
-      state: "waiting",
-    });
-    // The approval names the commit and text of the card the owner looked at.
-    const shown = proposalSchema.parse((await c.get(`/api/proposals/${entry.sourceId}`)).json);
-    const yes = await c.post(`/api/proposals/${entry.sourceId}/decision`, {
-      decision: "approve",
-      tipSha: shown.tipSha,
-      textVersion: shown.textVersion,
-    });
-    expect(yes.status, yes.text).toBe(200);
-    expect(proposalDecisionResult.parse(yes.json).outcome).toBe("publishing");
-    const pr = await until(async () => {
-      const r = reviewListSchema.parse((await c.get("/api/review")).json);
-      return r.items.find((i) => i.kind === "pull_request" && i.child.id === kids.delta);
-    }, "the pull request item");
-    expect(pr).toMatchObject({ state: "open", prUrl: PR_URL, child: { state: "pr_open" } });
-    expect(pushed).toEqual([(await child("delta")).branch]);
-    const done = await c.post(`/api/review/${pr.id}/decision`, { decision: "done" });
-    expect(done.status, done.text).toBe(200);
-    expect(reviewDecisionResult.parse(done.json).item.state).toBe("done");
     await settle();
   });
 
@@ -593,7 +549,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       alpha: ["merged", true],
       beta: ["merged", true],
       gamma: ["merged", true],
-      delta: ["pr_open", true],
+      delta: ["reported", false],
     });
     expect(reviewListSchema.parse((await c.get("/api/review")).json)).toEqual({
       entries: [],
@@ -626,10 +582,12 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     ).toBe("");
 
     for (const k of all) {
-      expect(existsSync(copies[k.title]!), `${k.title}'s copy`).toBe(false);
-      expect((await segmentOf(k.threadId)).checkoutPath).toBeNull();
-      // Merged children's branches are deleted; the independent child's branch is its pull request.
-      expect(hasRef(m, k.branch!), `${k.title}'s branch`).toBe(k.title === "delta");
+      // The independent child is not merged: it keeps its copy and its branch, for its own pull
+      // request. A merged child's copy and branch are gone.
+      const independent = k.title === "delta";
+      expect(existsSync(copies[k.title]!), `${k.title}'s copy`).toBe(independent);
+      expect((await segmentOf(k.threadId)).checkoutPath === null).toBe(!independent);
+      expect(hasRef(m, k.branch!), `${k.title}'s branch`).toBe(independent);
     }
   });
 });

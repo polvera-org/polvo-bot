@@ -6,7 +6,6 @@ import { ChatTextIcon } from "@phosphor-icons/react/dist/csr/ChatText";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CircleNotchIcon } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
-import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { HashIcon } from "@phosphor-icons/react/dist/csr/Hash";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
@@ -56,7 +55,6 @@ export const STEP_ICONS: Record<Exclude<StepLook, "agent">, IconGlyph> = {
   message: ChatTextIcon,
   branch: ArrowsSplitIcon,
   tool: WrenchIcon,
-  publish: GlobeIcon,
   slack: HashIcon,
   research: MagnifyingGlassIcon,
   unknown: QuestionIcon,

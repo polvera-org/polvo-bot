@@ -1,11 +1,19 @@
-// GET /api/space-files/roots, /tree, /file (folders tab plan, "The space's own root"): shared
-// knowledge and agent memory by handle; space-scoped; no uuid and no host path in any body.
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+// GET /api/space-files/roots, /tree, /file, PUT and DELETE /file (folders tab plan, "The space's own
+// root"): shared knowledge and live agents' memory by handle; space-scoped; saves and deletes are
+// the owner's; no uuid and no host path in any body.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { getSpace } from "@polvo/db";
-import { spaceFilesFileSchema, spaceFilesRootsSchema, spaceFilesTreeSchema, spaceSchema } from "@polvo/shared";
+import { addMember, getSpace } from "@polvo/db";
+import {
+  spaceFilesDeleteSchema,
+  spaceFilesFileSchema,
+  spaceFilesRootsSchema,
+  spaceFilesTreeSchema,
+  spaceSchema,
+} from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
@@ -15,6 +23,7 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 describe.skipIf(!reachable)("space files routes", () => {
   let w: World;
@@ -24,6 +33,7 @@ describe.skipIf(!reachable)("space files routes", () => {
   let memoryRoot: string;
   let slug: string;
   let goneSlug: string;
+  let userId: string;
   const bodies: string[] = [];
 
   const call = (url: string, o: { space?: string; cookie?: string } = {}) =>
@@ -49,6 +59,7 @@ describe.skipIf(!reachable)("space files routes", () => {
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
+    userId = s.userId;
     const row = await getSpace(space);
     memoryRoot = path.join(w.dataDir, "memory", row!.schemaName.slice("space_".length));
     const live = await agent("Mnemo");
@@ -84,18 +95,17 @@ describe.skipIf(!reachable)("space files routes", () => {
     }
   });
 
-  it("roots: shared, then the live agent, then a former one by a former- handle", async () => {
+  it("roots: shared, then live agents; a deleted agent's folder is not listed", async () => {
     const r = await get("/api/space-files/roots");
     expect(r.statusCode).toBe(200);
     const { roots } = spaceFilesRootsSchema.parse(r.json());
-    expect(roots.map((x) => x.kind)).toEqual(["shared", ...roots.slice(1).map((x) => x.kind)]);
-    expect(roots[0]).toMatchObject({ handle: "shared", label: "Shared knowledge" });
+    expect(roots[0]).toMatchObject({ handle: "shared", kind: "shared", label: "Shared knowledge" });
+    expect(roots.slice(1).every((x) => x.kind === "agent")).toBe(true);
     expect(roots.find((x) => x.handle === slug)).toMatchObject({ kind: "agent", label: "Mnemo" });
-    const former = roots.filter((x) => x.kind === "former");
-    expect(former).toHaveLength(1);
-    expect(former[0]).toMatchObject({ label: "Former agent" });
-    expect(former[0]!.handle).toMatch(/^former-[0-9a-f]{12}$/);
-    expect(roots.map((x) => x.kind).lastIndexOf("agent")).toBeLessThan(roots.findIndex((x) => x.kind === "former"));
+    expect(roots.map((x) => x.handle)).not.toContain(goneSlug);
+    expect(r.body).not.toContain("Former agent");
+    expect((await get(`/api/space-files/tree?path=${q(goneSlug)}`)).statusCode).toBe(404);
+    expect(existsSync(path.join(memoryRoot, goneSlug, "MEMORY.md"))).toBe(true);
   });
 
   it("tree and file of shared and of an agent", async () => {
@@ -114,6 +124,25 @@ describe.skipIf(!reachable)("space files routes", () => {
     const af = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q(`${slug}/notes/a.md`)}`)).json());
     expect(af.content).toEqual({ kind: "text", text: "hello" });
     expect(af.root).toMatchObject({ handle: slug, kind: "agent" });
+  });
+
+  it("an agent's MEMORY.md past what loads answers where it is cut; a short one has no cut", async () => {
+    const file = `/api/space-files/file?path=${q(`${slug}/MEMORY.md`)}`;
+    expect((await get(file)).json()).not.toHaveProperty("memoryCut");
+    put(path.join(memoryRoot, slug), "MEMORY.md", "- note\n".repeat(600));
+    try {
+      const r = spaceFilesFileSchema.parse((await get(file)).json());
+      expect(r.memoryCut).toEqual({
+        maxLines: 500,
+        maxBytes: 70 * 1024,
+        by: "lines",
+        loadedLines: 500,
+        totalLines: 600,
+        totalBytes: 4200,
+      });
+    } finally {
+      put(path.join(memoryRoot, slug), "MEMORY.md", "# Mem\n");
+    }
   });
 
   it("a file over 256 KB is too_large", async () => {
@@ -143,6 +172,111 @@ describe.skipIf(!reachable)("space files routes", () => {
       expect((await get(`/api/space-files/file?path=${q(p)}`)).statusCode, p).toBeGreaterThanOrEqual(400);
     }
     expect((await get(`/api/space-files/tree?path=${q(`${slug}/escape`)}`)).statusCode).toBeGreaterThanOrEqual(400);
+  });
+
+  const send = async (method: "PUT" | "DELETE", url: string, body?: unknown, o: { space?: string; cookie?: string } = {}) => {
+    const r = await w.call(method, url, { cookie: "cookie" in o ? o.cookie! : cookie, space: o.space ?? space, ...(body ? { body } : {}) });
+    bodies.push(r.body);
+    return r;
+  };
+
+  it("a file answers editable and its version; a save answers the new one", async () => {
+    put(path.join(memoryRoot, "_shared"), "edit.md", "first\n");
+    const f = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q("shared/edit.md")}`)).json());
+    expect(f).toMatchObject({ editable: true, version: sha("first\n") });
+    const r = await send("PUT", "/api/space-files/file", { path: "shared/edit.md", text: "second\n", version: f.version });
+    expect(r.statusCode).toBe(200);
+    expect(spaceFilesFileSchema.parse(r.json())).toMatchObject({
+      content: { kind: "text", text: "second\n" },
+      editable: true,
+      version: sha("second\n"),
+    });
+    expect(readFileSync(path.join(memoryRoot, "_shared", "edit.md"), "utf8")).toBe("second\n");
+    const big = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q(`${slug}/big.md`)}`)).json());
+    expect(big).toMatchObject({ editable: false, version: null, readOnlyReason: "too_large" });
+  });
+
+  it("a file with CRLF line endings answers why it is read only, and a save over it is 400 line_endings", async () => {
+    put(path.join(memoryRoot, "_shared"), "windows.md", "one\r\ntwo\r\n");
+    const f = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q("shared/windows.md")}`)).json());
+    expect(f).toMatchObject({ editable: false, version: null, readOnlyReason: "line_endings" });
+    const r = await send("PUT", "/api/space-files/file", { path: "shared/windows.md", text: "one\ntwo\n", version: sha("one\r\ntwo\r\n") });
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ error: { details: { reason: "line_endings" } } });
+    expect(readFileSync(path.join(memoryRoot, "_shared", "windows.md"), "utf8")).toBe("one\r\ntwo\r\n");
+  });
+
+  it("a save from a stale version is 409 conflict and writes nothing", async () => {
+    put(path.join(memoryRoot, slug), "race.md", "mine\n");
+    put(path.join(memoryRoot, slug), "race.md", "an agent wrote this\n");
+    const r = await send("PUT", "/api/space-files/file", { path: `${slug}/race.md`, text: "owner\n", version: sha("mine\n") });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toMatchObject({ error: { code: "conflict", details: { reason: "conflict" } } });
+    expect(readFileSync(path.join(memoryRoot, slug, "race.md"), "utf8")).toBe("an agent wrote this\n");
+  });
+
+  it("a save never makes a file, nor writes a root, a folder, a link or a dotfile", async () => {
+    const v = sha("x");
+    expect((await send("PUT", "/api/space-files/file", { path: "shared/new.md", text: "x", version: v })).statusCode).toBe(404);
+    expect(existsSync(path.join(memoryRoot, "_shared", "new.md"))).toBe(false);
+    for (const p of ["shared", `${slug}/notes`, `${slug}/escape`, `${slug}/.env`, `${slug}/../x`]) {
+      expect((await send("PUT", "/api/space-files/file", { path: p, text: "x", version: v })).statusCode, p).toBe(400);
+    }
+    expect((await send("PUT", "/api/space-files/file", { path: "shared/edit.md", text: "x", version: "nope" })).statusCode).toBe(400);
+    expect((await send("PUT", "/api/space-files/file", { path: "shared/edit.md", text: "a\u0000b", version: v })).statusCode).toBe(400);
+    expect(readFileSync(path.join(memoryRoot, "_shared", "edit.md"), "utf8")).not.toContain("\u0000");
+    expect(readFileSync(path.join(memoryRoot, slug, ".env"), "utf8")).toBe("TOKEN=abc");
+  });
+
+  it("deletes a file and a folder; a root, a link and a dotfile are refused", async () => {
+    put(path.join(memoryRoot, slug), "old/deep/a.md", "a");
+    put(path.join(memoryRoot, slug), "gone.md", "g");
+    const file = await send("DELETE", `/api/space-files/file?path=${q(`${slug}/gone.md`)}`);
+    expect(file.statusCode).toBe(200);
+    expect(spaceFilesDeleteSchema.parse(file.json())).toEqual({ path: `${slug}/gone.md`, kind: "file" });
+    const folder = await send("DELETE", `/api/space-files/file?path=${q(`${slug}/old`)}`);
+    expect(spaceFilesDeleteSchema.parse(folder.json())).toEqual({ path: `${slug}/old`, kind: "folder" });
+    expect(existsSync(path.join(memoryRoot, slug, "old"))).toBe(false);
+    expect((await send("DELETE", `/api/space-files/file?path=${q(`${slug}/old`)}`)).statusCode).toBe(404);
+    const root = await send("DELETE", `/api/space-files/file?path=shared`);
+    expect(root.statusCode).toBe(400);
+    expect(root.json()).toMatchObject({ error: { details: { reason: "is_root" } } });
+    for (const p of [slug, `${slug}/escape`, `${slug}/.env`, "shared/..", ""]) {
+      expect((await send("DELETE", `/api/space-files/file?path=${q(p)}`)).statusCode, p).toBe(400);
+    }
+    expect((await send("DELETE", `/api/space-files/file?path=${q(`${goneSlug}/MEMORY.md`)}`)).statusCode).toBe(404);
+    expect(existsSync(path.join(memoryRoot, goneSlug, "MEMORY.md"))).toBe(true);
+    expect(existsSync(path.join(memoryRoot, slug, ".env"))).toBe(true);
+    expect(existsSync(w.dataDir)).toBe(true);
+  });
+
+  it("a folder holding a hidden file is 400 has_hidden and stays", async () => {
+    put(path.join(memoryRoot, slug), "box/a.md", "a");
+    put(path.join(memoryRoot, slug), "box/.env", "TOKEN=x");
+    const r = await send("DELETE", `/api/space-files/file?path=${q(`${slug}/box`)}`);
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ error: { details: { reason: "has_hidden" } } });
+    expect(existsSync(path.join(memoryRoot, slug, "box", ".env"))).toBe(true);
+  });
+
+  it("signed out is 401, a plain member 403, another space 404", async () => {
+    put(path.join(memoryRoot, slug), "keep.md", "keep\n");
+    const body = { path: `${slug}/keep.md`, text: "x", version: sha("keep\n") };
+    const del = `/api/space-files/file?path=${q(`${slug}/keep.md`)}`;
+    expect((await send("PUT", "/api/space-files/file", body, { cookie: "" })).statusCode).toBe(401);
+    expect((await send("DELETE", del, undefined, { cookie: "" })).statusCode).toBe(401);
+    await addMember({ spaceId: space, userId, role: "member" });
+    try {
+      expect((await send("PUT", "/api/space-files/file", body)).statusCode).toBe(403);
+      expect((await send("DELETE", del)).statusCode).toBe(403);
+      // A member still reads.
+      expect((await get(`/api/space-files/file?path=${q(`${slug}/keep.md`)}`)).statusCode).toBe(200);
+    } finally {
+      await addMember({ spaceId: space, userId, role: "owner" });
+    }
+    expect((await send("PUT", "/api/space-files/file", body, { space: other })).statusCode).toBe(404);
+    expect((await send("DELETE", del, undefined, { space: other })).statusCode).toBe(404);
+    expect(readFileSync(path.join(memoryRoot, slug, "keep.md"), "utf8")).toBe("keep\n");
   });
 
   it("another space sees only its own roots; this space's handle is 404 there", async () => {

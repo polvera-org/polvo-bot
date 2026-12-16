@@ -241,7 +241,7 @@ export function DeleteRow({ kind }: { kind: Kind }) {
             icon={<Icon icon={TrashIcon} />}
             tone="danger"
             label="Delete this space…"
-            description={`Hard deletes ${space.name}: its chats, agents, automations, pages, files and keys.`}
+            description={`Hard deletes ${space.name}: its chats, agents, automations, files and keys.`}
             onClick={() => setOpen(true)}
           />
         ) : (

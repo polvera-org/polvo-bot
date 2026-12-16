@@ -57,8 +57,8 @@ describe("phone navigation drawer", () => {
         "chats",
         "review",
         "automations",
-        "pages",
         "folders",
+        "github",
         "settings",
       ]),
     );
@@ -92,8 +92,8 @@ describe("phone navigation drawer", () => {
     await waitFor(() => expect(dialog()).toBeNull());
     expect(path(router)).toBe("/review");
     await u.click(await menu());
-    await u.click(within(await strip()).getByRole("link", { name: "Pages" }));
-    await waitFor(() => expect(path(router)).toBe("/pages"));
+    await u.click(within(await strip()).getByRole("link", { name: "Automations" }));
+    await waitFor(() => expect(path(router)).toBe("/automations"));
     await waitFor(() => expect(dialog()).toBeNull());
   });
 
@@ -109,10 +109,10 @@ describe("phone navigation drawer", () => {
     expect(path(router)).toBe("/review");
     expect(window.history.length).toBeGreaterThanOrEqual(before);
 
-    // Open, go to Pages (replace), back: Review, not an open drawer.
+    // Open, go to Automations (replace), back: Review, not an open drawer.
     await u.click(await menu());
-    await u.click(within(await strip()).getByRole("link", { name: "Pages" }));
-    await waitFor(() => expect(path(router)).toBe("/pages"));
+    await u.click(within(await strip()).getByRole("link", { name: "Automations" }));
+    await waitFor(() => expect(path(router)).toBe("/automations"));
     await act(() => router.navigate(-1));
     await waitFor(() => expect(path(router)).toBe("/review"));
     expect(dialog()).toBeNull();

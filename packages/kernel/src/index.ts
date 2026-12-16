@@ -22,6 +22,7 @@ export * from "./points/ui.js";
 export * from "./points/secrets.js";
 export * from "./points/voice.js";
 export * from "./points/evals.js";
+export * from "./points/static-folders.js";
 export { manifestSchema, pluginUsesSchema, SEMVER_RE } from "./manifest.js";
 export { createKernel, validateManifest } from "./runtime/kernel.js";
 export { createServices } from "./runtime/services.js";

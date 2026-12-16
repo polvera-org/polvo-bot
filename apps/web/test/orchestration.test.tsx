@@ -34,12 +34,16 @@ describe("the chat list: chats grouped per agent", () => {
     expect(within(group).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
   });
 
-  it("the agent's row opens its main chat", async () => {
+  it("the agent's row opens its last chat, and links to its page", async () => {
     const u = user();
     const { router } = renderApp("/", polvera);
     const list = await roster();
-    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
-    expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
+    const link = await within(list).findByRole("link", { name: /^Zine Editor/ });
+    expect(link).toHaveAttribute("href", `/agents/${AGENT.polZine}`);
+    await u.click(link);
+    // The newest chat the owner wrote in, not the main chat: "Cover ideas for issue 3", 40
+    // minutes ago.
+    expect(router.state.location.pathname).toBe(`/chat/${CHAT.zineCover}`);
   });
 
   it("shows how many runs are going, and how many wait", async () => {
@@ -169,7 +173,9 @@ describe("a lead's chat and its children", () => {
 });
 
 describe("the review queue", () => {
-  const entries = () => screen.getAllByTestId("review-entry");
+  // What waits on the owner: an open pull request is listed apart, under way (#499).
+  const entries = () =>
+    screen.getAllByTestId("review-entry").filter((e) => !e.closest(".review-underway"));
   const entryOf = (t: string) => entries().find((e) => e.textContent?.includes(t));
   const kindsOf = (list: HTMLElement[]) => list.map((e) => e.dataset.kind);
 
@@ -177,9 +183,7 @@ describe("the review queue", () => {
     renderApp("/review", polvera);
     await screen.findByRole("heading", { level: 1, name: "Review" });
     const list = await screen.findAllByTestId("review-entry");
-    expect(new Set(kindsOf(list))).toEqual(
-      new Set(["approval", "merge", "proposal", "pr_tick"]),
-    );
+    expect(new Set(kindsOf(list))).toEqual(new Set(["approval", "merge", "pr_tick"]));
     // What holds a run or an automation step comes first, and says so.
     const blocking = list.filter((e) => within(e).queryByTestId("review-blocking"));
     expect(blocking.length).toBeGreaterThanOrEqual(2);
@@ -193,17 +197,14 @@ describe("the review queue", () => {
     expect(entryOf("Merge Add a link check to the book build")).toHaveTextContent(
       "Changes the scripts in package.json",
     );
-    // A pull request proposal: its card's own buttons, and a way to the stack where it shows.
-    const proposal = entryOf("Pull request: Chapter 4: proofreading, glossary and image paths")!;
-    expect(proposal.dataset.kind).toBe("proposal");
-    expect(await within(proposal).findByRole("button", { name: "Approve" })).toBeInTheDocument();
-    expect(within(proposal).getByRole("link", { name: /Open the lead's chat/ })).toHaveAttribute(
-      "href",
-      `/chat/${CHAT.leadSprint}`,
+    // Every entry waits on the owner, but an open pull request: it waits for its merge on
+    // GitHub, under way (#499).
+    const below = within(screen.getByRole("region", { name: "Under way" })).getAllByTestId(
+      "review-entry",
     );
-
-    // Every entry waits on the owner, the proposals too.
-    const count = list.length;
+    expect(kindsOf(below)).toEqual(["pr_tick"]);
+    expect(below[0]).toHaveTextContent("Waiting for a merge");
+    const count = list.length - below.length;
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${count} wait on you`);
     const dock = screen.getByRole("navigation", { name: "Main" });
     await waitFor(() =>
@@ -267,8 +268,8 @@ describe("the review queue", () => {
   it("one by one: one entry at a time, Next and the arrow keys step, a decision moves on", async () => {
     const u = user();
     const { router } = renderApp("/review", polvera);
-    const all = await screen.findAllByTestId("review-entry");
-    const total = all.length;
+    await screen.findAllByTestId("review-entry");
+    const total = entries().length;
     await u.click(screen.getByRole("radio", { name: "One by one" }));
     await waitFor(() => expect(entries()).toHaveLength(1));
     const where = () => screen.getByText(/^\d+ of \d+$/);

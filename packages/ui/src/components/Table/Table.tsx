@@ -7,7 +7,17 @@ import {
   type ThHTMLAttributes,
 } from "react";
 
-export type TableProps = TableHTMLAttributes<HTMLTableElement>;
+export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
+  /**
+   * How the table behaves when it does not fit. `"stack"` (default): under 640px each row
+   * becomes a block and every cell shows its `label` before the value. `"scroll"`: the table
+   * stays a table at every width and scrolls sideways inside its themed scroller, for tables
+   * whose columns have no single label (Markdown, wide data).
+   */
+  layout?: TableLayout;
+}
+
+export type TableLayout = "stack" | "scroll";
 export type TableHeadProps = HTMLAttributes<HTMLTableSectionElement>;
 export type TableBodyProps = HTMLAttributes<HTMLTableSectionElement>;
 export type TableHeaderCellProps = ThHTMLAttributes<HTMLTableCellElement>;
@@ -29,12 +39,26 @@ export interface TableEmptyProps extends HTMLAttributes<HTMLTableRowElement> {
 
 /** Semantic table wrapped in a themed `.polvo-scroll` container. */
 export const Table = forwardRef<HTMLTableElement, TableProps>(function Table(
-  { className, ...rest },
+  { className, layout = "stack", ...rest },
   ref,
 ) {
   return (
-    <div className="polvo-table__scroll polvo-scroll">
-      <table {...rest} ref={ref} className={["polvo-table", className].filter(Boolean).join(" ")} />
+    <div
+      className={[
+        "polvo-table__scroll",
+        "polvo-scroll",
+        layout === "scroll" && "polvo-table__scroll--scroll",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <table
+        {...rest}
+        ref={ref}
+        className={["polvo-table", layout === "scroll" && "polvo-table--scroll", className]
+          .filter(Boolean)
+          .join(" ")}
+      />
     </div>
   );
 });

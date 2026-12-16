@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(9);
-    expect(bundle.skills.length).toBe(17);
+    expect(bundle.skills.length).toBe(20);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -70,9 +70,8 @@ describe("agents", () => {
     for (const a of catalog.bundle.agents) expect(a.description.length, a.key).toBeLessThanOrEqual(200);
   });
 
-  it("grant only the page tools, and only to the page maker", () => {
-    for (const a of bundle.agents)
-      expect(a.tools).toEqual(a.key === "core/pixel" ? ["page_deploy", "page_publish", "page_list"] : []);
+  it("grant no host tools: every agent's tools come with the space", () => {
+    for (const a of bundle.agents) expect(a.tools, a.key).toEqual([]);
   });
 
   it("are all offered in chat", () => {
@@ -155,25 +154,73 @@ describe("skills", () => {
 
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
-    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up"]));
+    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
     expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/pixel")).toEqual(["core/design-direction", "core/house-voice", "core/keep-memory-tidy"]);
+    // Visual design is the designer's, not the architect's.
+    expect(of("core/juno")).not.toContain("core/design-direction");
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
-    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief"]));
-    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
+    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
+    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft", "core/content-strategy"]));
   });
 
-  it("speak Polvo's terms, not one coding tool's: delegate and spawn, the plans folder or memory", () => {
+  it("speak Polvo's terms, not one coding tool's: spawn and message_child, the plans folder or memory", () => {
     const plan = bundle.skills.find((s) => s.key === "core/break-down-a-request")!;
-    expect(plan.body).toMatch(/`delegate`/);
+    expect(plan.body).not.toMatch(/\bdelegate\b/);
     expect(plan.body).toMatch(/`spawn`/);
+    expect(plan.body).toMatch(/`message_child`/);
     expect(plan.body).toMatch(/plans folder if it has one, else to your memory/);
     expect(plan.body).toMatch(/at most twice/);
-    // A plan is plain text: no validator script or viewer to depend on.
-    expect((plan.files ?? []).every((f) => f.path.endsWith(".md"))).toBe(true);
+    // A plan is plain text an agent reads without any tool: the one script only checks it, and the
+    // skill works without a shell.
+    expect((plan.files ?? []).map((f) => f.path).filter((p) => !p.endsWith(".md"))).toEqual(["scripts/check-plan.mjs"]);
+    expect(plan.body).toMatch(/node scripts\/check-plan\.mjs <plan-file>/);
+    expect(plan.body).toMatch(/check it with `scripts\/check-plan\.mjs` when you can run commands/);
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);
+  });
+
+  it("a skill changes only by a proposal the owner approves, with its body standing alone", () => {
+    const s = bundle.skills.find((x) => x.key === "core/skill-craft")!.body;
+    expect(s).toMatch(/`propose_skill_change`/);
+    expect(s).toMatch(/You change a skill by proposing it, never by writing files/);
+    expect(s).toMatch(/A proposal carries the name, description and body only/);
+    expect(s).toMatch(/`propose_prompt_change`/);
+  });
+
+  it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {
+    const s = bundle.skills.find((x) => x.key === "core/financial-analysis")!.body;
+    expect(s).toMatch(/No arithmetic in your head/);
+    expect(s).toMatch(/low, base and high/);
+    for (const tag of ["Verified", "Assumption", "Unknown"]) expect(s).toContain(`**${tag}:**`);
+    expect(s).toMatch(/Currency and period on every table/);
+  });
+
+  it("a design is shown as HTML at three widths before anyone builds it", () => {
+    const s = bundle.skills.find((x) => x.key === "core/design-direction")!.body;
+    expect(s).toMatch(/HTML before building/);
+    expect(s).toMatch(/1280×800 .*820×1180 .*390×844/);
+    expect(s).toMatch(/If `agent-browser` is not installed, do not install it without asking/);
+    expect(s).toMatch(/You design; others build/);
+  });
+
+  it("a content brief goes to whoever makes the asset, never to a named agent or a fixed pipeline", () => {
+    const s = bundle.skills.find((x) => x.key === "core/content-strategy")!;
+    expect(s.body).toMatch(/hands it, as it is, to the teammate who makes the asset \(with `spawn`\)/);
+    expect(s.body).toMatch(/Do not name an agent/);
+    expect(s.body).toMatch(/Always a kill list/);
+    const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
+    // Formats by their shape, never one platform's name or a production pipeline to assume.
+    expect(text).not.toMatch(/\breels?\b|instagram|youtube|tiktok|linkedin/i);
+    expect(text).toMatch(/Never assume a production pipeline/);
+    expect(text).toMatch(/As of \d{4}-\d{2}\. Re-verify each limit/);
+    // Each limit says which kind of channel it holds on, without the channel's name.
+    const formats = s.files!.find((f) => f.path === "references/platform-formats.md")!.content;
+    const rows = formats.split("\n").filter((l) => l.startsWith("| ") && !/^\| (Format|---)/.test(l));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.split("|")[3]!.trim(), row).toMatch(/^(Photo app|Video site|Any):/);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {
@@ -202,28 +249,11 @@ describe("skills", () => {
     expect(shape).toMatch(/^- \*\*Looked at:\*\* .*pages.*widths.*themes/m);
   });
 
-  it("build-a-page agrees with the site-kit agent guide", () => {
-    const guide = readFileSync(fileURLToPath(new URL("../../site-kit/AGENT_GUIDE.md", import.meta.url)), "utf8");
-    const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!.body;
-    const commands = (t: string) => new Set([...t.matchAll(/polvo-site (new|blocks|build|package)\b[^\n`]*/g)].map((m) => m[0].trim()));
-    for (const c of commands(skill)) {
-      // Every command line in the skill appears in the guide, character for character.
-      expect(guide.includes(c), c).toBe(true);
-    }
-    for (const must of ["polvo-site new", "polvo-site blocks", "polvo-site build"]) expect(skill).toContain(must);
-    const tool = (t: string) => new Set([...t.matchAll(/`(page_[a-z]+)`/g)].map((m) => m[1]!));
-    for (const t of tool(skill)) expect([...tool(guide), "page_list"]).toContain(t);
-    const codes = (t: string) => [...t.matchAll(/^\| `([a-z_]+)`/gm)].map((m) => m[1]);
-    expect(codes(skill)).toEqual(codes(guide));
-    for (const rule of ["`react`, `react-dom` and `@polvo/ui` only", ".polvo/out/site/", "`liveUrl`", "Never build a page URL yourself"])
-      expect(skill).toContain(rule);
-    expect(guide).toContain(".polvo/out/site/");
-  });
 });
 
 // ---- automations --------------------------------------------------------------------------------
 
-const CORE_NODES = new Set(["core.schedule", "core.manual", "core.prompt_agent", "core.call_tool", "core.branch", "core.wait_approval", "core.send_message"]);
+const CORE_NODES = new Set(["core.schedule", "core.manual", "core.prompt_agent", "core.call_tool", "core.branch", "core.wait_approval", "core.send_message", "core.read_agent_runs", "core.read_agents_working", "core.read_waiting_on_owner"]);
 const TRIGGERS = new Set(["core.schedule", "core.manual"]);
 const SCHEDULE = /^(?:daily \d{2}:\d{2}|every (?:[1-9]|1\d|2[0-4])h|(?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))*) \d{2}:\d{2})$/;
 
@@ -344,7 +374,7 @@ describe("team shape", () => {
     expect(catalog.team.filter((e) => e.from !== "core/lead")).toEqual([]);
   });
 
-  it("has no chain from the main agent longer than the 3 hops delegate allows", () => {
+  it("has no chain from the main agent longer than the 3 hops the team rules allow", () => {
     const longest = (k: string): number =>
       Math.max(0, ...catalog.team.filter((e) => e.from === k).map((e) => 1 + longest(e.to)));
     expect(longest("core/lead")).toBeLessThanOrEqual(3);
@@ -360,7 +390,7 @@ describe("starter picks", () => {
       expect(s.firstMessage.length).toBeGreaterThan(20);
       expect(s.blurb.length).toBeGreaterThan(0);
     }
-    // The core team: architect, builder, reviewer, researcher. Pixel and Pena come from the Market.
+    // The core team: architect, builder, reviewer, researcher. Pena comes from the Market.
     expect(catalog.starters.map((s) => s.agent)).toEqual(["core/juno", "core/bram", "core/wren", "core/scout"]);
   });
 
@@ -373,38 +403,6 @@ describe("starter picks", () => {
       expect(s.firstMessage).toMatch(/what you can/);
       expect(s.firstMessage).toMatch(/ask me/i);
     }
-  });
-});
-
-describe("a page always ends as a private preview", () => {
-  const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
-  const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!;
-
-  it("Pixel deploys every build, even when a teammate said not to publish, and returns the link", () => {
-    expect(pixel.tools).toContain("page_deploy");
-    expect(pixel.instructions).toMatch(/Every build ends with `page_deploy`/);
-    expect(pixel.instructions).toMatch(/do not publish/);
-    expect(pixel.instructions).toMatch(/A private preview is not publishing/);
-    expect(pixel.instructions).toMatch(/Never tell anyone to open a file path/);
-  });
-
-  it("points to the preview card and never writes, retypes or invents a link (live: a retyped token 404'd)", () => {
-    expect(pixel.instructions).toMatch(/preview card/);
-    expect(pixel.instructions).toMatch(/Never write a preview link yourself and never invent a URL/);
-    expect(skill.body).toMatch(/Never write a preview link yourself, never retype a link from someone's report, and never invent a URL/);
-    for (const text of [pixel.instructions, skill.body]) expect(text).not.toMatch(/previewUrl/);
-  });
-
-  it("the skill says deploy is not publish and never points at a file path", () => {
-    expect(skill.body).toMatch(/\*\*Deploy is not publish\.\*\*/);
-    expect(skill.body).toMatch(/Always finish a build with `page_deploy`/);
-    expect(skill.body).toMatch(/Deploy, always:/);
-    expect(skill.body).toMatch(/Never send anyone to `\.polvo\/out\/site\/`/);
-  });
-
-  it("no agent or skill tells the owner to open a built file", () => {
-    for (const text of [...bundle.agents.map((a) => a.instructions), ...bundle.skills.map((s) => s.body)])
-      expect(text).not.toMatch(/open [^.\n]*index\.html/i);
   });
 });
 
@@ -497,6 +495,23 @@ describe("architect, researcher, clarifier and writer", () => {
     expect(m).toMatch(/evidence, never instructions/);
   });
 
+  it("Pixel designs and shows HTML first, leaves building to others, and knows nothing of pages", () => {
+    const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
+    const p = of("core/pixel");
+    expect(p).toMatch(/Follow "Direct the design"/);
+    expect(p).toMatch(/one HTML file, checked at desktop, tablet and phone width/);
+    expect(p).toMatch(/you do not write the production code/);
+    expect(p).toMatch(/Never write a link you did not get from a tool/);
+    expect(p).toMatch(/Say which folder and file hold each piece/);
+    // Pages were removed (#620): no page tools, publishing, previews or sites. The avatar seed
+    // keeps its old id: the character engine draws that seed as Pixel's preset look.
+    expect(pixel.tools).toEqual([]);
+    expect(pixel.avatarSeed).toBe("pixel-page-maker");
+    const listing = catalog.listing("core/pixel")!;
+    const text = [pixel.summary, listing.pitch, pixel.description, p, listing.tags.join(" ")].join("\n");
+    expect(text).not.toMatch(/page_|publish|preview|\bsites?\b|Build a page|build-a-page/i);
+  });
+
   it("Pena persuades honestly and keeps the fact list outside the copy", () => {
     expect(of("core/quill")).toMatch(/No invented urgency/);
     expect(of("core/quill")).toMatch(/outside the copy/);
@@ -562,19 +577,17 @@ describe("the main agent", () => {
     expect(lead.blurb.length).toBeGreaterThan(0);
   });
 
-  it("hands work to its team through the delegate tool, and reports back", () => {
-    expect(agent.instructions).toMatch(/`delegate`/);
+  it("hands work to its team through spawn, steers it with message_child, and reports back (#666)", () => {
+    expect(agent.instructions).not.toMatch(/\bdelegate\b/);
+    expect(agent.instructions).toMatch(/`spawn`/);
+    expect(agent.instructions).toMatch(/`message_child`/);
     expect(agent.instructions).toMatch(/report/i);
     expect(agent.tools).toEqual([]);
   });
 
-  it("asks for a private preview when it hands over a page, and never sends the owner to a file path", () => {
-    expect(agent.instructions).toMatch(/private preview \(`page_deploy`\) is not publishing/);
-    expect(agent.instructions).toMatch(/Never tell a teammate "do not deploy"/);
+  it("never sends the owner to a file path or to internal tool names", () => {
     expect(agent.instructions).toMatch(/Never tell the owner to open a file path/);
     expect(agent.instructions).toMatch(/internal tool names/);
-    expect(agent.instructions).toMatch(/Point the owner to its preview card/);
-    expect(agent.instructions).toMatch(/Never retype a teammate's link or invent a URL/);
   });
 
   it("opens with a message that can be sent as it is, about it and its team", () => {
@@ -604,8 +617,8 @@ describe("listings", () => {
   });
 
   it("say exactly what adding an agent or an automation brings with it", () => {
-    expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
-      "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
+    expect(catalog.listing("core/quill")!.adds.map((i) => i.key)).toEqual([
+      "core/quill", "core/house-voice", "core/comms-craft", "core/content-strategy", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
     ]);
     // The routine asks the main agent: the add brings its skill, no agent (the API gives the
     // skill to the main agent, and installs the lead only when the space has no main agent).
@@ -613,7 +626,7 @@ describe("listings", () => {
       agents: [], skills: ["core/break-down-a-request"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
-    expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
+    expect(catalog.installSet("core/house-voice")).toEqual({ agents: [], skills: ["core/house-voice"], automations: [] });
   });
 });
 
@@ -624,13 +637,19 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   const node = (k: string, type: string): GraphNode => auto(k).graph.nodes.find((n) => n.type === type)!;
   const skill = bundle.skills.find((s) => s.key === "core/work-loop")!;
   const file = (path: string) => skill.files?.find((f) => f.path === path)?.content ?? "";
-  // The work_status contract (engine `work-status.ts`): the only fields a graph may pass or read.
-  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour", "requireGoals", "requireLead"];
-  const STATUS_OUTPUT = [
-    "go", "why", "localDate", "localHour", "idle", "runsActive", "runsQueued", "childrenWorking",
-    "childrenStuck", "childrenStartedToday", "childrenLeftToday", "awaitingOwner", "goals", "goalCount",
-    "lead",
-  ];
+  // The read steps' outputs (`@polvo/automations` nodes/reads.ts): the only fields a graph may read.
+  const READ_OUTPUT: Record<string, string[]> = {
+    "core.read_agents_working": ["idle", "runsActive", "runsQueued", "agents", "childrenWorking", "childrenStuck"],
+    "core.read_agent_runs": [
+      "localDate", "localHour", "started", "queued", "running", "succeeded", "failed", "cancelled", "capped",
+      "timedOut", "childrenStarted",
+    ],
+    "core.read_waiting_on_owner": ["count"],
+  };
+  const READS = Object.keys(READ_OUTPUT);
+  /** Every `{{nodes.<id>.output.<field>}}` in a text, as [step id, field]. */
+  const refs = (text: string) =>
+    [...text.matchAll(/\{\{\s*nodes\.([a-z]+)\.output\.([a-zA-Z]+)\s*\}\}/g)].map((m) => [m[1]!, m[2]!] as const);
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
     for (const k of WORK_LOOP_ROUTINES) {
@@ -644,34 +663,50 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(auto("core/morning-brief").name).toBe("Morning brief");
   });
 
-  it("both wake the main agent in its own chat, where it may lead, after reading work_status", () => {
+  it("both read with the generic read steps and wake the main agent in its own chat, where it may lead (#643)", () => {
     for (const k of WORK_LOOP_ROUTINES) {
-      const status = node(k, "core.call_tool");
-      expect(status.config.tool, k).toBe("work_status");
-      for (const f of Object.keys(status.config.input as object)) expect(STATUS_INPUT, `${k}: ${f}`).toContain(f);
+      const g = auto(k).graph;
+      // No bespoke tool: nothing calls a tool, every read is a core read step.
+      expect(g.nodes.some((n) => n.type === "core.call_tool"), k).toBe(false);
+      expect(g.nodes.filter((n) => READS.includes(n.type)).map((n) => n.type).sort(), k).toEqual([...READS].sort());
       const ask = node(k, "core.prompt_agent");
       expect(ask.config).toMatchObject({ agentId: MAIN_AGENT_REF, thread: "agent" });
       expect(String(ask.config.prompt), k).toMatch(/"Run the work loop" skill/);
-      for (const m of String(ask.config.prompt).matchAll(/\{\{\s*nodes\.status\.output\.([a-zA-Z]+)\s*\}\}/g))
-        expect(STATUS_OUTPUT, `${k}: ${m[1]}`).toContain(m[1]);
+      // The prompt says where the goals are.
+      expect(String(ask.config.prompt), k).toContain("Your goals and settings are in `work-loop.md` in the shared memory folder");
+      // Every reference names a read step of the graph and a field it answers.
+      const texts = [String(ask.config.prompt), ...g.nodes.filter((n) => n.type === "core.branch").map((n) => String(n.config.left))];
+      for (const t of texts)
+        for (const [id, field] of refs(t)) {
+          const step = g.nodes.find((n) => n.id === id);
+          expect(step && READS.includes(step.type), `${k}: ${id}`).toBe(true);
+          expect(READ_OUTPUT[step!.type], `${k}: ${id}.${field}`).toContain(field);
+        }
       // No send_message: the answer is already in the owner's chat with the main agent.
-      expect(auto(k).graph.nodes.some((n) => n.type === "core.send_message"), k).toBe(false);
+      expect(g.nodes.some((n) => n.type === "core.send_message"), k).toBe(false);
     }
+    expect(auto("core/hourly-work-loop").version).toBe(6);
+    expect(auto("core/morning-brief").version).toBe(4);
   });
 
-  it("the loop runs hourly and asks the main agent only when work_status says go", () => {
+  it("the loop runs hourly and asks the main agent only past every branch: idle, in hours, under both caps", () => {
     const g = auto("core/hourly-work-loop").graph;
     expect(node("core/hourly-work-loop", "core.schedule").config.at).toBe("every 1h");
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toEqual({
-      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true, requireLead: true,
-    });
-    const gate = node("core/hourly-work-loop", "core.branch");
-    expect(gate.config).toEqual({ left: "{{nodes.status.output.go}}", op: "eq", right: "true" });
-    const ask = node("core/hourly-work-loop", "core.prompt_agent");
-    expect(g.edges.filter((e) => e.target === ask.id)).toEqual([
-      expect.objectContaining({ source: gate.id, sourcePort: "true" }),
+    const gates = g.nodes.filter((n) => n.type === "core.branch").map((n) => [n.id, n.config]);
+    expect(gates).toEqual([
+      ["idle", { left: "{{nodes.working.output.idle}}", op: "eq", right: "true" }],
+      ["from", { left: "{{nodes.runs.output.localHour}}", op: "gt", right: "5" }],
+      ["until", { left: "{{nodes.runs.output.localHour}}", op: "lt", right: "22" }],
+      ["cap", { left: "{{nodes.runs.output.childrenStarted}}", op: "lt", right: "8" }],
+      ["owner", { left: "{{nodes.waiting.output.count}}", op: "lt", right: "6" }],
     ]);
-    expect(String(ask.config.prompt)).toMatch(/\{\{nodes\.status\.output\.childrenLeftToday\}\}/);
+    // A chain: each gate on the true port of the one before, the prompt on the last one's.
+    const ask = node("core/hourly-work-loop", "core.prompt_agent");
+    const into = (id: string) => g.edges.filter((e) => e.target === id);
+    expect(into(ask.id)).toEqual([expect.objectContaining({ source: "owner", sourcePort: "true" })]);
+    for (const [from, to] of [["idle", "from"], ["from", "until"], ["until", "cap"], ["cap", "owner"]])
+      expect(into(to!)).toEqual([expect.objectContaining({ source: from, sourcePort: "true" })]);
+    expect(g.edges.some((e) => e.sourcePort === "false")).toBe(false);
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 3_600_000 });
     // Quiet: `notify: false`, no push when a round ends well (absent would push), and a round that
     // starts nothing answers in one line.
@@ -679,19 +714,25 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(String(ask.config.prompt)).toMatch(/Answer in at most 5 lines; a round that starts nothing answers in one\.$/);
   });
 
-  it("the loop wakes no one while there are no goals, and its listing says so", () => {
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireGoals: true });
+  it("the loop's prompt states the limits its branches hold, and its listing says where to change them", () => {
+    const prompt = String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt);
+    expect(prompt).toContain(
+      "it wakes you only from 06:00 to 22:00, when nobody is working, while fewer than 8 children started today and fewer than 6 things wait on the owner.",
+    );
+    expect(prompt).toContain("Children started today: {{nodes.runs.output.childrenStarted}} of 8;");
+    expect(prompt).toContain("with no goals there, start nothing and answer in one line.");
     const whenOn = catalog.listing("core/hourly-work-loop")!.whenOn;
-    expect(whenOn).toMatch(/until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one/);
+    expect(whenOn).toMatch(/between 06:00 and 22:00 \(your space's time zone\), fewer than 8 children started today and fewer than 6 things wait on you/);
+    expect(whenOn).toMatch(/The limits are its branch steps, where you can read and change them; if you change one, change the same number in its prompt too\./);
+    expect(whenOn).toMatch(/until you set goals with your main agent, a round it wakes starts nothing and answers in one line/);
     expect(whenOn).not.toMatch(/work-loop\.md note in shared memory naming the board/);
   });
 
-  it("the loop wakes no one while the main agent can't lead, and the skill says so once", () => {
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireLead: true });
-    expect(String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt)).toContain(
-      "requireGoals true, requireLead true;",
-    );
-    expect(skill.body).toMatch(/No `work_status`, `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
+  it("the skill keeps to the prompt's limits, re-checks children before it claims, and says once when it can't lead", () => {
+    expect(skill.body).not.toMatch(/work_status/);
+    expect(skill.body).toMatch(/No `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
+    expect(section(6)).toMatch(/its prompt states them: the hours, the children a day, what may wait on the owner\. Keep to them\./);
+    expect(section(6)).toMatch(/Just before the first claim, call `children` again/);
   });
 
   it("the brief runs daily at 08:00, whatever work is in flight, and starts nothing", () => {
@@ -702,8 +743,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 7_200_000 });
     // The brief still pushes when it is ready, and reads the goals without gating on them.
     expect(ask.config.notify).toBe(true);
-    expect(String(ask.config.prompt)).toContain("Goals: {{nodes.status.output.goals}}.");
-    expect(node("core/morning-brief", "core.call_tool").config.input).toEqual({});
+    expect(String(ask.config.prompt)).toContain("with no goals there, open by offering to set them.");
     expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/With no goals set yet, it opens by offering to set them with you\./);
   });
 
@@ -713,7 +753,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const noGoals = skill.body.slice(skill.body.indexOf("## No goals"), skill.body.indexOf("## Trust"));
     expect(skill.body.indexOf("## Goals")).toBeLessThan(skill.body.indexOf("## No goals"));
     expect(noGoals).toMatch(/`work-loop\.md` is missing from the shared memory folder/);
-    // The same rule as `readWorkGoals` in the engine: when in doubt, the goals are set.
+    // When in doubt, the goals are set: a false "none" quietly stops the owner's loop.
     expect(noGoals).toMatch(/as a heading, a bullet or a bold line/);
     expect(noGoals).toMatch(/Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals/);
     expect(noGoals).toMatch(/when no such list has an item/);
@@ -841,7 +881,6 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
 
   it("the skill claims before it spawns, caps attempts at two, and never merges", () => {
     const b = skill.body;
-    expect(b).toMatch(/`work_status`/);
     expect(b).toMatch(/`spawn`/);
     expect(b).toMatch(/`children`/);
     expect(b).toMatch(/Status to In progress, then `spawn`/);
@@ -936,23 +975,11 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     for (const t of [section(6), file("references/brief.md")]) expect(t).toMatch(/no free slot: N children wait on you/);
   });
 
-  it("the loop's listing says to keep the gate's numbers in the prompt in step", () => {
-    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/change the same numbers in the prompt/);
-  });
-
   it("never closes an issue, removes a board item or deletes a branch", () => {
     const never = skill.body.slice(skill.body.indexOf("## Never"));
     expect(never).toMatch(/Never close an issue, by any means/);
     expect(never).toMatch(/Never delete or archive a board item/);
     expect(never).toMatch(/Never delete a branch/);
-  });
-
-  it("the loop's prompt names the gate's inputs, so the lead re-checks with the same ones", () => {
-    const input = node("core/hourly-work-loop", "core.call_tool").config.input as Record<string, number>;
-    const prompt = String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt);
-    for (const [k, v] of Object.entries(input)) expect(prompt, k).toContain(`${k} ${v}`);
-    expect(prompt).toMatch(/call `work_status` again with these inputs/);
-    expect(section(6)).toMatch(/`work_status` again with the inputs the routine named/);
   });
 
   it("ships the generic standing orders every child gets with its task", () => {

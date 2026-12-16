@@ -38,11 +38,6 @@ repository is still good manners.
 The licence covers Polvo's code. It does not cover your chats, your agents' instructions, your
 skills, or the work your agents do in your own repositories. Those are yours.
 
-One case is not settled yet, and we say so instead of guessing: a page built with
-`polvo-site build` includes code from this repository (blocks and styles from `@polvo/ui`) and the
-two fonts below. The project has not yet decided whether to add a licence exception for built
-pages. Until it does, read the AGPL as applying to the kit code inside a built page.
-
 ## Contributions
 
 Contributors keep the copyright in their work and sign the contributor licence agreement in
@@ -91,7 +86,7 @@ pnpm licenses list --prod   # without development tools
 | leaflet | BSD-2-Clause |
 | @elevenlabs/client (the call screen's connection to ElevenLabs; added 2026-11-27) | MIT |
 | @fontsource-variable/figtree, @fontsource/dm-mono | OFL-1.1 |
-| vite (also used by the site kit to build pages) | MIT |
+| vite | MIT |
 
 ### Development tools
 

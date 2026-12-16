@@ -5,10 +5,10 @@ import { skillTitle } from "../../lib/skills";
 /**
  * What an agent is doing, in the owner's words.
  *
- * A program reports its own tools by their internal names ("Bash polvo-site build", "Skill
- * build-a-page", "Write site/src/pages/Home.tsx"). The owner reads "Building the site", "Using its
- * skill: Build a page", "Writing Home.tsx". The exact name and what was asked for stay one tap
- * away, in the step's details.
+ * A program reports its own tools by their internal names ("Bash pnpm test", "Skill
+ * house-voice", "Write site/src/pages/Home.tsx"). The owner reads "Running the tests", "Using its
+ * skill: Write in the house voice", "Writing Home.tsx". The exact name and what was asked for stay
+ * one tap away, in the step's details.
  *
  * The server says what kind of work a call is (`kind`), whatever the program names its tools
  * ("Bash", "Terminal", "shell"). A run stored before kinds has none: its words come from the name,
@@ -102,10 +102,6 @@ function skillOfPath(path: string): string | null {
 
 /** Commands an agent runs often, by what they are for. First match wins. */
 const COMMANDS: readonly (readonly [RegExp, string])[] = [
-  [/\bpolvo-site\s+build\b/, "Building the site"],
-  [/\bpolvo-site\s+new\b/, "Starting the site"],
-  [/\bpolvo-site\s+blocks\b/, "Looking at what a page can be built from"],
-  [/\bpolvo-site\b/, "Working on the site"],
   [/\b(vitest|jest|pytest|(npm|pnpm|yarn|bun)\s+(run\s+)?test)\b/, "Running the tests"],
   [/\b(npm|pnpm|yarn|bun)\s+(run\s+)?build\b/, "Building it"],
   [/\b(npm|pnpm|yarn|bun)\s+(install|add|i)\b/, "Installing what it needs"],
@@ -126,14 +122,7 @@ function commandWords(input: Record<string, unknown>): string {
   return described ? tidy(described) : "Running a command";
 }
 
-/** What polvo's own tools are doing. Others carry a title from the server. */
-const APP_TOOLS: Readonly<Record<string, string>> = {
-  page_deploy: "Deploying the page",
-  page_publish: "Asking to put the page live",
-  page_list: "Looking at your pages",
-};
-
-/** "page_deploy" → "Page deploy": the last resort for a tool nobody described. */
+/** "work_status" → "Work status": the last resort for a tool nobody described. */
 const fromName = (name: string): string => {
   const words = name
     .replace(/^mcp__[^_]+__/, "")
@@ -148,7 +137,8 @@ const fromName = (name: string): string => {
  */
 const isRaw = (step: RawStep): boolean => {
   const s = step.summary.trim();
-  return s === "" || s === step.name || s.startsWith(`${step.name} `);
+  const bare = step.name.replace(/^mcp__[^_]+__/, "");
+  return s === "" || s === step.name || s === bare || s.startsWith(`${step.name} `);
 };
 
 const pathOf = (input: Record<string, unknown>): string =>
@@ -182,10 +172,8 @@ const fetchWords = (url: string): string => (url ? `Reading ${hostOf(url)}` : "R
 const webSearchWords = (query: string): string =>
   query ? `Searching the web for “${clip(query, 40)}”` : "Searching the web";
 
-/** polvo's own tools and MCP tools: polvo's words, the tool's title, else its name. */
+/** polvo's own tools and MCP tools: the tool's title, else its name. */
 function appWords(step: RawStep): string {
-  const known = APP_TOOLS[step.name.replace(/^mcp__[^_]+__/, "")];
-  if (known) return known;
   return isRaw(step) ? fromName(step.name) : step.summary;
 }
 

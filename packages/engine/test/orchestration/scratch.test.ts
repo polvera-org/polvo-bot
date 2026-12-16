@@ -303,6 +303,28 @@ describe.skipIf(!reachable)("scratch children", () => {
     expect(r.ok).toBe(true);
     expect((await childRow(t, child.id))!.state).toBe("stopped");
   });
+
+  // #650: a scratch child has no branch, so the lead is not told its work is on one.
+  it("the owner's stop with discard tells the lead it was dropped, naming no branch", async () => {
+    const { lead, a } = await scratchTeam();
+    const hang = hangScript();
+    t.script(a, hang.script);
+    t.script(lead, [spawnStep({ agent: a.name, task: "Forever", title: "dropped" }), ...reply()]);
+    const sent = await t.ask(lead);
+    await t.engine.runs.wait(t.space, sent.runId, { timeoutMs: 15_000 });
+    const child = await t.childOf(sent.threadId, "dropped");
+    await hang.playing;
+    await settledAs(child.id, "running");
+    t.script(lead, reply());
+    await t.orch.stop(t.space, child.id, { discard: true, by: { userId: t.ownerId } });
+    let note = "";
+    await until(async () => {
+      note = (await t.messages(sent.threadId)).map((m) => m.text).find((x) => x?.includes("The owner stopped dropped")) ?? "";
+      return note !== "";
+    }, "the lead's note");
+    expect(note).toContain("The owner stopped dropped and dropped it.");
+    expect(note).not.toMatch(/branch/i);
+  });
 });
 
 describe.skipIf(!reachable)("scratch children after a restart", () => {

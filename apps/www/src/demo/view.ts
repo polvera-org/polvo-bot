@@ -23,8 +23,8 @@ export interface DemoView {
   plan: boolean;
   handoffs: boolean;
   scout: HelperState;
-  pixel: HelperState;
-  /** Pixel's helper: asked for the page's words once Mila is back. */
+  bram: HelperState;
+  /** Ayan's helper: asked for the page's words once Mila is back. */
   quill: HelperState;
   approval: ApprovalState;
   result: boolean;
@@ -43,7 +43,7 @@ export function demoView(step: DemoStepId): DemoView {
         ? "waiting"
         : "none";
   const scout: HelperState = at("scout") ? "done" : at("handoff") ? "working" : "idle";
-  const pixel: HelperState = at("allowed") ? "done" : at("handoff") ? "working" : "idle";
+  const bram: HelperState = at("allowed") ? "done" : at("handoff") ? "working" : "idle";
   const quill: HelperState = at("ask") ? "done" : at("scout") ? "working" : "idle";
 
   let polvo: PolvoExpression = "idle";
@@ -60,7 +60,7 @@ export function demoView(step: DemoStepId): DemoView {
       [polvo, status, tone] = ["working", DEMO.waitingScout, "working"];
       break;
     case "scout":
-      [polvo, status, tone] = ["working", DEMO.waitingPixel, "working"];
+      [polvo, status, tone] = ["working", DEMO.waitingBram, "working"];
       break;
     case "ask":
     case "tap":
@@ -83,7 +83,7 @@ export function demoView(step: DemoStepId): DemoView {
     plan: at("plan"),
     handoffs: at("handoff"),
     scout,
-    pixel,
+    bram,
     quill,
     approval,
     result: at("result"),
@@ -151,7 +151,7 @@ export function officeTiers(
 export function officeView(view: DemoView): OfficeView {
   const helpers = {
     scout: { state: view.scout, words: DEMO.scout },
-    pixel: { state: view.pixel, words: DEMO.pixel },
+    bram: { state: view.bram, words: DEMO.bram },
     quill: { state: view.quill, words: DEMO.quill },
   };
   const lead: OfficeState =

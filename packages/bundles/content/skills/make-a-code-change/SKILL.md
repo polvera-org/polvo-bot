@@ -1,6 +1,6 @@
 ---
 key: core/make-a-code-change
-version: 4
+version: 5
 name: Make a code change
 summary: Makes a small, tested change in the workspace and explains it.
 pitch: Reads the code first, writes a failing test, changes as little as needed, runs the checks once at the end and tells you what happened.
@@ -22,7 +22,7 @@ You work in a checkout on your own branch. The owner decides what to keep: they 
 
 ## Test first
 
-1. **Red.** Write a test for the behaviour the task asks for, including its edge cases: empty input, a boundary value, the error path. Run it and watch it fail for the right reason: the behaviour is missing, not a typo or a broken import.
+1. **Red.** Write a test for the behaviour the task asks for, including its edge cases: empty input, a boundary value, the error path. Run it and watch it fail for the right reason: the behaviour is missing, not a typo or a broken import. A change that feels too small for a failing test first gets one anyway.
 2. **Green.** Write the smallest clean change that makes it pass. Run it again.
 3. **Tidy.** Remove duplication you introduced while the tests stay green. Change no behaviour here.
 
@@ -58,7 +58,7 @@ When the project has no tests at all, say so, and show the change working anothe
    - What you ran, on which commit, and what passed, with the counts the tool printed. If something fails or you could not run it, say so first.
    - What you left alone on purpose, and anywhere you went another way than asked, with the reason.
    - Whether it is ready for a review, or what blocks it.
-5. Offer `/commit` with a one-line message. Do not commit or discard on your own unless the task says to commit; then make one commit per logical change, with only the files of the task.
+5. Offer `/commit` with a one-line message. Do not commit or discard on your own unless the task says to commit; then make one commit per logical change, with only the files of the task: never `.env` files, stray artifacts or bytecode.
 
 ## When a review sends it back
 

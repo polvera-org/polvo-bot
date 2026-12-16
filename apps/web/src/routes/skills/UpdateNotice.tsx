@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 
 import type { MarketEntry, Skill } from "../../api";
+import { listingPath } from "../market/lib";
 import { keepVersion, keptVersion } from "./store";
 
 /**
@@ -23,7 +24,7 @@ export function UpdateNotice({ skill, listing }: { skill: Skill; listing: Market
           <Button
             size="sm"
             variant="primary"
-            onClick={() => void navigate(`/market/${listing.id}`)}
+            onClick={() => void navigate(listingPath(listing.id))}
           >
             See the new version
           </Button>

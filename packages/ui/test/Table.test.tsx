@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vitest";
@@ -85,5 +88,114 @@ describe("Table", () => {
     expect(tableRef.current).toHaveAttribute("data-x", "1");
     expect(rowRef.current).toHaveClass("polvo-table__row", "r");
     expect(rowRef.current).toHaveAttribute("id", "row-1");
+  });
+
+  it("stacks rows into labelled cards on narrow screens by default", () => {
+    const { container } = render(<Sample />);
+    const wrap = container.querySelector(".polvo-table__scroll");
+    expect(wrap).not.toHaveClass("polvo-table__scroll--scroll");
+  });
+
+  it("layout=\"scroll\" keeps the table a table and scrolls it sideways instead", () => {
+    const { container } = render(
+      <Table aria-label="Wide" layout="scroll">
+        <TableHead>
+          <TableRow>
+            <TableHeaderCell>Name</TableHeaderCell>
+            <TableHeaderCell>Long description of the second column</TableHeaderCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          <TableRow>
+            <TableCell>Ada</TableCell>
+            <TableCell>A value far wider than a phone</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>,
+    );
+    const wrap = container.querySelector(".polvo-table__scroll");
+    expect(wrap).toHaveClass("polvo-scroll", "polvo-table__scroll--scroll");
+    expect(screen.getByRole("table", { name: "Wide" })).toHaveClass(
+      "polvo-table",
+      "polvo-table--scroll",
+    );
+    expect(wrap).toContainElement(screen.getByRole("columnheader", { name: "Name" }));
+  });
+});
+
+/*
+ * jsdom lays nothing out, so the rules that keep a wide table readable are read from the
+ * stylesheet: the scroller must be bounded by its container and scroll sideways, and a cell
+ * must wrap at spaces with room for a word (an empty header must not crush it to 1 character).
+ */
+describe("Table styles", () => {
+  const css = readFileSync(join(import.meta.dirname, "../src/components/Table/Table.css"), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+
+  /** The declarations of every rule whose selector list is exactly `selector`. */
+  function rule(selector: string, source = css): string {
+    const out: string[] = [];
+    for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      if (m[1]!.trim().replace(/\s+/g, " ") === selector) out.push(m[2]!);
+    expect(out, `no rule for ${selector}`).not.toHaveLength(0);
+    return out.join("\n");
+  }
+
+  /** The declarations of every rule whose selector list names the class, alone or in a group. */
+  function declsFor(className: string): string {
+    const out: string[] = [];
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1]!.split(",").map((s) => s.trim());
+      if (selectors.some((s) => s.split(/\s+/).includes(className))) out.push(m[2]!);
+    }
+    expect(out, `no rule for ${className}`).not.toHaveLength(0);
+    return out.join("\n");
+  }
+
+  it("bounds the scroller by its container and scrolls it sideways", () => {
+    const scroll = rule(".polvo-table__scroll");
+    expect(scroll).toMatch(/max-width:\s*100%/);
+    expect(scroll).toMatch(/overflow-x:\s*auto/);
+  });
+
+  it("wraps cells at spaces, never mid-word, with room for a word", () => {
+    for (const className of [".polvo-table__cell", ".polvo-table__header-cell"]) {
+      const decls = declsFor(className);
+      expect(decls, className).toMatch(/overflow-wrap:\s*break-word/);
+      expect(decls, className).toMatch(/word-break:\s*normal/);
+      expect(decls, className).toMatch(/min-width:\s*\d+ch/);
+    }
+  });
+
+  it("lets a long unbroken token break rather than widen the page", () => {
+    const long = rule(".polvo-table__cell :where(a, code)");
+    expect(long).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it("aligns wrapped cells to the top in the scroll layout only", () => {
+    const scroll =
+      rule(".polvo-table--scroll .polvo-table__cell, .polvo-table--scroll .polvo-table__header-cell");
+    expect(scroll).toMatch(/vertical-align:\s*top/);
+    // nothing aligns cells outside that layout: the default stacking table keeps its own
+    const plain: string[] = [];
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1]!.split(",").map((s) => s.trim());
+      if (
+        selectors.some(
+          (s) => s.split(/\s+/).includes(".polvo-table__cell") && !s.includes("--scroll"),
+        )
+      )
+        plain.push(m[2]!);
+    }
+    expect(plain.join("\n")).not.toMatch(/vertical-align/);
+  });
+
+  it("keeps the mobile card stacking only for the stacking layout", () => {
+    const narrow = /@media \(max-width: 639px\)\s*\{([\s\S]*)\}\s*$/.exec(css)?.[1] ?? "";
+    expect(narrow).toContain(".polvo-table__row");
+    expect(narrow).toMatch(/\.polvo-table__scroll--scroll [^{}]*\.polvo-table__cell/);
+    expect(narrow).toMatch(/display:\s*table/);
   });
 });

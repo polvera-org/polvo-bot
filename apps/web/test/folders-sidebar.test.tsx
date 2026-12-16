@@ -89,7 +89,13 @@ describe("sidebar layout", () => {
     const user = userEvent.setup();
     expect(screen.getByRole("button", { name: "Refresh folders" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add a folder" }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    const dialog = within(await screen.findByRole("dialog"));
+    // The one "Add a folder" sheet: "A folder I have" is the folder picker, not a typed path.
+    await user.click(dialog.getByRole("radio", { name: "A folder I have" }));
+    expect(dialog.getByText("These are the folders on the computer running polvo.")).toBeInTheDocument();
+    const list = within(await dialog.findByRole("region", { name: "Folders in /home/you" }));
+    expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual(["Documents", "Pictures", "work"]);
+    expect(dialog.queryByLabelText("Paste a path")).toBeNull();
   });
 });
 

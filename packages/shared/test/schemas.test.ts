@@ -32,16 +32,6 @@ import {
   spaceSettingsSchema,
   workspacePatchInput,
   workspaceSchema,
-  LIVE_PROPOSAL_STATES,
-  PROPOSAL_BODY_MAX,
-  PROPOSAL_STATES,
-  PROPOSAL_TITLE_MAX,
-  canMoveProposal,
-  proposalCreateInput,
-  proposalDecisionInput,
-  proposalStackInput,
-  proposalPatchInput,
-  proposalSchema,
   runEgressSchema,
   sessionWorkSchema,
   spaceEgressQuery,
@@ -66,6 +56,15 @@ describe("agents", () => {
   it("patch does not reset omitted fields", () => {
     expect(agentPatchSchema.parse({ name: "x" })).toEqual({ name: "x" });
     expect(() => agentPatchSchema.parse({})).toThrow();
+  });
+
+  it("a compaction target is a whole percent from 1 to 100, or null for the model's default (#644)", () => {
+    expect(agentInputSchema.parse({ name: "Scout" }).compactAtPct).toBeNull();
+    expect(agentInputSchema.parse({ name: "Scout", compactAtPct: 40 }).compactAtPct).toBe(40);
+    expect(agentPatchSchema.parse({ compactAtPct: 1 })).toEqual({ compactAtPct: 1 });
+    expect(agentPatchSchema.parse({ compactAtPct: 100 })).toEqual({ compactAtPct: 100 });
+    expect(agentPatchSchema.parse({ compactAtPct: null })).toEqual({ compactAtPct: null });
+    for (const bad of [0, 101, 40.5, -1, "40"]) expect(() => agentPatchSchema.parse({ compactAtPct: bad }), String(bad)).toThrow();
   });
 
   it("normalises an avatar seed, so Polvo and polvo are one agent", () => {
@@ -366,100 +365,6 @@ describe("orchestration", () => {
     expect(reviewDecisionInput.safeParse({ decision: "send_back" }).success).toBe(false);
     expect(reviewDecisionInput.safeParse({ decision: "send_back", note: "split it" }).success).toBe(true);
     expect(reviewDecisionInput.safeParse({ decision: "approve" }).success).toBe(true);
-  });
-});
-
-describe("pull request proposals", () => {
-  it("keeps the title to one short line and the body under its cap", () => {
-    expect(proposalCreateInput.parse({})).toEqual({ stack: "auto" });
-    expect(proposalCreateInput.parse({ title: "  Fix it  " }).title).toBe("Fix it");
-    expect(proposalCreateInput.safeParse({ title: "a\nb" }).success).toBe(false);
-    expect(
-      proposalCreateInput.safeParse({ title: "x".repeat(PROPOSAL_TITLE_MAX + 1) }).success,
-    ).toBe(false);
-    expect(proposalCreateInput.safeParse({ body: "x".repeat(PROPOSAL_BODY_MAX + 1) }).success).toBe(
-      false,
-    );
-    expect(proposalCreateInput.safeParse({ stack: "sideways" }).success).toBe(false);
-  });
-
-  it("a patch must change something", () => {
-    expect(proposalPatchInput.safeParse({}).success).toBe(false);
-    expect(proposalPatchInput.parse({ refresh: true })).toEqual({ refresh: true });
-    expect(proposalPatchInput.safeParse({ refresh: false }).success).toBe(false);
-  });
-
-  it("decisions are approve, reject or retry; an approval names the commit and text it saw", () => {
-    const seen = { tipSha: "c".repeat(40), textVersion: "0123abcd" };
-    expect(proposalDecisionInput.safeParse({ decision: "approve", ...seen }).success).toBe(true);
-    expect(proposalDecisionInput.safeParse({ decision: "retry", ...seen }).success).toBe(true);
-    expect(proposalDecisionInput.safeParse({ decision: "reject" }).success).toBe(true);
-    expect(proposalDecisionInput.safeParse({ decision: "approve" }).success).toBe(false);
-    expect(proposalDecisionInput.safeParse({ decision: "retry", tipSha: seen.tipSha }).success).toBe(false);
-    expect(
-      proposalDecisionInput.safeParse({ decision: "approve", ...seen, tipSha: "main" }).success,
-    ).toBe(false);
-    expect(proposalDecisionInput.safeParse({ decision: "merge", ...seen }).success).toBe(false);
-    expect(proposalStackInput.safeParse({ items: [] }).success).toBe(false);
-    expect(proposalStackInput.safeParse({ items: [{ id: A, ...seen }] }).success).toBe(true);
-    expect(proposalStackInput.safeParse({ items: [{ id: A, tipSha: seen.tipSha }] }).success).toBe(
-      false,
-    );
-  });
-
-  it("the state machine: closed states go nowhere, live states may update in place", () => {
-    expect(canMoveProposal("proposed", "approved")).toBe(true);
-    expect(canMoveProposal("approved", "publishing")).toBe(true);
-    expect(canMoveProposal("publishing", "open")).toBe(true);
-    expect(canMoveProposal("failed", "approved")).toBe(true);
-    // A retry finds the branch moved: back to proposed, re-pinned.
-    expect(canMoveProposal("failed", "proposed")).toBe(true);
-    expect(canMoveProposal("proposed", "open")).toBe(false);
-    expect(canMoveProposal("publishing", "publishing")).toBe(false);
-    for (const s of ["merged", "closed", "rejected", "withdrawn"] as const) {
-      for (const to of PROPOSAL_STATES) expect(canMoveProposal(s, to)).toBe(false);
-    }
-    for (const s of LIVE_PROPOSAL_STATES) {
-      if (s !== "publishing") expect(canMoveProposal(s, s)).toBe(true);
-    }
-  });
-
-  it("parses a proposal", () => {
-    const p = proposalSchema.parse({
-      id: A,
-      leadThreadId: A,
-      source: { threadId: B, title: "PR 2", agentId: null, agentName: null },
-      childId: null,
-      parentId: null,
-      workspaceId: A,
-      workspaceName: "api",
-      branch: "agent/pr-2",
-      remoteBranch: null,
-      baseKind: "folder",
-      baseBranch: "main",
-      tipSha: "b".repeat(40),
-      baseSha: "a".repeat(40),
-      title: "Fix",
-      body: "",
-      textVersion: "0123abcd",
-      files: 1,
-      lines: 2,
-      reasons: ["ci"],
-      draft: false,
-      state: "proposed",
-      proposedBy: "agent",
-      textBy: "agent",
-      unpushed: false,
-      remoteAhead: false,
-      prUrl: null,
-      prNumber: null,
-      error: null,
-      note: null,
-      createdAt: "2026-11-20T00:00:00.000Z",
-      updatedAt: "2026-11-20T00:00:00.000Z",
-      decidedAt: null,
-    });
-    expect(p.state).toBe("proposed");
   });
 });
 

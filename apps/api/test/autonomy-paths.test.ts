@@ -84,9 +84,9 @@ describe.skipIf(!reachable)("work without asking on every creation path", () => 
   });
 
   it("the owner's kept copy follows the default, audited; the agent it copies keeps its setting", async () => {
-    const { id } = await install("core/pixel");
+    const { id } = await install("core/bram");
     await makeOld(id);
-    const { copyId } = await updateKeepingCopy("core/pixel");
+    const { copyId } = await updateKeepingCopy("core/bram");
     expect(copyId).not.toBeNull();
     expect((await agent(copyId!)).autonomy).toBe(true);
     expect(await audits(copyId!)).toEqual([

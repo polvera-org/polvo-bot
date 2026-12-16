@@ -1,5 +1,5 @@
-// The owner's review queue (orchestration design 12.5, 12.6; one queue, pr-proposals design 2.9;
-// GitHub's entries, github-autofix design 2.6): everything waiting for the owner, and the owner's
+// The owner's review queue (orchestration design 12.5, 12.6; one queue; GitHub's entries,
+// github-autofix design 2.6): everything waiting for the owner, and the owner's
 // decision on a review item. Behind the app's sign-in guard like every /api route, the same as
 // `POST /api/approvals/:id/decision`: `by.userId` is the signed-in person, and only the space's
 // owner decides (`requireSpaceOwner`; a plain member gets 403, review m3). A harness cannot reach
@@ -10,7 +10,6 @@ import {
   approvalSource,
   createReviewQueue,
   githubSource,
-  proposalSource,
   reviewItemSource,
   waitingCount,
 } from "@polvo/engine";
@@ -49,7 +48,6 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     // Read even if a source below fails first, so no promise is left without a handler.
     void items.catch(() => undefined); // ignore: awaited below, where its error is thrown
     void ready.catch(() => undefined); // ignore: awaited below, where its error is thrown
-    const proposals = orch.proposals;
     // What the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6). The
     // plugin off in this space: none.
     const github = ctx.deps.kernel.services.maybe(GitHubControl);
@@ -57,7 +55,6 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
       ctx.deps.changeProposals.queueSource,
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),
-      proposalSource(proposals, ctx.deps.engine.approvals),
       ...(github ? [githubSource((s) => github.queue(s))] : []),
     ]);
     const entries = await queue.list(space);

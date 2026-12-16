@@ -13,6 +13,7 @@ import { isRoot, placeOf, subjectOf } from "../src/layout/places";
 import { readViewport } from "../src/lib/viewport";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { AGENT, SPACE, WORKSPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CHAT } from "../src/mock/fixtures/orchestration";
 import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
@@ -32,10 +33,15 @@ describe("places", () => {
     expect(placeOf("/")).toBe("chats");
     expect(placeOf("/chat/abc")).toBe("chats");
     expect(placeOf("/automations/abc/edit")).toBe("automations");
-    expect(placeOf("/pages/home")).toBe("pages");
+    // Pages were removed (#620): an old link is no place of the app.
+    expect(placeOf("/pages/home")).toBeNull();
     for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
       expect(placeOf(p)).toBe("settings");
-    for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
+    for (const p of ["/team", "/plugins/x", "/plugins/catalog/core/juno"])
+      expect(placeOf(p)).toBe("settings");
+    // GitHub is a place of its own (#625); its plugin page stays in Settings.
+    expect(placeOf("/github")).toBe("github");
+    expect(placeOf("/plugins/github")).toBe("settings");
     expect(placeOf("/nope")).toBeNull();
   });
 
@@ -45,8 +51,8 @@ describe("places", () => {
       "/office",
       "/review",
       "/automations",
-      "/pages",
       "/folders",
+      "/github",
       "/settings",
       "/settings/",
     ])
@@ -94,7 +100,6 @@ describe("shell: the strip of places", () => {
     for (const [label, to, title] of [
       ["Home", "/office", "Home"],
       ["Automations", "/automations", "Automations"],
-      ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],
     ] as const) {
       await user.click(within(await dock()).getByRole("link", { name: label }));
@@ -136,7 +141,7 @@ describe("shell: the strip of places", () => {
       within(nav)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/office", "/", "/review", "/automations", "/pages", "/folders", "/settings"]);
+    ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/github", "/settings"]);
     expect(nav).not.toHaveClass("polvo-dock");
   });
 
@@ -257,21 +262,13 @@ describe("shell: the chat list", () => {
     setActiveSpaceId(SPACE.polvera);
     // Everything but Lesson Writer's question is answered: the queue holds one entry.
     const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
-    // A rejected proposal hands its child back to the queue: a second pass answers that too.
+    // A rejected merge hands its child back to the queue: a second pass answers that too.
     for (let pass = 0; pass < 2; pass++) {
       const queue = (await (await server.fetch("/api/review", { headers })).json()) as {
         entries: { kind: string; sourceId: string; actions: string[]; from: { label: string } }[];
       };
       for (const e of queue.entries) {
         if (e.from.label === "Lesson Writer") continue;
-        // An approval names the commit and text the owner saw.
-        const seen =
-          e.kind === "proposal"
-            ? ((await (await server.fetch(`/api/proposals/${e.sourceId}`, { headers })).json()) as {
-                tipSha: string;
-                textVersion: string;
-              })
-            : null;
         const [to, body] =
           e.kind === "approval"
             ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
@@ -279,19 +276,7 @@ describe("shell: the chat list", () => {
               ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
               : e.kind === "pr_tick"
                 ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
-                : e.kind === "proposal"
-                  ? [
-                      `/proposals/${e.sourceId}/decision`,
-                      // An open pull request's new commits are sent; anything else is rejected.
-                      e.actions.includes("reject")
-                        ? { decision: "reject" }
-                        : {
-                            decision: "approve",
-                            tipSha: seen?.tipSha,
-                            textVersion: seen?.textVersion,
-                          },
-                    ]
-                  : [null, null];
+                : [null, null];
         if (to)
           await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
       }
@@ -309,8 +294,9 @@ describe("shell: the chat list", () => {
     const { router } = renderApp("/", polvera);
     const row = await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
     await user.click(row);
-    expect(path(router)).toBe(`/chat/${threadOf(AGENT.polZine)}`);
-    await screen.findByRole("heading", { level: 1, name: "Zine Editor" });
+    // A plain click opens the agent's last chat, not its main one.
+    expect(path(router)).toBe(`/chat/${CHAT.zineCover}`);
+    await screen.findByRole("heading", { level: 1, name: /Cover ideas for issue 3/ });
     const list = await roster();
     const lit = () => within(list).getByRole("link", { name: /^Zine Editor/ });
     expect(lit()).toHaveAttribute("aria-current", "page");
@@ -353,14 +339,13 @@ describe("shell: Settings leads to everything tucked away", () => {
     await within(stage).findByRole("heading", { level: 1, name: "Settings" });
     for (const group of SETTINGS_GROUPS) {
       const region = within(stage).getByRole("region", { name: group.title });
-      // GitHub is on in the demo space: its screen closes Connections.
-      const extra = group.title === "Connections" ? ["/settings/github"] : [];
+      // GitHub is on in the demo space, and still adds no row (#622).
       await waitFor(() =>
         expect(
           within(region)
             .getAllByRole("link")
             .map((l) => l.getAttribute("href")),
-        ).toEqual([...group.items.map((d) => d.to), ...extra]),
+        ).toEqual(group.items.map((d) => d.to)),
       );
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }

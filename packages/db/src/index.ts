@@ -25,14 +25,12 @@ import * as approvals from "./repos/approvals.js";
 import * as automations from "./repos/automations.js";
 import * as spend from "./repos/spend.js";
 import * as channels from "./repos/channels.js";
-import * as pages from "./repos/pages.js";
 import * as audit from "./repos/audit.js";
 import * as permissionRules from "./repos/permission-rules.js";
 import * as orchestration from "./repos/orchestration.js";
 import * as review from "./repos/review.js";
 import * as changeProposals from "./repos/change-proposals.js";
 import * as promptVersions from "./repos/prompt-versions.js";
-import * as proposals from "./repos/proposals.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
 
@@ -410,23 +408,6 @@ export type { SpendRow } from "./repos/spend.js";
 export const { getChannelBinding, bindChannel, setChannelPlace, claimInbound } = spaceFns(channels);
 export type { ChannelBinding } from "./repos/channels.js";
 
-export const {
-  createPage,
-  getPage,
-  getPageByName,
-  listPages,
-  updatePage,
-  deletePage,
-  createDeployment,
-  getDeployment,
-  getDeploymentByVersion,
-  getDeploymentByPreviewToken,
-  listDeployments,
-  setPageLive,
-  unpublishPage,
-} = spaceFns(pages);
-export type { Page, PageDeployment, DeploymentCreate } from "./repos/pages.js";
-
 export const { writeAudit, listAudit } = spaceFns(audit);
 export type { AuditInput, AuditRow } from "./repos/audit.js";
 
@@ -463,20 +444,6 @@ export const {
 export type { ReviewItem, ReviewItemCreate } from "./repos/review.js";
 
 export const {
-  isProposalPr,
-  createProposal,
-  getProposal,
-  getLiveProposal,
-  listProposals,
-  countLiveProposals,
-  countProposalsWaiting,
-  setProposalState,
-  updateProposal,
-} = spaceFns(proposals);
-export { PROPOSAL_LIVE_UQ } from "./repos/proposals.js";
-export type { Proposal, ProposalCreate, ProposalPatch } from "./repos/proposals.js";
-
-export const {
   upsertSessionWork,
   getSessionWork,
   listSessionWork,
@@ -494,8 +461,8 @@ export type { RunEgress, RunEgressCount, SpaceEgressRow } from "./repos/egress.j
 
 export * from "./usecases/api.js";
 export * from "./usecases/engine.js";
+export * from "./usecases/work-reads.js";
 export * from "./usecases/automations.js";
-export * from "./usecases/pages.js";
 export * from "./usecases/github.js";
 export * from "./usecases/research.js";
 export {

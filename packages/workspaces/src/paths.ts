@@ -113,6 +113,15 @@ export function isSensitivePath(p: string): boolean {
   return SENSITIVE_NAME_RES.some((re) => re.test(name));
 }
 
+/**
+ * True for a folder polvo never lists or opens (the folder picker, #626): a sensitive folder such as
+ * `.ssh`, `.gnupg` or `.aws`, or one named like a secret file, or anything under either.
+ */
+export function isSensitiveDir(p: string): boolean {
+  const parts = String(p).replaceAll("\\", "/").split("/").filter(Boolean).map(foldName);
+  return parts.some((d) => SENSITIVE_DIRS.has(d) || SENSITIVE_NAME_RES.some((re) => re.test(d)));
+}
+
 // ---- CI configuration: runs with repository secrets once pushed, so never pushed -----------------
 
 const CI_PATH_RES = [

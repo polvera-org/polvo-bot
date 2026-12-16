@@ -101,7 +101,7 @@ describe("the queue's logic", () => {
   const queue = [
     entry({ id: "a", blocking: true }),
     entry({ id: "b", kind: "merge", actions: ["approve", "reject", "send_back"] }),
-    entry({ id: "c", kind: "proposal", actions: [], state: "in_progress" }),
+    entry({ id: "c", kind: "pr_tick", actions: ["done"], state: "in_progress" }),
     entry({ id: "d", kind: "pr_tick", actions: ["done"] }),
   ];
 
@@ -434,6 +434,28 @@ describe("the Review page, entry by entry", () => {
     expect(started).toHaveLength(4);
     // Home is the office, not the chats.
     expect(screen.getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/office");
+  });
+
+  it("an open pull request is under way, waiting for its merge, with Done still there (#499)", async () => {
+    const pr = entry({
+      id: `pr_tick:${sid(3)}`,
+      sourceId: sid(3),
+      kind: "pr_tick",
+      title: "Pull request for Task 8",
+      actions: ["done", "open"],
+      state: "in_progress",
+    });
+    mount([approval(1, "Apply the notes"), pr]);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(screen.getByTestId("review-count")).toHaveTextContent("1 waits on you");
+    const below = within(screen.getByRole("region", { name: "Under way" })).getByTestId(
+      "review-entry",
+    );
+    expect(below).toHaveTextContent("Pull request for Task 8");
+    expect(below).toHaveTextContent("Open pull request");
+    expect(below).toHaveTextContent("Waiting for a merge");
+    expect(below).not.toHaveTextContent("Needs you");
+    expect(within(below).getByRole("button", { name: "Done" })).toBeInTheDocument();
   });
 
   it("says how many pull requests wait on today's review limit, and nothing when none do (#451)", async () => {

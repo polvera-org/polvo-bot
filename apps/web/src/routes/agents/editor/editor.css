@@ -214,6 +214,17 @@
   }
 }
 
+/* One short field, as wide as a spending limit beside it would be. */
+.agent-editor__compact {
+  display: grid;
+  padding: var(--polvo-space-3) var(--polvo-space-4);
+}
+@media (min-width: 768px) {
+  .agent-editor__compact {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 /* ---- what changed ---- */
 
 .agent-editor__changes {

@@ -152,7 +152,7 @@ declare module "@polvo/kernel" {
 }
 ```
 
-Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
+Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
 
 **Errors.** Everything the kernel throws is a `KernelError` with a `code` (`unknown_plugin`, `unknown_space`, `requirement_disabled`, `invalid_config`, `duplicate_registration`, ...).
 
@@ -333,26 +333,26 @@ const handle = runHarnessDuplex({
 ## Tool
 
 ```ts
-const publish = defineTool({
-  name: "page_publish", title: "Publish page",
-  description: "Makes a deployed version of a page live.",
-  input: z.strictObject({ page: z.string(), version: z.number().int() }),
-  output: z.strictObject({ liveUrl: z.string() }),
+const post = defineTool({
+  name: "notes_post", title: "Post a note",
+  description: "Posts a note on the team's board.",
+  input: z.strictObject({ board: z.string(), text: z.string() }),
+  output: z.strictObject({ url: z.string() }),
   effect: "outward",                                  // needs approval, always
   async confirm(input, ctx) {
-    if (!(await exists(input))) return { blocked: "That version does not exist." };
+    if (!(await exists(input.board))) return { blocked: "That board does not exist." };
     return {
-      action: "Publish page",
-      summary: `${input.page} v${input.version}`,
-      details: [{ label: "Page", value: input.page }],
-      binding: { page: input.page, version: input.version },   // exactly what will be done; plain JSON
+      action: "Post a note",
+      summary: `On ${input.board}`,
+      details: [{ label: "Board", value: input.board }],
+      binding: { board: input.board, text: input.text },   // exactly what will be done; plain JSON
     };
   },
   async execute(_input, ctx) {
-    const { page, version } = ctx.approved!.binding as { page: string; version: number };  // act on the binding
-    const liveUrl = await swap(page, version, ctx.idempotencyKey);
-    ctx.emit({ type: "card", card: { kind: "page", pageName: page, version, previewUrl: liveUrl, liveUrl } });
-    return { output: { liveUrl } };
+    const { board, text } = ctx.approved!.binding as { board: string; text: string };  // act on the binding
+    const url = await postNote(board, text, ctx.idempotencyKey);
+    ctx.emit({ type: "card", card: { kind: "link", title: "The note", url } });
+    return { output: { url } };
   },
 });
 ```
@@ -509,7 +509,6 @@ A `secret` field is stored as a credential, never in the config, and is write-on
 type Card =
   | { kind: "document"; title: string; body: string /* markdown */; fields?: { label; value }[]; links?: { label; url }[] }
   | { kind: "link"; title: string; url: string }
-  | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }
   | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;
@@ -549,6 +548,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `PluginFailures` | `PluginFailureSink` | `report(spaceId, pluginId, op, error)`, `ok(spaceId, pluginId, op)`: where plugin failures go (from `src/guard.ts`; provided by the host, whose ledger is `FailureLedger` in `src/runtime/failures.ts`) |
 | `VoiceKeys` | `VoiceKeyStore` | The voice route's keys (`src/points/voice.ts`): `lookup(keyId)` in any space, `put(space, entry)` replaces the space's entry. Provided in `load` by the plugin that keeps them; the API's voice route reads it with `services.maybe` and answers 404 without it. `createVoiceKey`, `checkVoiceKey` (shape, key id, then a constant-time SHA-256 compare) and `rotateVoiceKey` (publish the new key, then store its hash, then audit) are the helpers both sides use; only the hash is ever stored |
 | `VoiceControl` | `VoiceControlService` | The voice route's second lock: `reached(space, at)` for every request whose key passed, then `respond({ space, conversationId, body, signal })`, which answers a `VoiceReply` (a string or a stream) for a live call, or null (the route's 404) |
+| `staticFolderKey(id)` | `StaticFolder` | A folder of static files (`src/points/static-folders.ts`): `{ root }`, an absolute path read on each request. Provided in `load` by the plugin that owns it; the API serves it at `/api/static/<id>/` (GET and HEAD, nothing outside the folder, no script) and answers 404 without it. `id` matches `STATIC_FOLDER_ID_RE` (a lower-case slug); one provider per id |
 
 ```ts
 const { sessionId, runId, threadId, segmentIndex } = await services.get(Runs).start(space, {
@@ -594,8 +594,6 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?`, `output?: ToolOutput` (a terminal call's redacted tail) |
 | `approval.requested` | `approvalId`, `toolCallId?`, `action`, `summary`, `details?`, `expiresAt` |
 | `approval.resolved` | `approvalId`, `status: approved \| denied \| expired \| cancelled`, `via?` |
-| `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
-| `delegation.finished` | `delegationId`, `state`, `summary`, `costMicrousd` |
 | `run.queue` | `ahead`: queued runs that start before this one (0 = next) |
 | `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent \| scratch`, `branch`, `task` |
 | `child.merged` | `childId`, `childThreadId`, `title`, `sha`, `files`, `additions`, `deletions` |
@@ -603,7 +601,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?`, `postTokens?`, `postTokensEstimated?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 
@@ -743,7 +741,6 @@ Ready-made scripts in `fakeScripts`:
 | `harnessTool(name?, summary?)` | One of the harness's own tool calls, then a reply |
 | `appTool(name, input)` | An app tool through the MCP proxy, then a reply |
 | `approval(name, input)` | The same with an outward tool: the proxy raises the approval and the script continues once it is decided |
-| `delegation(toAgentId, task)` | Calls the host tool `delegate` with `{ agentId, task }` |
 | `failedResult(message?, stopReason?)` | The harness reports a result with `ok: false` |
 | `crash(stderrTail?, code?)` | The process dies without a result |
 | `hang()` | One event, then silence: for the wall-clock and idle timeouts and for stop |

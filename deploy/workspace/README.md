@@ -51,8 +51,8 @@ docker build -f deploy/workspace/Dockerfile \
   `/opt/polvo/current`.
 - Two architectures: `linux/arm64` and `linux/amd64`. The compile stage runs on the build
   machine's platform; the production install (`pnpm install --prod --filter "@polvo/api..."`)
-  runs on the target platform, because vite (used by `polvo-site`) needs esbuild and rollup
-  binaries for that platform. A multi-arch build is
+  runs on the target platform, because some production dependencies ship binaries per
+  platform. A multi-arch build is
   `docker buildx build --platform linux/arm64,linux/amd64 -f deploy/workspace/Dockerfile .`
   with a builder that can push or export a manifest list. Only arm64 has been built so far.
   Releases are built by `.github/workflows/image.yml` (below).
@@ -64,11 +64,6 @@ everyone else. No harness CLI is in the image: they are installed at run time, a
 entrypoint hands a root-owned one to `polvo`); see
 [Harness CLIs](#harness-clis-install-then-sign-in).
 
-`/opt/polvo/site-kit` holds the page toolchain for Sandcrab runs: `kit/`, `@polvo/site-kit` with
-its production dependencies as `pnpm deploy` lays it out (made in the `prod` stage, which also
-scaffolds and builds a page with it, so a broken kit fails the image build), and `build-id`, a
-hash of that tree. Only `POLVO_ISOLATION=sandcrab` uses it: the API copies it to
-`/opt/polvo-harness/polvo-site/<build id>/` at start ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)).
 
 The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read and execute only for
 every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
@@ -102,7 +97,7 @@ needs a line there.
 pushes `ghcr.io/polvera-org/polvo:<version>`, one manifest for both, with provenance and SBOM
 attestations. It runs on a tag `v<version>` (or by hand, given the version), never on pull
 requests. `<version>` must equal the version the API reports (`API_VERSION` in
-`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.5.3 today); the root
+`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.5.4 today); the root
 `package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, and
 `DEFAULT_VERSION` in `install.sh` with it (a test holds them equal), that commit tagged
 `v<version>`, and the tag pushed. A version already published is refused, so a tag
@@ -365,11 +360,12 @@ or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
 
-## Sandboxed checks (GitHub Auto fix)
+## Sandboxed checks
 
-How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engine/src/sandbox`).
-The users are baked into the image (`UNTRUSTED_UIDS`); `POLVO_UNTRUSTED_POOL` picks the slots.
-Without it, fixes with checks stop and escalate with the reason.
+How `Sandbox.exec` runs checks on untrusted code (review R-01, R-04, R-08;
+`packages/engine/src/sandbox`). GitHub's Auto fix, which ran a fix's checks here, was removed in
+0.5.4 (#623); no plugin calls it today. The users are baked into the image (`UNTRUSTED_UIDS`);
+`POLVO_UNTRUSTED_POOL` picks the slots. Without it, `Sandbox.exec` refuses with the reason.
 
 - A slot user (`polvo-untrusted-NN`) is leased for the whole batch: the install, then each check.
 - The checks never run in the agent's checkout. `git archive HEAD` of the checkout runs as the
@@ -377,7 +373,7 @@ Without it, fixes with checks stop and escalate with the reason.
   `/var/lib/polvo/untrusted/slot-<uid>/work/`. The host chowns nothing but the slot's empty
   folders, so a symlink in a pull request cannot hand the slot anything outside its own folder.
   The copy gets a git repository of its own: the change's commits from the merge base, no remote,
-  no credential, no hook (see [docs/github.md](../../docs/github.md), Checks).
+  no credential, no hook.
 - PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`. The slot runs
   the image's pnpm (`/usr/local/bin/pnpm`, see [Build](#build)); nothing downloads pnpm. The
   engine's `untrusted/bin/pnpm` is found only when no pnpm is installed, and it says so and exits
@@ -852,7 +848,6 @@ docker compose up -d --wait
 docker compose logs workspace | grep 'sandcrab: harness runs start in Sandcrab sandboxes'
 docker compose exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify
 #    ... Sandcrab: reachable, self-test passed (...)
-#          pass  polvo-site in a sandbox: it runs, so agents can build pages.
 ```
 
 Then each harness run starts in a sandbox of its own, and Settings › About says so. What a
@@ -869,11 +864,6 @@ sandbox holds and what it does not wall off: [docs/security.md](../../docs/secur
   went away …"); the next run works. Stop polvo's runs first, or pick a time with none.
 - **A polvo restart** destroys its own sandboxes; the chat shows "The app restarted while this
   run was active".
-- **Pages.** At start polvo copies the page toolchain into `/opt/polvo-harness/polvo-site/` and
-  tries `polvo-site` in a sandbox. When that fails, the API starts anyway, its log has
-  `sandcrab: polvo-site cannot run in a sandbox`, and `polvo verify` fails with the reason
-  ([docs/pages.md](../../docs/pages.md#where-polvo-site-comes-from)). An image built before the
-  toolchain was added has none: rebuild it.
 
 ### Settings Compose reads
 
@@ -914,7 +904,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (the
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (the
 internal value without Sandcrab; with `compose.sandcrab.yaml`, `sandcrab` from `.env`).
 `POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
 (design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;

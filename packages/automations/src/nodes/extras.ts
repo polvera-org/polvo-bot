@@ -55,3 +55,10 @@ export type NodeWithExtras<C = unknown, O = unknown> = NodeType<C, O> & NodeExtr
 
 /** The extras of any node type; an empty object for a plain plugin node. */
 export const extrasOf = (node: NodeType): NodeExtras => node as NodeWithExtras;
+
+/** The core read steps (`nodes/reads.ts`): they only read, so a run that stops after them is quiet. */
+export const CORE_READ_NODE_TYPES: readonly string[] = [
+  "core.read_agent_runs",
+  "core.read_agents_working",
+  "core.read_waiting_on_owner",
+];

@@ -1,7 +1,7 @@
-// Read-only file access to an agent's knowledge folders, for a voice call's talker: its own memory
-// folder and the space's shared folder (agent memory design 2.5, 3.1), named roots the caller
-// passes in. List a folder, read a file's head, search text. Every path rule is here, and nowhere
-// else:
+// File access to an agent's knowledge folders: its own memory folder and the space's shared folder
+// (agent memory design 2.5, 3.1), named roots the caller passes in. List a folder, read a file's
+// head, search text (a voice call's talker, the Folders tab); save over a text file and delete a
+// file or a folder (the Folders tab's owner). Every path rule is here, and nowhere else:
 //
 //   - A path is `<root>/<relative path>`: one of the given root names, then plain names. `..`, an
 //     absolute path, a backslash, a NUL or an empty name is refused, and so is any name starting
@@ -10,7 +10,8 @@
 //   - The roots are real directories inside the data directory, never links (`realDir`).
 //   - What exists is learned from a walk that never follows a link and never leaves the root's file
 //     system, skipping dot-entries at any depth: as the run user with GNU `find -P -xdev`, or by
-//     the host with `lstat` when there is no run user (development). Only a regular file the walk
+//     the host with `lstat` when there is no run user (development). An entry on another device than
+//     its root (a mount point inside it) counts as neither file nor folder. Only a regular file the walk
 //     saw is read, and only a folder it saw is listed or searched. A link, a FIFO or a device is
 //     never read, and a folder reached through a link is never entered.
 //   - Reads go as the run user (`head`, `grep`), never as the host, so even a file swapped in after
@@ -20,21 +21,31 @@
 //     8 KB is binary and not read; a walk visits at most MEMORY_FILES_MAX_ENTRIES entries; every
 //     process and walk stops at MEMORY_FILES_TIMEOUT_MS (10 s); a search returns at most
 //     MEMORY_SEARCH_MAX_HITS hits, each line cut at MEMORY_SEARCH_LINE_CHARS.
+//   - A save replaces a regular file the walk saw, never makes one: only when the bytes on disk
+//     still hash to the version the edit started from (sha256 hex) and are exactly its text (UTF-8,
+//     no carriage return), through a new file in the same folder renamed over it, keeping its mode
+//     (a hard link keeps the old content); at most MEMORY_WRITE_MAX_BYTES, never a NUL. A delete removes a
+//     file, or a folder and everything in it, never a root, a link or anything on another file
+//     system, and never a folder holding anything the owner is not shown (a dot-name, a sensitive
+//     path, a link, a FIFO or device) or in a walk a bound stopped. Both go as the run user, so they can touch only what that user could itself.
 //
 // Refusals are answers (`{ ok: false, reason }`), not errors: the caller words them.
 import { constants as fsc } from "node:fs";
-import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, open, readdir, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { isErrno } from "@polvo/base/node";
+import { isErrno, sha256Hex } from "@polvo/base/node";
 
 import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { realDir } from "./paths.js";
-import { exec, SAFE_PATH, type RunAs } from "./proc.js";
+import { exec, SAFE_PATH, util, type RunAs } from "./proc.js";
 
 /** The most bytes of one file read. */
 export const MEMORY_FILE_MAX_BYTES = 256 * 1024;
+/** The most bytes (UTF-8) one save writes: what a read shows. */
+export const MEMORY_WRITE_MAX_BYTES = MEMORY_FILE_MAX_BYTES;
 /** A NUL within this many first bytes makes a file binary. */
 const BINARY_SNIFF_BYTES = 8 * 1024;
 /** Entries one walk of a root visits at most (files and folders); past it the walk stops. */
@@ -83,7 +94,27 @@ export type MemoryFilesRefusal =
   /** The run user could not read it, or the read failed or timed out. */
   | "unreadable";
 
-export type Refused = { ok: false; reason: MemoryFilesRefusal; path: string };
+/** A save's or a delete's refusals: a read's, and these. */
+export type MemoryFilesChangeRefusal =
+  | MemoryFilesRefusal
+  /** A save over a file whose bytes are no longer the version the edit started from. */
+  | "conflict"
+  /** A save of more than MEMORY_WRITE_MAX_BYTES, or over a file larger than a read shows. */
+  | "too_large"
+  /** A save over a file that is not valid UTF-8: its text as read is not its bytes. */
+  | "encoding"
+  /** A save over a file with a carriage return (CRLF line endings): an editor would drop them all. */
+  | "line_endings"
+  /** A save or delete of a root itself. */
+  | "is_root"
+  /** A folder delete where something under it is not shown: a dot-name, a sensitive path, a link, a FIFO or device. */
+  | "has_hidden"
+  /** A folder delete in a root with more entries than one walk visits. */
+  | "too_many"
+  /** The run user could not write or remove it, or the command failed or timed out. */
+  | "unwritable";
+
+export type Refused<R extends string = MemoryFilesRefusal> = { ok: false; reason: R; path: string };
 
 export interface MemoryFilesEntry {
   /** `<root>/<relative path>`, `/`-separated; a folder's ends without `/`. */
@@ -98,10 +129,38 @@ export type MemoryFilesListing =
   | { ok: true; path: string; entries: MemoryFilesEntry[]; total: number; truncated: boolean }
   | Refused;
 
+/**
+ * Why a file read whole may not be saved over: `too_large` (a read shows it cut), `encoding` (not
+ * valid UTF-8, so its text is not its bytes and a save would change bytes the owner never saw),
+ * `line_endings` (it holds a carriage return: a browser's text box turns CRLF into LF, so a save
+ * would rewrite every line ending).
+ */
+export type MemoryFileReadOnly = "too_large" | "encoding" | "line_endings";
+
 export type MemoryFileHead =
-  /** `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on. */
-  | { ok: true; path: string; text: string; truncated: boolean; bytes: number }
+  /**
+   * `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on.
+   * `version`: sha256 hex of the bytes read when a save may replace them (the whole file, its text
+   * exactly its bytes), else null, and `readOnly` says why. `raw`: the bytes as read, at most
+   * MEMORY_FILE_MAX_BYTES and one (for a caller that needs them, not the text decoded from them).
+   */
+  | {
+      ok: true;
+      path: string;
+      text: string;
+      raw: Buffer;
+      truncated: boolean;
+      bytes: number;
+      version: string | null;
+      readOnly: MemoryFileReadOnly | null;
+    }
   | Refused;
+
+/** A save: the file's new size and version (sha256 hex of the bytes written). */
+export type MemoryFileWrite = { ok: true; path: string; bytes: number; version: string } | Refused<MemoryFilesChangeRefusal>;
+
+/** A delete: what went. */
+export type MemoryFileDelete = { ok: true; path: string; kind: "file" | "folder" } | Refused<MemoryFilesChangeRefusal>;
 
 export interface MemoryFilesHit {
   path: string;
@@ -124,15 +183,15 @@ export interface MemorySearchOptions {
 }
 
 /** One entry of a walk, relative to its root. */
-interface Seen {
+export interface Seen {
   rel: string;
-  /** f: regular file, d: folder, l: link, o: anything else. */
+  /** f: regular file, d: folder, l: link, o: anything else (a FIFO, a device, anything on another file system). */
   type: "f" | "d" | "l" | "o";
   bytes: number;
   modifiedAt: Date;
 }
 
-const refused = (reason: MemoryFilesRefusal, p: string): Refused => ({ ok: false, reason, path: p });
+const refused = <R extends string = MemoryFilesRefusal>(reason: R, p: string): Refused<R> => ({ ok: false, reason, path: p });
 
 /**
  * A caller's path as its root and the plain names under it, or the reason it is refused. Empty
@@ -159,7 +218,7 @@ function parsePath(
 }
 
 /** Whether a walked entry may be shown: no dot-name anywhere (the walk skips them too), not sensitive. */
-const shown = (core: WsCore, rel: string) =>
+export const shown = (core: WsCore, rel: string) =>
   !rel.split("/").some((p) => p.startsWith(".")) && !core.isHidden(rel);
 
 /** The root's real directory, or null when it does not exist yet. A link or a folder outside the data directory throws. */
@@ -172,16 +231,57 @@ async function rootDir(core: WsCore, root: MemoryFilesRoot): Promise<string | nu
   }
 }
 
-/** Every entry under `dir`, never following a link, dot-entries skipped. `partial`: a bound stopped it. */
-async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<{ seen: Seen[]; partial: boolean }> {
-  return runAs ? await walkAs(core, dir, runAs) : await walkDirect(dir);
+/** What one walk found, and why it may have missed some. */
+export interface Found {
+  seen: Seen[];
+  /** A bound stopped it: the entry cap, the output cap or the time limit. */
+  capped: boolean;
+  /** Some folder could not be read; the rest was walked. */
+  unreadable: boolean;
 }
 
-/** The walk as the run user: GNU `find -P -xdev`, dot-names pruned, type, path, size and time per entry. */
-async function walkAs(core: WsCore, dir: string, runAs: RunAs): Promise<{ seen: Seen[]; partial: boolean }> {
+/** A root's walk: its entries, whether it missed some (`partial`) and why, and the root's device. */
+export interface Walk extends Found {
+  partial: boolean;
+  /** The root's device (`st_dev`): an entry on another one is another file system's. */
+  dev: number;
+}
+
+/**
+ * Every entry under `dir`, never following a link, dot-entries skipped. `partial`: a bound stopped
+ * it. An entry on another device than the root (a mount point inside it) is type `o`, never
+ * entered: not shown, not read, written or deleted, and it keeps its folder from being deleted.
+ */
+export async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<Walk> {
+  const dev = (await lstat(dir)).dev;
+  const got = runAs ? await walkAs(core, dir, dev, runAs) : await walkDirect(dir, dev);
+  return { ...got, partial: got.capped || got.unreadable, dev };
+}
+
+/**
+ * `find -printf '%y\0%P\0%s\0%T@\0%D\0'` output as entries, at most MEMORY_FILES_MAX_ENTRIES
+ * (`capped`: there were more). An entry whose device is not `dev` is type `o`.
+ */
+export function parseWalk(stdout: string, dev: number): { seen: Seen[]; capped: boolean } {
+  const parts = stdout.split("\0");
+  const records = Math.floor((parts.length - 1) / 5);
+  const seen: Seen[] = [];
+  for (let k = 0; k < records; k++) {
+    if (seen.length >= MEMORY_FILES_MAX_ENTRIES) return { seen, capped: true };
+    const [y, rel] = [parts[5 * k]!, parts[5 * k + 1]!];
+    const [size, time, on] = [Number(parts[5 * k + 2]), Number(parts[5 * k + 3]), Number(parts[5 * k + 4])];
+    if (!rel || !Number.isFinite(size) || !Number.isFinite(time) || !/^\d+$/.test(parts[5 * k + 4]!)) continue;
+    const type = on !== dev ? "o" : y === "f" ? "f" : y === "d" ? "d" : y === "l" ? "l" : "o";
+    seen.push({ rel, type, bytes: size, modifiedAt: new Date(Math.round(time * 1000)) });
+  }
+  return { seen, capped: false };
+}
+
+/** The walk as the run user: GNU `find -P -xdev`, dot-names pruned, type, path, size, time and device per entry. */
+async function walkAs(core: WsCore, dir: string, dev: number, runAs: RunAs): Promise<Found> {
   const res = await exec(
     "/usr/bin/find",
-    ["-P", dir, "-xdev", "-mindepth", "1", "-name", ".*", "-prune", "-o", "-printf", "%y\\0%P\\0%s\\0%T@\\0"],
+    ["-P", dir, "-xdev", "-mindepth", "1", "-name", ".*", "-prune", "-o", "-printf", "%y\\0%P\\0%s\\0%T@\\0%D\\0"],
     {
       // From /: the child never starts in a folder of the host's.
       cwd: "/",
@@ -193,47 +293,39 @@ async function walkAs(core: WsCore, dir: string, runAs: RunAs): Promise<{ seen: 
     },
   );
   // 1: some folder could not be read; what could is listed. Anything else but an overflow failed.
-  if (res.code !== 0 && res.code !== 1 && !res.overflow) return { seen: [], partial: true };
-  const parts = res.stdout.split("\0");
-  const records = Math.floor((parts.length - 1) / 4);
-  const seen: Seen[] = [];
-  for (let k = 0; k < records; k++) {
-    if (seen.length >= MEMORY_FILES_MAX_ENTRIES) return { seen, partial: true };
-    const [y, rel, size, time] = [parts[4 * k]!, parts[4 * k + 1]!, Number(parts[4 * k + 2]), Number(parts[4 * k + 3])];
-    if (!rel || !Number.isFinite(size) || !Number.isFinite(time)) continue;
-    const type = y === "f" ? "f" : y === "d" ? "d" : y === "l" ? "l" : "o";
-    seen.push({ rel, type, bytes: size, modifiedAt: new Date(Math.round(time * 1000)) });
-  }
-  return { seen, partial: res.overflow || res.code === 1 };
+  // A failure or the time limit (-1) counts as a bound: nothing says what was missed.
+  if (res.code !== 0 && res.code !== 1 && !res.overflow) return { seen: [], capped: true, unreadable: false };
+  const { seen, capped } = parseWalk(res.stdout, dev);
+  return { seen, capped: capped || res.overflow, unreadable: res.code === 1 };
 }
 
 /** The walk by the host with `lstat`: links reported, never followed; one file system; dot-names skipped. */
-async function walkDirect(dir: string): Promise<{ seen: Seen[]; partial: boolean }> {
+async function walkDirect(dir: string, dev: number): Promise<Found> {
   const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
   const seen: Seen[] = [];
-  const dev = (await lstat(dir)).dev;
+  let unreadable = false;
   const queue = [""];
   while (queue.length) {
     const rel = queue.shift()!;
-    // ignore: a folder that went away or cannot be read is left out
+    // A folder that went away is left out; one that cannot be read too, and said (as find's exit 1).
     const names = await readdir(path.join(dir, rel)).catch((err: unknown) => {
+      if (isErrno(err, "EACCES")) unreadable = true;
       if (isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) return [] as string[];
       throw err;
     });
     for (const name of names.sort()) {
       if (name.startsWith(".")) continue;
-      if (seen.length >= MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return { seen, partial: true };
+      if (seen.length >= MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return { seen, capped: true, unreadable };
       const child = rel ? `${rel}/${name}` : name;
       // ignore: gone since the readdir
       const st = await lstat(path.join(dir, child)).catch(() => null);
       if (!st) continue;
-      const type = st.isSymbolicLink() ? "l" : st.isDirectory() ? "d" : st.isFile() ? "f" : "o";
-      if (type === "d" && st.dev !== dev) continue;
+      const type = st.dev !== dev ? "o" : st.isSymbolicLink() ? "l" : st.isDirectory() ? "d" : st.isFile() ? "f" : "o";
       seen.push({ rel: child, type, bytes: st.size, modifiedAt: st.mtime });
       if (type === "d") queue.push(child);
     }
   }
-  return { seen, partial: false };
+  return { seen, capped: false, unreadable };
 }
 
 /** What a path names in its root's walk: the root itself, an entry, or nothing. */
@@ -293,7 +385,166 @@ async function headDirect(file: string, bound: number): Promise<Buffer | null> {
   }
 }
 
-const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0);
+/** A save's new file beside the one it replaces: this prefix, then 12 letters or digits. */
+const EDIT_TEMP_PREFIX = ".polvo-edit-";
+/** A save's new file by name: EDIT_TEMP_PREFIX and 12 letters or digits, as mktemp fills them. */
+const EDIT_TEMP_RE = /^\.polvo-edit-[A-Za-z0-9]{12}$/;
+/** A save's new file older than this was left by a save that was killed: the next save removes it. */
+const STALE_EDIT_MINUTES = 10;
+
+/**
+ * Removes what killed saves left in `folder`: regular files right in it named as a save's new file
+ * (EDIT_TEMP_RE) and older than STALE_EDIT_MINUTES, so they stop keeping the folder from being
+ * deleted (`has_hidden`). Best effort, as the same user as the save: `find -P` (`-delete` unlinks a
+ * name, never what a link points to), or `lstat` and `unlink` by the host.
+ */
+async function sweepStaleEdits(core: WsCore, folder: string, runAs: RunAs | null): Promise<void> {
+  if (runAs) {
+    // ignore: best effort; what is left is only a dot-named file
+    await exec(
+      "/usr/bin/find",
+      [
+        "-P",
+        folder,
+        "-mindepth",
+        "1",
+        "-maxdepth",
+        "1",
+        "-type",
+        "f",
+        "-regextype",
+        "posix-extended",
+        "-regex",
+        ".*/\\.polvo-edit-[A-Za-z0-9]{12}",
+        "-mmin",
+        `+${STALE_EDIT_MINUTES}`,
+        "-delete",
+      ],
+      {
+        cwd: "/",
+        env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+        runAs,
+        launcher: core.launcher,
+        timeoutMs: MEMORY_FILES_TIMEOUT_MS,
+        maxOutputBytes: 64 * 1024,
+      },
+    ).catch(() => undefined);
+    return;
+  }
+  const before = Date.now() - STALE_EDIT_MINUTES * 60_000;
+  // ignore: best effort, as above
+  const names = await readdir(folder).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!EDIT_TEMP_RE.test(name)) continue;
+    const at = path.join(folder, name);
+    // ignore: gone since the readdir
+    const st = await lstat(at).catch(() => null);
+    // ignore: best effort, as above
+    if (st?.isFile() && st.mtimeMs < before) await unlink(at).catch(() => undefined);
+  }
+}
+
+/**
+ * `bytes` over `file` as the run user: `mktemp` makes a new dot-named file beside it (exclusively,
+ * mode 0600, so nobody else can read it while it fills), `tee` fills it, `chmod` gives it `mode`,
+ * `mv -T` puts it over the file (never into a folder swapped in since). False when a step failed;
+ * the new file is removed then.
+ */
+async function replaceAs(core: WsCore, file: string, bytes: Buffer, mode: number, runAs: RunAs): Promise<boolean> {
+  const asUser = (bin: string, args: string[], input?: Buffer) =>
+    util(bin, args, { runAs, launcher: core.launcher, ...(input ? { input } : {}) });
+  const template = path.join(path.dirname(file), `${EDIT_TEMP_PREFIX}XXXXXXXXXXXX`);
+  let tmp: string | null = null;
+  try {
+    const made = (await asUser("/bin/mktemp", ["--", template])).stdout.replace(/\n$/, "");
+    // The name mktemp chose: the template's folder and prefix, then its own letters.
+    if (path.dirname(made) !== path.dirname(file) || !EDIT_TEMP_RE.test(path.basename(made))) return false;
+    tmp = made;
+    await asUser("/usr/bin/tee", ["--", tmp], bytes);
+    await asUser("/bin/chmod", [mode.toString(8), "--", tmp]);
+    await asUser("/bin/mv", ["-f", "-T", "--", tmp, file]);
+    return true;
+  } catch (err) {
+    // ignore: best effort; a dot-named file left behind is never listed
+    if (tmp) await asUser("/bin/rm", ["-f", "--", tmp]).catch(() => undefined);
+    if (err instanceof WorkspaceError) return false;
+    throw err;
+  }
+}
+
+/**
+ * `bytes` over `file` as the host (development, no run user): a new file made exclusively beside
+ * it (mode 0600 while it fills, then `mode`, whatever the umask), renamed over it. `file` must
+ * still be its own real path (no link on the way).
+ */
+async function replaceDirect(file: string, bytes: Buffer, mode: number): Promise<boolean> {
+  // ignore: a path that went away is not written
+  if ((await realpath(file).catch(() => null)) !== file) return false;
+  const tmp = path.join(path.dirname(file), `${EDIT_TEMP_PREFIX}${randomBytes(9).toString("base64url").replace(/[-_]/g, "0")}`);
+  try {
+    const fh = await open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o600);
+    try {
+      await fh.writeFile(bytes);
+      await fh.chmod(mode);
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, file);
+    return true;
+  } catch (err) {
+    // ignore: best effort; a dot-named file left behind is never listed
+    await unlink(tmp).catch(() => undefined);
+    if (isErrno(err, "EACCES", "EPERM", "ENOENT", "EISDIR", "ENOTDIR", "EEXIST")) return false;
+    throw err;
+  }
+}
+
+/** Removes `target` as the run user: `rm -f`, or for a folder `rm -rf --one-file-system`. */
+async function removeAs(core: WsCore, target: string, kind: "file" | "folder", runAs: RunAs): Promise<boolean> {
+  const args = kind === "folder" ? ["-rf", "--one-file-system", "--", target] : ["-f", "--", target];
+  try {
+    await util("/bin/rm", args, { runAs, launcher: core.launcher });
+    return true;
+  } catch (err) {
+    if (err instanceof WorkspaceError) return false;
+    throw err;
+  }
+}
+
+/**
+ * Removes `target` as the host (development): still its own real path and still what the walk
+ * saw, then unlinked or removed whole (rm never follows a link inside a folder).
+ */
+async function removeDirect(target: string, kind: "file" | "folder"): Promise<boolean | "gone" | "link"> {
+  // ignore: gone since the walk
+  const st = await lstat(target).catch(() => null);
+  if (!st) return "gone";
+  if (st.isSymbolicLink() || (kind === "folder" ? !st.isDirectory() : !st.isFile())) return "link";
+  // ignore: gone since the lstat
+  if ((await realpath(target).catch(() => null)) !== target) return "link";
+  try {
+    if (kind === "folder") await rm(target, { recursive: true });
+    else await unlink(target);
+    return true;
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) return "gone";
+    if (isErrno(err, "EACCES", "EPERM", "ENOTEMPTY", "EBUSY")) return false;
+    throw err;
+  }
+}
+
+export const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0);
+
+/**
+ * Why a whole file's bytes may not be replaced by an edit of its text, or null: not valid UTF-8
+ * (decoding swaps a bad byte for U+FFFD, so the text shown is not what is on disk), or a carriage
+ * return in it (an editor's text box normalises CRLF to LF).
+ */
+function readOnlyOf(buf: Buffer): Exclude<MemoryFileReadOnly, "too_large"> | null {
+  if (!Buffer.from(buf.toString("utf8"), "utf8").equals(buf)) return "encoding";
+  if (buf.includes(0x0d)) return "line_endings";
+  return null;
+}
 
 /** `buf` as text, cut back to a whole UTF-8 character when it was cut at a byte bound. */
 function textOf(buf: Buffer, cut: boolean): string {
@@ -372,22 +623,171 @@ async function answerHits(
   return { hits, more: hidden || i < ok.length };
 }
 
-export function createMemoryFiles(core: WsCore) {
-  /** The root and walk a parsed path is in, or a refusal; also the root's real directory. */
-  async function resolve(
-    o: MemoryFilesInput,
-    root: MemoryFilesRoot,
-    rel: string,
-    given: string,
-  ): Promise<{ dir: string; seen: Seen[]; partial: boolean; at: Seen | "root" } | Refused> {
-    const dir = await rootDir(core, root);
-    if (!dir) return refused("not_found", given);
-    const { seen, partial } = await walk(core, dir, o.runAs);
-    const at = lookup(seen, rel);
-    if (!at) return refused("not_found", given);
-    if (at !== "root" && (at.type === "l" || at.type === "o")) return refused("not_allowed", given);
-    return { dir, seen, partial, at };
+/** The root and walk a parsed path is in, or a refusal; also the root's real directory. */
+async function resolveIn(
+  core: WsCore,
+  o: MemoryFilesInput,
+  root: MemoryFilesRoot,
+  rel: string,
+  given: string,
+): Promise<(Walk & { dir: string; at: Seen | "root" }) | Refused> {
+  const dir = await rootDir(core, root);
+  if (!dir) return refused("not_found", given);
+  const w = await walk(core, dir, o.runAs);
+  const at = lookup(w.seen, rel);
+  if (!at) return refused("not_found", given);
+  if (at !== "root" && (at.type === "l" || at.type === "o")) return refused("not_allowed", given);
+  return { ...w, dir, at };
+}
+
+/**
+ * Why a save from `expectedVersion` may not replace `now` (a file's bytes, up to one past the read
+ * cap; null when unreadable), or null: unreadable, too large, binary, not exactly its text, changed.
+ */
+function whyNotReplace(now: Buffer | null, expectedVersion: string): MemoryFilesChangeRefusal | null {
+  if (!now) return "unreadable";
+  if (now.length > MEMORY_FILE_MAX_BYTES) return "too_large";
+  if (isBinary(now)) return "binary";
+  return readOnlyOf(now) ?? (sha256Hex(now) !== String(expectedVersion) ? "conflict" : null);
+}
+
+/** writeMemoryFile: see there. */
+async function writeFileIn(
+  core: WsCore,
+  o: MemoryFilesInput,
+  rawPath: string,
+  text: string,
+  expectedVersion: string,
+): Promise<MemoryFileWrite> {
+  const p = parsePath(core, o.roots, rawPath);
+  if ("ok" in p) return p;
+  if (!p.root) return refused("not_a_file", String(rawPath ?? "").trim());
+  if (!p.names.length) return refused("is_root", p.root.name);
+  const rel = p.names.join("/");
+  const label = `${p.root.name}/${rel}`;
+  const bytes = Buffer.from(String(text), "utf8");
+  if (bytes.length > MEMORY_WRITE_MAX_BYTES) return refused("too_large", label);
+  // A NUL makes a file binary: it would never be read or edited again.
+  if (bytes.includes(0)) return refused("binary", label);
+  const r = await resolveIn(core, o, p.root, rel, label);
+  if ("ok" in r) return r;
+  if (r.at === "root" || r.at.type !== "f") return refused("not_a_file", label);
+  const file = path.join(r.dir, rel);
+  const bound = MEMORY_FILE_MAX_BYTES + 1;
+  const now = o.runAs ? await headAs(core, file, bound, o.runAs) : await headDirect(file, bound);
+  const stop = whyNotReplace(now, expectedVersion);
+  if (stop) return refused(stop, label);
+  // ignore: gone since the read; the rename below then makes nothing either way
+  const st = await lstat(file).catch(() => null);
+  if (!st?.isFile()) return refused("not_found", label);
+  // A file system mounted there since the walk is not the root's.
+  if (st.dev !== r.dev) return refused("not_allowed", label);
+  const mode = st.mode & 0o777;
+  await sweepStaleEdits(core, path.dirname(file), o.runAs);
+  const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
+  if (!done) return refused("unwritable", label);
+  return { ok: true, path: label, bytes: bytes.length, version: sha256Hex(bytes) };
+}
+
+/** deleteMemoryPath: see there. */
+async function deletePathIn(core: WsCore, o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> {
+  const p = parsePath(core, o.roots, rawPath);
+  if ("ok" in p) return p;
+  if (!p.root || !p.names.length) return refused("is_root", p.root?.name ?? String(rawPath ?? "").trim());
+  const rel = p.names.join("/");
+  const label = `${p.root.name}/${rel}`;
+  const r = await resolveIn(core, o, p.root, rel, label);
+  if ("ok" in r) return r;
+  if (r.at === "root") return refused("is_root", label);
+  const kind = r.at.type === "d" ? "folder" : "file";
+  const target = path.join(r.dir, rel);
+  if (kind === "folder") {
+    const hidden = await holdsHidden(core, r, rel, target, o.runAs);
+    if (hidden) return refused(hidden, label);
   }
+  // A file system mounted there since the walk: never emptied from here.
+  // ignore: gone since the walk; the remove below then answers not found
+  const st = await lstat(target).catch(() => null);
+  if (st && st.dev !== r.dev) return refused("not_allowed", label);
+  const done = o.runAs ? await removeAs(core, target, kind, o.runAs) : await removeDirect(target, kind);
+  if (done === "gone") return refused("not_found", label);
+  if (done === "link") return refused("not_allowed", label);
+  if (!done) return refused("unwritable", label);
+  return { ok: true, path: label, kind };
+}
+
+/**
+ * Why the folder `target` (`rel` in the root's walk) must not be deleted whole, or null: a bound
+ * stopped the walk (`too_many`), or something under it is not shown to the owner (`has_hidden`): a
+ * link, a FIFO or device, a mount point, a sensitive path, a dot-name or a folder that cannot be
+ * read. The walk skips dot-names and may have missed an unreadable folder, so a second look at
+ * `target` alone finds those (as the run user, `find -P -xdev`, links never followed); a folder
+ * the walk could not read elsewhere in the root does not matter.
+ */
+async function holdsHidden(
+  core: WsCore,
+  r: { seen: Seen[]; capped: boolean },
+  rel: string,
+  target: string,
+  runAs: RunAs | null,
+): Promise<"has_hidden" | "too_many" | null> {
+  if (r.capped) return "too_many";
+  const prefix = `${rel}/`;
+  const under = r.seen.filter((s) => s.rel.startsWith(prefix));
+  if (under.some((s) => s.type === "l" || s.type === "o" || !shown(core, s.rel))) return "has_hidden";
+  const unseen = runAs ? await unseenAs(core, target, runAs) : await unseenDirect(target);
+  return unseen ? "has_hidden" : null;
+}
+
+/** Whether `dir` holds a dot-name, or anything but a regular file or folder, at any depth; as the run user. A failed look is a yes. */
+async function unseenAs(core: WsCore, dir: string, runAs: RunAs): Promise<boolean> {
+  const res = await exec(
+    "/usr/bin/find",
+    ["-P", dir, "-xdev", "-mindepth", "1", "(", "-name", ".*", "-o", "!", "(", "-type", "f", "-o", "-type", "d", ")", ")", "-print", "-quit"],
+    {
+      cwd: "/",
+      env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+      runAs,
+      launcher: core.launcher,
+      timeoutMs: MEMORY_FILES_TIMEOUT_MS,
+      maxOutputBytes: 64 * 1024,
+    },
+  );
+  return res.code !== 0 || res.stdout.length > 0;
+}
+
+/** The same look by the host with `lstat` (development): never follows a link, one file system, bounded. */
+async function unseenDirect(dir: string): Promise<boolean> {
+  const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
+  const dev = (await lstat(dir)).dev;
+  const queue = [dir];
+  let count = 0;
+  while (queue.length) {
+    const at = queue.shift()!;
+    let names: string[];
+    try {
+      names = await readdir(at);
+    } catch {
+      // ignore: a folder that cannot be read may hold anything, so it counts as hidden
+      return true;
+    }
+    for (const name of names) {
+      if (name.startsWith(".") || ++count > MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return true;
+      // ignore: gone since the readdir
+      const st = await lstat(path.join(at, name)).catch(() => null);
+      if (!st) continue;
+      if (st.dev !== dev) return true;
+      if (st.isDirectory()) {
+        queue.push(path.join(at, name));
+      } else if (!st.isFile()) return true;
+    }
+  }
+  return false;
+}
+
+export function createMemoryFiles(core: WsCore) {
+  const resolve = (o: MemoryFilesInput, root: MemoryFilesRoot, rel: string, given: string) =>
+    resolveIn(core, o, root, rel, given);
 
   /** Where a search looks, with its walk: one folder of one root, or every root; or a refusal. */
   async function placesOf(
@@ -469,8 +869,33 @@ export function createMemoryFiles(core: WsCore) {
       if (isBinary(buf)) return refused("binary", label);
       const truncated = buf.length > MEMORY_FILE_MAX_BYTES;
       const head = truncated ? buf.subarray(0, MEMORY_FILE_MAX_BYTES) : buf;
-      return { ok: true, path: label, text: textOf(head, truncated), truncated, bytes: Math.max(r.at.bytes, buf.length) };
+      const readOnly = truncated ? "too_large" : readOnlyOf(buf);
+      return {
+        ok: true,
+        path: label,
+        text: textOf(head, truncated),
+        raw: buf,
+        truncated,
+        bytes: Math.max(r.at.bytes, buf.length),
+        version: readOnly ? null : sha256Hex(buf),
+        readOnly,
+      };
     },
+
+    /**
+     * Replaces a text file the walk saw with `text`, only while its bytes still hash to
+     * `expectedVersion`: a new file in the same folder, with the old one's mode, renamed over it.
+     * Never makes a file, never writes a root, a folder, a link, a binary or too large file.
+     */
+    writeMemoryFile: (o: MemoryFilesInput, rawPath: string, text: string, expectedVersion: string): Promise<MemoryFileWrite> =>
+      writeFileIn(core, o, rawPath, text, expectedVersion),
+
+    /**
+     * Removes a file, or a folder and everything in it, the walk saw inside a root; never the root,
+     * and never a folder holding anything the owner is not shown (`has_hidden`) or more than one
+     * walk sees (`too_many`).
+     */
+    deleteMemoryPath: (o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> => deletePathIn(core, o, rawPath),
 
     /**
      * Lines that contain `query` (plain text, any case) in the text files under `rawPath` (empty:

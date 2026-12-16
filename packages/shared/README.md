@@ -17,7 +17,7 @@ One file per domain under `src/`, re-exported from `src/index.ts`:
 - Core wire primitives: `common.ts`, `errors.ts` (API error codes and HTTP statuses)
 - Product domains: `auth.ts`, `spaces.ts`, `agents.ts`, `agentProfile.ts`, `agentStyle.ts`,
   `skills.ts`, `team.ts`, `workspaces.ts`, `credentials.ts`, `sessions.ts`, `threads.ts`,
-  `run-events.ts`, `plugins.ts`, `market.ts`, `automations.ts`, `pages.ts`, `settings.ts`,
+  `run-events.ts`, `plugins.ts`, `market.ts`, `automations.ts`, `settings.ts`,
   `github.ts` (and `src/github/`), `push.ts`, `orchestration.ts`, `review.ts`, `proposals.ts`,
   `work.ts`, `office.ts`
 

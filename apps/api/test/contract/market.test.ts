@@ -4,7 +4,7 @@
 // hash differing from the content hash; "update available" is a newer catalog version than the
 // copy's (an older copy is made by lowering its stored version, as an old install would have it).
 import { schemaNameForSpace } from "@polvo/db";
-import { updateRows } from "@polvo/db/testing";
+import { selectRows, updateRows } from "@polvo/db/testing";
 import {
   MAIN_AGENT_REF,
   agentSchema,
@@ -168,6 +168,38 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
       avatarSeed: "juniper-look",
       editedSinceInstall: false,
     });
+  });
+
+  // #686: Pixel 5 built pages with the page tools and build-a-page; Pixel 6 is a designer with no
+  // tools and design-direction. An unedited Pixel 5 install is offered 6, and taking it swaps both.
+  it("updateMarketEntry: an installed Pixel 5 is offered 6, which drops the page tools and swaps build-a-page for design-direction", async () => {
+    const e = (await list()).find((x) => x.id === "core/pixel")!;
+    expect(e).toMatchObject({ installed: false, version: "6" });
+    const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
+    const skillRows = () => selectRows<{ id: string; source_key: string | null }>(space(), "skills");
+    const keyOf = async (ids: string[]) => {
+      const rows = new Map((await skillRows()).map((x) => [x.id, x.source_key]));
+      return ids.map((id) => rows.get(id)).sort();
+    };
+
+    // Pixel 5, as an install from that catalog would have it: the page tools, build-a-page in the
+    // place of design-direction, version 5, and unedited (the source hash is the content hash).
+    const design = (await skillRows()).find((x) => x.source_key === "core/design-direction")!;
+    await updateRows(space(), "skills", { id: design.id }, { source_key: "core/build-a-page", name: "build-a-page", source_version: "1" });
+    await agents.updateAgent(r.id, { allowedTools: ["page_deploy", "page_publish", "page_list"] });
+    const [row] = await selectRows<{ content_hash: string }>(space(), "agents", { id: r.id });
+    await updateRows(space(), "agents", { id: r.id }, { source_version: "5", source_hash: row!.content_hash });
+    const old = agentSchema.parse(await agents.getAgent(r.id));
+    expect(old).toMatchObject({ allowedTools: ["page_deploy", "page_publish", "page_list"], editedSinceInstall: false, updateAvailable: true });
+    expect(await keyOf(old.skills)).toEqual(["core/build-a-page", "core/house-voice", "core/keep-memory-tidy"]);
+    expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true, edited: false, installedVersion: "5" });
+
+    const u = marketUpdateResult.parse(await web.updateMarketEntry(e.id, { keepCopy: false }));
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "6" });
+    expect(u.copyId).toBeNull();
+    const now = agentSchema.parse(await agents.getAgent(r.id));
+    expect(now).toMatchObject({ allowedTools: [], editedSinceInstall: false, updateAvailable: false });
+    expect(await keyOf(now.skills)).toEqual(["core/design-direction", "core/house-voice", "core/keep-memory-tidy"]);
   });
 
   // #329: the market draws an agent from the seed every other screen draws it from.

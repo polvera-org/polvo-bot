@@ -12,10 +12,9 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives, `MEMORY.md` and the space's shared folder, what each harness may do there, the memory line under a turn and its undo |
-| [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
 | [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the Home (`/office`) page |
-| [GitHub](github.md) | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
+| [GitHub](github.md) | A bot account for your pull requests: the token, repos, the trigger and steps for your automations, reviews an agent asks for, pause, what it never does, the safety rules, and what 0.5.4 removed |
 | [Voice](voice.md) | Dictation and voice calls with an agent through the Voice calls plugin: what it needs, the public address (Tailscale Funnel or a reverse proxy), the settings in order, each agent's voice and look, what the agent can do on a call, hang-up and the call card, costs, limits, troubleshooting, what is not yet tested |
 | [Notifications](notifications.md) | Notifications on your phone or computer: turning them on (iPhone: Home Screen first), what notifies, the test; for admins, the VAPID keys |
 | [Deleting data](deleting-data.md) | Deleting a space or the whole account, and what is left behind |
@@ -25,9 +24,10 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
-| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, voice calls, plugins, the data model |
+| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, orchestration, automations, voice calls, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, reach a plugin from an API route, an automation step, a bundled agent or skill, an MCP tool |
+| [How a run's prompt is built](conversation-context.md) | What goes in the system prompt and the per-run context, when memory, the daily log, the shared index and earlier turns are loaded, how each harness and a voice call receives it, the limits, and the checklist for changing memory |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
 | [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
 | [Landing design system](landing-design-system.html) | Open locally in a browser for the standalone landing page and waitlist reference, live specimens and app recommendations |
@@ -60,12 +60,10 @@ The detail of each part lives next to its code.
 | Shared error base and helpers | [packages/base](../packages/base/README.md) |
 | Shared wire DTOs and schemas | [packages/shared](../packages/shared/README.md) |
 | Plugin runtime and contracts | [packages/kernel](../packages/kernel/README.md) |
-| Runs, tools, approvals, safety, delegation | [packages/engine](../packages/engine/README.md) |
+| Runs, tools, approvals, safety, orchestration | [packages/engine](../packages/engine/README.md) |
 | Database | [packages/db](../packages/db/README.md) |
 | Git checkouts, memory, attachments | [packages/workspaces](../packages/workspaces/README.md) |
 | Automations | [packages/automations](../packages/automations/README.md) |
-| Pages | [packages/pages](../packages/pages/README.md) |
-| The page builder agents use | [packages/site-kit](../packages/site-kit/README.md) |
 | Web tools | [packages/web-tools](../packages/web-tools/README.md) |
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |

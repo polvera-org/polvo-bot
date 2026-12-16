@@ -1,6 +1,8 @@
 // Skills (SKILL.md) and the skill helper.
 import { createSkill, deleteSkill, getSkill, inAgentsTx, isUniqueViolation, listSkills } from "@polvo/db";
 import {
+  SKILL_BODY_MAX,
+  SKILL_FILES_MAX_BYTES,
   skillDraftInput,
   skillDraftResult,
   skillInputSchema,
@@ -16,6 +18,13 @@ import { assistFailure, conflict, notFound } from "../../http/errors.js";
 import { rehashSkill } from "../../market/service.js";
 
 const idParam = z.object({ id: z.uuid() });
+
+/**
+ * A skill with its support files, as JSON: room for the most a skill may hold (1 MiB of files and
+ * the body) even when every character escapes to six (`\u0000`), so a refusal is the schema's 400
+ * naming the file, never a bare 413. The app's default is 1 MiB.
+ */
+const SKILL_REQUEST_LIMIT = 6 * (SKILL_FILES_MAX_BYTES + SKILL_BODY_MAX) + 64 * 1024;
 
 const nameTaken = (err: unknown) => {
   if (isUniqueViolation(err)) return conflict("A skill with that name exists already.");
@@ -39,7 +48,7 @@ export function skillRoutes(app: ZApp, ctx: RouteContext): void {
     items: (await listSkills(spaceOf(req))).map(skillDto),
   }));
 
-  app.post("/api/skills", { schema: { body: skillInputSchema, response: { 201: skillSchema } } }, async (req, reply) => {
+  app.post("/api/skills", { bodyLimit: SKILL_REQUEST_LIMIT, schema: { body: skillInputSchema, response: { 201: skillSchema } } }, async (req, reply) => {
     try {
       const s = await createSkill(spaceOf(req), req.body);
       return reply.code(201).send(skillDto(s));
@@ -54,7 +63,7 @@ export function skillRoutes(app: ZApp, ctx: RouteContext): void {
     return skillDto(s);
   });
 
-  app.patch("/api/skills/:id", { schema: { params: idParam, body: skillPatchSchema, response: { 200: skillSchema } } }, async (req) => {
+  app.patch("/api/skills/:id", { bodyLimit: SKILL_REQUEST_LIMIT, schema: { params: idParam, body: skillPatchSchema, response: { 200: skillSchema } } }, async (req) => {
     try {
       const s = await inAgentsTx(spaceOf(req), async (tx) => {
         const updated = await tx.updateSkill(req.params.id, req.body);

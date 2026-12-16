@@ -1,49 +1,102 @@
+import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
-import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
-import { Badge, Banner, Icon, RowGroup } from "@polvo/ui";
+import { Badge, Banner, Icon, Switch } from "@polvo/ui";
+import { useEffect, useRef } from "react";
+import { Link, useSearchParams } from "react-router";
 
-import { usePlugins, type Plugin } from "../../api";
-import { LinkRow } from "../../components/LinkRow";
+import { useMarket, usePlugins, useUpdatePlugin, type Plugin } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { Section } from "../../components/Section";
+import { Catalog } from "../market/Catalog";
+import { CATALOG_ID } from "../market/lib";
+import { SwitchOffDialog } from "./Dialogs";
 import { markOf, PluginIcon, plural } from "./model";
+import { usePluginSwitch } from "./useSwitch";
 import "./plugins.css";
 
 /**
- * One row, set like a connection on the landing page: the plugin's icon printed on the row, its
- * name with an honest mark for how it is doing in this space, and one line on what it adds (or,
- * when it needs attention, why).
+ * One installed plugin, as a card: its icon, its name with an honest mark for how it is doing in
+ * this space, one line on what it adds (or, when it needs attention, why), then the two things
+ * you can do with it: the gear opens its page to set it up, the switch turns it on or off here.
+ * Switching it off deletes nothing: its settings and keys are kept.
  */
-function PluginRow({ plugin }: { plugin: Plugin }) {
+function PluginCard({
+  plugin,
+  switching,
+  busy,
+}: {
+  plugin: Plugin;
+  switching: ReturnType<typeof usePluginSwitch>;
+  busy: boolean;
+}) {
   const m = markOf(plugin);
+  const nameId = `plugin-card-${plugin.id}`;
+  const on = plugin.state.enabled;
   return (
-    <LinkRow
-      to={`/plugins/${plugin.id}`}
-      className="plugin-row"
-      icon={<PluginIcon id={plugin.id} icon={plugin.icon} />}
-      label={
-        <span className="plugin-row__name" data-mark={m.mark}>
-          {plugin.name}
-          <Badge dot variant={m.badge}>
-            {m.label}
-          </Badge>
+    <article className="plugin-card" data-mark={m.mark} aria-labelledby={nameId}>
+      <div className="plugin-card__top">
+        <span className="plugin-card__icon" aria-hidden="true">
+          <PluginIcon id={plugin.id} icon={plugin.icon} />
         </span>
-      }
-      description={
-        m.reason ? <span className="plugin-row__reason">{m.reason}</span> : plugin.summary
-      }
-    />
+        <h3 id={nameId} className="plugin-card__name">
+          {plugin.name}
+        </h3>
+        <div className="plugin-card__acts">
+          {/* A link drawn as the kit's ghost IconButton: the gear is an address, not an action. */}
+          <Link
+            to={`/plugins/${plugin.id}`}
+            className="polvo-button polvo-button--ghost polvo-icon-button polvo-icon-button--md plugin-card__gear"
+            aria-label={`Configure ${plugin.name}`}
+            title={`Configure ${plugin.name}`}
+          >
+            <span className="polvo-button__icon" aria-hidden="true">
+              <Icon icon={GearSixIcon} />
+            </span>
+          </Link>
+          <Switch
+            aria-label={plugin.name}
+            checked={on}
+            disabled={busy}
+            onCheckedChange={(next) => switching.toggle(plugin, next)}
+          />
+        </div>
+      </div>
+      <p className="plugin-card__line">
+        <Badge dot variant={m.badge}>
+          {m.label}
+        </Badge>
+        <span className="plugin-card__what">{m.reason ?? plugin.summary}</span>
+      </p>
+    </article>
   );
 }
 
-/** Route `/plugins`: what this space has switched on, what it adds, and which need a look. */
+/**
+ * Route `/plugins`: the installed plugins as cards, each with a way in and a switch, then the
+ * marketplace of ready-made agents, skills and routines. A link that opens a group of the shelf
+ * (`?show=agents`) scrolls down to it once both have loaded, so nothing moves it after.
+ */
 export function PluginsPage() {
   const plugins = usePlugins();
+  const update = useUpdatePlugin();
+  const list = plugins.data ?? [];
+  const switching = usePluginSwitch(list, update);
+  const confirm = switching.confirmOff;
+  const market = useMarket();
+  const [params] = useSearchParams();
+  const toCatalog = useRef(params.has("show"));
+  useEffect(() => {
+    if (!toCatalog.current || !plugins.isSuccess || !market.isSuccess) return;
+    toCatalog.current = false;
+    document.getElementById(CATALOG_ID)?.scrollIntoView?.({ block: "start" });
+  }, [plugins.isSuccess, market.isSuccess]);
+
   return (
     <PageScaffold
       title="Plugins"
       back="/settings"
-      description="Add-ons that give your agents new abilities. They come with the app: all you do here is switch them on or off for this space."
+      description="Add-ons that give your agents new abilities, and ready-made agents, skills and routines to add. They all come with the app."
     >
       <QueryView
         query={plugins}
@@ -56,15 +109,13 @@ export function PluginsPage() {
       >
         {(list) => {
           const marks = new Map(list.map((p) => [p.id, markOf(p)]));
-          const on = list
-            .filter((p) => p.state.enabled)
-            .sort(
-              (a, b) =>
-                Number(marks.get(b.id)?.mark === "attention") -
-                Number(marks.get(a.id)?.mark === "attention"),
-            );
-          const off = list.filter((p) => !p.state.enabled);
-          const needing = on.filter((p) => marks.get(p.id)?.mark === "attention");
+          const needing = list.filter(
+            (p) => p.state.enabled && marks.get(p.id)?.mark === "attention",
+          );
+          // A plugin that needs attention comes first, then the ones that are on, then the rest.
+          const rank = (p: Plugin) =>
+            marks.get(p.id)?.mark === "attention" ? 0 : p.state.enabled ? 1 : 2;
+          const sorted = [...list].sort((a, b) => rank(a) - rank(b));
           return (
             <div className="plugins-page">
               {needing.length > 0 ? (
@@ -82,39 +133,34 @@ export function PluginsPage() {
                 </Banner>
               ) : null}
 
-              {on.length > 0 ? (
-                <RowGroup title="Switched on" aside={on.length}>
-                  {on.map((p) => (
-                    <PluginRow key={p.id} plugin={p} />
+              <Section id="installed" title="Installed">
+                <div className="plugins-installed">
+                  {sorted.map((p) => (
+                    <PluginCard
+                      key={p.id}
+                      plugin={p}
+                      switching={switching}
+                      busy={switching.switching}
+                    />
                   ))}
-                </RowGroup>
-              ) : (
-                <p className="plugins-page__quiet">
-                  Nothing is switched on in this space yet. Open one below to see what it adds.
-                </p>
-              )}
-
-              {off.length > 0 ? (
-                <RowGroup title="Switched off" aside={off.length}>
-                  {off.map((p) => (
-                    <PluginRow key={p.id} plugin={p} />
-                  ))}
-                </RowGroup>
-              ) : null}
-
-              <RowGroup note="Plugins give agents new abilities. Ready-made agents, skills and routines live in the marketplace.">
-                <LinkRow
-                  to="/market"
-                  className="plugin-row"
-                  icon={<Icon icon={StorefrontIcon} size={28} weight="regular" />}
-                  label="Marketplace"
-                  description="Ready-made agents, skills and routines to add"
-                />
-              </RowGroup>
+                </div>
+              </Section>
             </div>
           );
         }}
       </QueryView>
+
+      <Catalog />
+
+      {confirm ? (
+        <SwitchOffDialog
+          plugin={confirm.plugin}
+          impact={confirm.impact}
+          busy={update.isPending}
+          onClose={switching.closeConfirm}
+          onConfirm={() => switching.apply(confirm.plugin, false)}
+        />
+      ) : null}
     </PageScaffold>
   );
 }

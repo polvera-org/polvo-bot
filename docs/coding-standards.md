@@ -58,7 +58,7 @@ should.
   thing other packages import. A few packages have secondary entries declared in `exports`:
   `@polvo/base/node`, `@polvo/kernel/harness`, `@polvo/kernel/testing`, `@polvo/db/research`,
   `@polvo/db/github`, `@polvo/db/testing`, `@polvo/shared/automation-graph`, `@polvo/ui/styles.css`,
-  `@polvo/pages/testing`, `@polvo/acp/testing`, `@polvo/character/testing`,
+  `@polvo/acp/testing`, `@polvo/character/testing`,
   `@polvo/plugin-elevenlabs/testing`,
   `@polvo/plugin-github/testing`, `@polvo/plugin-research/testing` and
   `@polvo/plugin-slack/testing`. A `/testing` entry is for tests: ESLint refuses every one in
@@ -104,7 +104,7 @@ should.
 | React component | `PascalCase.tsx` | `SkillRow.tsx` |
 | Hook | `use<Thing>` | `useSkills`, `useSpaceQuery` |
 | Test | `<subject>.test.ts(x)` under `test/` | `test/stream.test.ts` |
-| Tool name | `<plugin id>_<verb>`, lower snake case | `slack_post`, `page_publish` |
+| Tool name | `<plugin id>_<verb>`, lower snake case | `slack_post`, `research_read` |
 | Automation step type | `<plugin id>.<name>` | `core.schedule`, `slack.message` |
 | Bundle key | `<plugin>/<slug>`, never changed once published | `core/pixel` |
 | Environment variable | `POLVO_<NAME>` (three of the API's own have no prefix: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `CREDENTIALS_MASTER_KEY`) | `POLVO_DATA_DIR` |

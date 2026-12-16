@@ -17,9 +17,6 @@ import {
   ApiError,
   canPretendPluginStates,
   pluginIssues,
-  useAgents,
-  useAutomations,
-  useMarket,
   usePlugins,
   useSpaces,
   useUpdatePlugin,
@@ -34,10 +31,11 @@ import { useActiveSpaceId } from "../../state/activeSpace";
 import { Brought } from "./Brought";
 import { DemoStates } from "./DemoStates";
 import { SwitchOffDialog } from "./Dialogs";
-import { hasImpact, impactOf, joinNames, markOf, PluginIcon, Rich, type Impact } from "./model";
+import { markOf, PluginIcon, Rich } from "./model";
 import { SchemaForm } from "./SchemaForm";
 import { SetupGuide } from "./SetupGuide";
 import { useSchemaForm } from "./formState";
+import { usePluginSwitch } from "./useSwitch";
 import { StatusPanel } from "./StatusPanel";
 import "./plugins.css";
 
@@ -74,12 +72,53 @@ export function PluginDetail() {
   );
 }
 
+/** The switch for this space, with the state in words and what it means. */
+function SwitchRow({
+  plugin,
+  spaceName,
+  mark,
+  busy,
+  onToggle,
+}: {
+  plugin: Plugin;
+  spaceName: string;
+  mark: string;
+  busy: boolean;
+  onToggle: (next: boolean) => void;
+}) {
+  const on = plugin.state.enabled;
+  return (
+    <RowGroup>
+      <FormField
+        layout="row"
+        label={on ? `Switched on in ${spaceName}` : `Switched off in ${spaceName}`}
+        description={
+          on
+            ? mark === "attention"
+              ? "It is on, but it is not working yet. See below."
+              : "Your agents here can use it."
+            : plugin.contributes.bundles.length > 0
+              ? "Switch it on to give your agents these abilities. Ready-made things come with it."
+              : "Switch it on to give your agents these abilities."
+        }
+      >
+        {(ids) => (
+          <Switch
+            aria-label={plugin.name}
+            aria-describedby={ids.describedBy}
+            checked={on}
+            disabled={busy}
+            onCheckedChange={onToggle}
+          />
+        )}
+      </FormField>
+    </RowGroup>
+  );
+}
+
 function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
   const { toast } = useToast();
   const update = useUpdatePlugin();
-  const agents = useAgents();
-  const automations = useAutomations();
-  const market = useMarket();
   const spaces = useSpaces();
   const spaceId = useActiveSpaceId();
   const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? "this space";
@@ -87,77 +126,9 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
   // Where the server can sign the CLI in, that leads; pasting a token is tucked away below it.
   const signIn = useSignInFor(plugin);
   const [saving, setSaving] = useState(false);
-  const [confirmOff, setConfirmOff] = useState<Impact | null>(null);
+  const switching = usePluginSwitch(all, update);
   const m = markOf(plugin);
   const on = plugin.state.enabled;
-
-  const apply = (next: boolean) => {
-    const toAdd = next
-      ? plugin.contributes.bundles
-          .map((id) => market.data?.find((e) => e.id === id))
-          .filter((e) => e && !e.installed)
-          .map((e) => e?.name ?? "")
-      : [];
-    update.mutate(
-      { id: plugin.id, patch: { enabled: next } },
-      {
-        onSuccess: (dto) => {
-          setConfirmOff(null);
-          if (!next) {
-            const lost = impactOf(
-              plugin,
-              all,
-              agents.data ?? [],
-              automations.data ?? [],
-            ).automations;
-            toast({
-              title: `${plugin.name} is off`,
-              description:
-                lost.length > 0
-                  ? `${lost.length === 1 ? "1 automation was" : `${lost.length} automations were`} switched off with it.`
-                  : "Your settings are kept.",
-              action: { label: "Undo", onClick: () => apply(true) },
-            });
-            return;
-          }
-          const health = dto.status.health;
-          const added = toAdd.length > 0 ? ` Added ${joinNames(toAdd)}.` : "";
-          if (health && health.status !== "ok")
-            toast({
-              title: `${plugin.name} is on, but it needs attention`,
-              description: `${health.message}${added}`,
-              variant: "warning",
-              duration: 8000,
-            });
-          else
-            toast({
-              title: `${plugin.name} is on`,
-              description: added.trim() || undefined,
-              variant: "success",
-            });
-        },
-        onError: (err) => {
-          setConfirmOff(null);
-          toast({
-            title: err instanceof ApiError ? err.message : `Couldn't change ${plugin.name}.`,
-            description: "Nothing changed.",
-            variant: "danger",
-          });
-        },
-      },
-    );
-  };
-
-  const toggle = (next: boolean) => {
-    if (!next) {
-      const impact = impactOf(plugin, all, agents.data ?? [], automations.data ?? []);
-      if (hasImpact(impact)) {
-        setConfirmOff(impact);
-        return;
-      }
-    }
-    apply(next);
-  };
 
   const focusProblem = () =>
     requestAnimationFrame(() =>
@@ -227,31 +198,13 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
       <div className="plugin">
         <p className="plugin__intro">{plugin.description}</p>
 
-        <RowGroup>
-          <FormField
-            layout="row"
-            label={on ? `Switched on in ${spaceName}` : `Switched off in ${spaceName}`}
-            description={
-              on
-                ? m.mark === "attention"
-                  ? "It is on, but it is not working yet. See below."
-                  : "Your agents here can use it."
-                : plugin.contributes.bundles.length > 0
-                  ? "Switch it on to give your agents these abilities. Ready-made things come with it."
-                  : "Switch it on to give your agents these abilities."
-            }
-          >
-            {(ids) => (
-              <Switch
-                aria-label={plugin.name}
-                aria-describedby={ids.describedBy}
-                checked={on}
-                disabled={update.isPending && update.variables?.patch.enabled !== undefined}
-                onCheckedChange={toggle}
-              />
-            )}
-          </FormField>
-        </RowGroup>
+        <SwitchRow
+          plugin={plugin}
+          spaceName={spaceName}
+          mark={m.mark}
+          busy={update.isPending && update.variables?.patch.enabled !== undefined}
+          onToggle={(next) => switching.toggle(plugin, next)}
+        />
 
         <Section title="What it adds" id="adds">
           {plugin.abilities.length > 0 ? (
@@ -313,11 +266,11 @@ function Loaded({ plugin, all }: { plugin: Plugin; all: Plugin[] }) {
       </div>
 
       <SwitchOffDialog
-        plugin={plugin}
-        impact={confirmOff}
+        plugin={switching.confirmOff?.plugin ?? plugin}
+        impact={switching.confirmOff?.impact ?? null}
         busy={update.isPending}
-        onClose={() => setConfirmOff(null)}
-        onConfirm={() => apply(false)}
+        onClose={switching.closeConfirm}
+        onConfirm={() => switching.apply(plugin, false)}
       />
       <LeaveGuard
         dirty={form.dirty}

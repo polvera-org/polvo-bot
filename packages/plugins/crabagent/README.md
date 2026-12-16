@@ -163,13 +163,36 @@ fills its token prices. The page keeps each provider's model list and key separa
 | `templatesDir` | `--templates-dir`, absolute (`libkrun`, `docker`) |
 | `sandcrabHome` | `SANDCRAB_HOME`, absolute (`libkrun`, `docker`) |
 | `crabdPath` | `SANDCRAB_CRABD`, absolute (`libkrun`, `docker`) |
-| `contextWindow` | `CRABAGENT_CONTEXT_WINDOW`, tokens. Empty: crabagent's own figure (per model family, else 128000) |
+| `contextWindow` | Advanced: the window, in tokens, of a model with none of its own (below). Empty: crabagent's own figure (per model family, else 128000) |
+| `compactAt` | Advanced: the compaction target of every model without its own, a whole percent from 1 to 100. Empty: crabagent's own 40 % |
+| `modelContext` | Advanced: per model, `model = window / target%` separated by `;`, either part alone (`subq-savant-1.4 = 4000000 / 40%; my-model = 25%`). A line for a model not in the list, or one that does not read, is named on the health line |
+| `maxTurns` | Advanced: `SANDCRAB_AGENT_MAX_TURNS`, the most model requests crabagent makes in one turn of its work (crabagent's own default is 100), default 1000. Past it, crabagent stops and asks you to say continue; polvo's run limits (320 turns, 2 h) still apply on top |
 | `binaryPath` | the binary, absolute. Empty: `POLVO_CRABAGENT_BIN`, else the installed one |
 | `approvals`, `billing` | as every ACP harness |
 
-crabagent's other limits (`CRABAGENT_MAX_TURNS`, retries, wall time, tokens and cost per turn, the
-loop limit, the compaction threshold and reserve) are not settings: polvo's own run limits (turns,
-time, budget) end a run, and crabagent's defaults stand below them.
+### Context window and compaction target (#644)
+
+crabagent compacts a conversation once it takes a share of the model's context window, after the
+20000 tokens it keeps for the answer (Sandcrab v0.4.2, `engine/context.rs`). polvo passes both:
+
+- The window (`SANDCRAB_AGENT_CONTEXT_WINDOW`): the model's `modelContext` line, else the list's
+  (the SubQ Savant models carry their true 4000000 tokens, from SubQ's models page), else
+  `contextWindow`, else none and crabagent's own figure. A model crabagent does not know is taken
+  to have 128000 tokens: at its default of 40 % that compacts near 43000 tokens.
+- The target (`SANDCRAB_AGENT_COMPACT_AT`): the agent's own (`RunRequest.compactAtPct`, the agent
+  editor's Advanced, Long conversations), else the model's `modelContext` line, else `compactAt`,
+  else crabagent's own 40 %. Always passed, so the figure the agent editor shows is the one
+  crabagent uses. 100 compacts only when the conversation no longer fits; polvo never passes 0
+  (crabagent's "never").
+
+Every model in the harness's list carries its resolved target (`HarnessModel.compactAtPct`) and
+its window when known, so the agent editor says what an agent with no target of its own gets.
+Other harnesses compact on their own and take no target: the editor hides the field for them.
+
+crabagent's other limits (retries, wall time, tokens and cost per turn, the loop limit, the
+compaction reserve) are not settings: polvo's own run limits (turns, time, budget)
+end a run, and crabagent's defaults stand below them. `maxTurns` is a setting, and polvo's run
+limits apply on top of it too: a run ends at 320 turns or 2 hours, whatever it says.
 
 ## The install
 
@@ -209,7 +232,9 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 | `SANDCRAB_CRABD` | from the settings, when set (`libkrun`, `docker`) |
 | `CRABAGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, `<runDir>/crabagent/sessions`. polvo makes the folder above it (its own, writable by the run's group) and crabagent makes `sessions` itself: it exits with code 1 at start when that folder belongs to another user than the one it runs as, which a folder polvo made would under a run user |
 | `CRABAGENT_ALLOWED_ROOTS` | the workdir and every other folder of the session (below), `:`-separated: crabagent itself refuses any other folder (`directory_not_allowed`). Left unset when a path holds a `:` |
-| `CRABAGENT_CONTEXT_WINDOW` | from the settings, when set |
+| `SANDCRAB_AGENT_CONTEXT_WINDOW` | the model's window, when known (above). Never `CRABAGENT_CONTEXT_WINDOW`, its legacy alias |
+| `SANDCRAB_AGENT_COMPACT_AT` | the compaction target, 1 to 100, always (above) |
+| `SANDCRAB_AGENT_MAX_TURNS` | from the `maxTurns` setting, 1000 when it is empty. Never `CRABAGENT_MAX_TURNS`, its legacy alias |
 | `CRABAGENT_ACP_MODE` | `ask` |
 | `CRABAGENT_PERMISSION_TIMEOUT_SECS` | 86400: an owner may answer hours later; polvo's run limits end the run first |
 | `CRABAGENT_MCP_CALL_TIMEOUT_SECS` | 240: longer than polvo holds one tool call (below) |
@@ -490,7 +515,10 @@ the refusals, the session's folders and allowed roots, the skills folder and its
 (limits, a full context, model failures by class), compaction, cost and tokens, the model-proxy route of
 each routed provider (the key absent from argv, the environment and every run file), the refusals
 where the tools would share the process with a key, and that a launcher bound for harness runs
-never sees the process of crabagent's own sandbox. `test/host-sandbox.test.ts`: the `polvo`
+never sees the process of crabagent's own sandbox. `test/profile.test.ts` also checks that
+`SANDCRAB_AGENT_MAX_TURNS` is in the launch's env only when a limit is set, and
+`test/plugin.test.ts` that a saved `maxTurns` reaches it and the empty field gives 1000.
+`test/host-sandbox.test.ts`: the `polvo`
 backend on the run launcher, its argv, environment and per-run state root, the mirrors `ro` in the
 launch spec, the key never in an environment, and the refusals (no run user, no proxy grant); a
 computer run: the engine's env unchanged, crabagent from the harness root only, under the gate a
@@ -711,5 +739,5 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
   the read-only skills folder and follows it. Checked against the scripted agent only.
 - polvo's egress proxy URL carries a user and a password; that crabagent's clients send them was
   not tried.
-- Tools the measured list lacks (`delegate`, proposals, the `permission` tool, tools of plugins
+- Tools the measured list lacks (proposals, the `permission` tool, tools of plugins
   that need an account to list them).

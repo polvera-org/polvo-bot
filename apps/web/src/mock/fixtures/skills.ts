@@ -6,6 +6,7 @@ type SkillFixture = Pick<SkillRow, "id" | "spaceId" | "name" | "description" | "
   Partial<SkillRow>;
 
 const skill = (s: SkillFixture): SkillRow => ({
+  files: [],
   isBundled: false,
   bundledVersion: null,
   createdByKind: "user",

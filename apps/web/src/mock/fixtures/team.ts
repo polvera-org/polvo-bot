@@ -60,7 +60,7 @@ export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
   {
     from: "core/lead",
     to: "core/pixel",
-    why: "The main agent hands page work to the designer.",
+    why: "The main agent hands visual design to the designer.",
   },
   {
     from: "core/lead",
@@ -130,7 +130,7 @@ export const READY_MADE_AGENTS: readonly {
   {
     key: "core/pixel",
     name: "Pixel",
-    job: "Designs and builds a small website, and asks you before it goes live",
+    job: "Sets the look of a product and shows it as an HTML mockup before anyone builds it",
     avatarSeed: "pixel-page-maker",
   },
   {

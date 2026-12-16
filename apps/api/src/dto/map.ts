@@ -15,6 +15,7 @@ import type {
   SessionWorkspace,
   SpaceEgressRow,
   Skill,
+  SkillFile,
   Space,
   SpaceSettings,
   Thread,
@@ -172,6 +173,7 @@ export function agentDto(
     characterStyle: a.characterStyle,
     characterLook: a.characterLook,
     voiceId: a.voiceId,
+    compactAtPct: a.compactAtPct,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,
@@ -183,6 +185,12 @@ export function agentDto(
   };
 }
 
+/** A skill's support files as responses list them: path and UTF-8 size, never the content. */
+const skillFilesInfo = (files: Skill["files"]): SkillDto["files"] =>
+  Array.isArray(files)
+    ? (files as SkillFile[]).map((f) => ({ path: f.path, bytes: Buffer.byteLength(f.content, "utf8") }))
+    : [];
+
 export function skillDto(s: Skill): SkillDto {
   const bundled = s.sourcePlugin !== null;
   return {
@@ -190,6 +198,7 @@ export function skillDto(s: Skill): SkillDto {
     name: s.name,
     description: s.description,
     body: s.body,
+    files: skillFilesInfo(s.files),
     isBundled: bundled,
     bundledVersion: s.sourceVersion,
     editedSinceInstall: bundled && edited(s),
@@ -461,9 +470,7 @@ export function approvalDto(a: ApprovalView): ApprovalDto {
   const kind: ApprovalDto["kind"] =
     a.origin.kind === "session_action" && a.origin.action === "pr"
       ? "pull_request"
-      : a.tool === "page_publish"
-        ? "page_publish"
-        : "tool";
+      : "tool";
   return {
     id: a.id,
     kind,

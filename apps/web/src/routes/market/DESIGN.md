@@ -1,4 +1,11 @@
-# Marketplace: `/market` and `/market/*` (a listing)
+# Marketplace: a section of `/plugins`, and `/plugins/catalog/*` (a listing)
+
+Since #624 the marketplace is not a page of its own: it is the **Marketplace** section of the Plugins page,
+directly under Installed, so plugins and ready-made things are one place with one way in (Settings › Plugins).
+Old links still land: `/market` (and `/market?show=skills`) redirects to `/plugins` with the same query,
+`/market/<id>` to `/plugins/catalog/<id>`, and a bare `/plugins/catalog` to `/plugins` (`index.tsx`). Links from
+other screens use `catalogPath(kind)` (`/plugins?show=agents`) and `listingPath(id)` from `lib.ts`; a `?show=` link
+scrolls the page down to the shelf once both lists have loaded.
 
 ## Who, and what for
 
@@ -25,9 +32,10 @@ waits on you and a chat bubble.
 - **No mascot where you say yes.** The update sheet, the take-out dialog and the "needs Slack" banner are plain
   words and buttons.
 
-## The shelf (`/market`)
+## The shelf (the Marketplace section of `/plugins`)
 
-In order, and each only when it has something to say:
+A `Section` titled _Marketplace_ with one line under it (free, ships with polvo, adding puts your own copy in the
+space). It loads on its own, so a slow catalog never holds the plugin cards. In order, and each only when it has something to say:
 
 1. **The moment** after an add (below).
 2. **A newer version is available**: rows for things you have that have a newer version, each with the one-line
@@ -40,7 +48,7 @@ In order, and each only when it has something to say:
 4. **The shelf**: a segmented control (Agents 10, Skills 12, Routines 5), one group at a time, `?show=skills` in the
    address so a link can land on one. A search box appears only in a group of 10 or more (today: skills).
    What you can still add comes first; what you have follows with a quiet mark.
-5. A link row to Plugins ("Some come with add-ons"), and, in the mock only, _Demo states_.
+5. In the mock only, _Demo states_. (The old link row to Plugins is gone: they are on the same page now.)
 
 A row: the agent in its look, a scroll (skill) or clock/hand/bolt (routine, from its trigger); name; one line (the
 job; the "Use this when" line; "Weekdays at 8. What it does"); then **Add**, or a quiet mark: _Added_, _Newer
@@ -49,9 +57,10 @@ stretches over the row; Add sits above it. This is the one place a row holds bot
 with a stretched link, not nested interactive content, and it lets adding be one tap while reading first is also
 one tap.
 
-## A listing (`/market/core/juno`)
+## A listing (`/plugins/catalog/core/juno`)
 
-The id is a bundle key with a slash, so the route is a splat. Order: the pitch (one sentence, why you would want it;
+The id is a bundle key with a slash, so the route is a splat (it ranks above `/plugins/:pluginId`). Back goes up to
+the Plugins page on the listing's group of the shelf. Order: the pitch (one sentence, why you would want it;
 for an agent, the agent itself stands next to it) → **the promise** → what it needs → facts → the one button
 (pinned in the footer).
 

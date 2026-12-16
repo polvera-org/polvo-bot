@@ -5,7 +5,6 @@ import type { Automations } from "@polvo/automations";
 import type { Catalog } from "@polvo/bundles";
 import type { CredentialStore, Engine, HarnessInstaller, HarnessLogin, IsolationSelfTest } from "@polvo/engine";
 import type { Kernel, Redactor, SpaceRef } from "@polvo/kernel";
-import type { PagesService } from "@polvo/pages";
 import type { createAssist } from "@polvo/router";
 import type { HarnessCheck } from "@polvo/shared";
 import type { Workspaces } from "@polvo/workspaces";
@@ -39,16 +38,6 @@ export interface ApiDeps {
   credentials: CredentialStore;
   /** Started after the kernel and engine; `bundleDeps` wired to `market.bundleDeps` (see `createMarket`). */
   automations: Automations;
-  pages: {
-    service: PagesService;
-    /** The binding of an approval, to finish an owner publish after it was approved. */
-    approvalBinding?: (space: SpaceRef, approvalId: string) => Promise<unknown>;
-    /**
-     * For the sign-in hand-off (`GET /api/pages/open/…`): the pages listener's live-link key and
-     * its public address. Absent (hand-built test deps): that route answers 404.
-     */
-    live?: { secret: Buffer; baseUrl: string };
-  };
   /** `@polvo/bundles`'s `catalog`. */
   catalog: Catalog;
   /** `createAssist(routerConfigFromEnv(env))`. Without a key it answers `unavailable`. */
