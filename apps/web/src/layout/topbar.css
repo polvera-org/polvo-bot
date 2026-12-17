@@ -77,6 +77,12 @@
 .shell-tabs__item:has(> .shell-tab--file) {
   --shell-tab-min: 176px;
 }
+/* A group's tab holds its layout glyph, a name and the pane count (the mockup's `.tab--group`). */
+.shell-tabs__item:has(> .shell-tab--group) {
+  --shell-tab-min: 168px;
+  flex-basis: 250px;
+  max-width: 280px;
+}
 .shell-tabs__item > .polvo-window-tab {
   flex: 1 1 auto;
   min-width: 0;

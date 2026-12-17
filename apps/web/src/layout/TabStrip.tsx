@@ -4,6 +4,7 @@ import {
   AgentAvatar,
   CountBadge,
   Icon,
+  PaneGlyph,
   Reorderable,
   Tooltip,
   TypingDots,
@@ -16,7 +17,8 @@ import { RoutineMark } from "../components/RoutineMark";
 import { SpaceRootMedia } from "../routes/folders/SpaceRootLabel";
 import { fileIconOf } from "../routes/folders/fileKind";
 import { parseSpaceTabId } from "../routes/folders/spaceUrls";
-import { useStage } from "./panes/useStage";
+import { layoutRects } from "./panes/geometry";
+import { useStage, type StagePane, type StageTab } from "./panes/useStage";
 import type { OpenChat } from "./useTabThreads";
 
 /** A tab's 24px face: the agent's, a routine's bolt, a file's icon (a space file: its root's avatar or glyph), nothing while the chat is read. */
@@ -77,8 +79,53 @@ export function tabHint(chat: OpenChat): string {
 }
 
 /**
- * The open chats as window tabs: one per chat, any agent, in the order the owner left them (a new
- * tab opens at the end). Dragging a tab, or Space then the arrows on it, changes the place.
+ * The worst state inside a group, for the mark at the end of its tab: needs you, then failed, then
+ * working, then the unread total of its chats (multiplexing blueprint 2.11). `chat` is the pane
+ * whose state it is (none for an unread total or nothing).
+ */
+export function groupState(panes: readonly StagePane[]): {
+  face: "needs-you" | "failed" | "working" | "done" | "idle";
+  unread: number;
+  chat: OpenChat | null;
+} {
+  const chats = panes.flatMap((p) => (p.chat ? [p.chat] : []));
+  for (const face of ["needs-you", "failed", "working"] as const) {
+    const chat = chats.find((c) => c.face === face);
+    if (chat) return { face, unread: 0, chat };
+  }
+  const unread = chats.reduce((n, c) => n + c.unread, 0);
+  return { face: unread > 0 ? "done" : "idle", unread, chat: null };
+}
+
+/** A group's tab in words: its name, its size, and the state that matters inside. */
+export function groupSpoken(tab: StageTab): string {
+  const state = groupState(tab.panes);
+  const size = `group of ${tab.panes.length} panes`;
+  if (state.chat?.status) return `${tab.name}, ${size}, ${state.chat.label} ${state.chat.status}`;
+  if (state.unread > 0) return `${tab.name}, ${size}, ${state.unread} new`;
+  return `${tab.name}, ${size}`;
+}
+
+/** The mark at the end of a group's tab: its worst state, in the shapes of `TabMark`. */
+function GroupMark({ tab, selected }: { tab: StageTab; selected: boolean }) {
+  const state = groupState(tab.panes);
+  return (
+    <TabMark
+      chat={{ ...tab.chat, kind: "agent", face: state.face, unread: state.unread }}
+      selected={selected}
+    />
+  );
+}
+
+/** A group's face in the strip: its layout drawn small, the focus pane solid. */
+export function GroupMedia({ tab }: { tab: StageTab }) {
+  return <PaneGlyph rects={layoutRects(tab.root)} active={[tab.focus]} />;
+}
+
+/**
+ * The open chats as window tabs: one per chat, file or group of panes, in the order the owner left
+ * them (a new tab opens at the end). A group shows its layout drawn small, its name, its pane count
+ * and the worst state inside. Dragging a tab, or Space then the arrows on it, changes the place.
  */
 export function TabStrip() {
   const { tabs, activeTab, selectTab, closeTab, reorder } = useStage();
@@ -105,13 +152,39 @@ export function TabStrip() {
     <WindowTabs ref={strip} aria-label="Open chats" className="shell-tabs">
       <Reorderable
         axis="horizontal"
-        items={tabs.map((t) => ({ id: t.id, label: t.chat.title }))}
+        items={tabs.map((t) => ({ id: t.id, label: t.group ? t.name : t.chat.title }))}
         itemClassName="shell-tabs__item"
         onReorder={reorder}
         renderItem={({ id }) => {
           const tab = tabs.find((t) => t.id === id)!;
-          const chat = tab.chat;
           const selected = tab.id === active;
+          const tabStop = !anySelected && tabs[0]?.id === tab.id;
+          if (tab.group) {
+            return (
+              <Tooltip
+                content={`${tab.name} · group of ${tab.panes.length}`}
+                trigger={(tip) => (
+                  <WindowTab
+                    {...tip}
+                    className="shell-tab--group"
+                    selected={selected}
+                    tabStop={tabStop}
+                    media={<GroupMedia tab={tab} />}
+                    label={tab.name}
+                    count={tab.panes.length}
+                    mark={<GroupMark tab={tab} selected={selected} />}
+                    accessibleName={groupSpoken(tab)}
+                    controls="shell-stage"
+                    onSelect={() => selectTab(tab.id)}
+                    onClose={() => closeTab(tab.id)}
+                    closeLabel={`Close the group "${tab.name}"`}
+                    closeTitle={selected ? "Close group (Alt+W)" : "Close group"}
+                  />
+                )}
+              />
+            );
+          }
+          const chat = tab.chat;
           const isFile = chat.kind === "file" || chat.kind === "space";
           return (
             <Tooltip
@@ -121,7 +194,7 @@ export function TabStrip() {
                   {...tip}
                   className={isFile ? "shell-tab--file" : undefined}
                   selected={selected}
-                  tabStop={!anySelected && tabs[0]?.id === tab.id}
+                  tabStop={tabStop}
                   media={<TabMedia chat={chat} />}
                   label={chat.label}
                   detail={chat.detail ?? undefined}

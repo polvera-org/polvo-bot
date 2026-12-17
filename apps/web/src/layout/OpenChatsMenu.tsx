@@ -13,8 +13,12 @@ import {
 import type { ReactElement } from "react";
 import { useNavigate } from "react-router";
 
-import { TabMedia } from "./TabStrip";
+import { GroupMedia, groupSpoken, TabMedia } from "./TabStrip";
 import { useStage } from "./panes/useStage";
+import type { OpenChat } from "./useTabThreads";
+
+/** A chat's or file's tab in the menu: its title, and its state when there is one to say. */
+const tabWords = (chat: OpenChat) => (chat.status ? `${chat.title}, ${chat.status}` : chat.title);
 
 /**
  * "Open chats": every open chat in strip order with its state in words, the ways to close tabs,
@@ -33,14 +37,14 @@ export function OpenChatsMenu({
   return (
     <Menu aria-label="Open chats" placement="bottom-end" trigger={trigger}>
       {tabs.length === 0 ? <MenuItem disabled>No open chats</MenuItem> : null}
-      {tabs.map(({ id, chat }) => (
+      {tabs.map((tab) => (
         <MenuItem
-          key={id}
-          icon={<TabMedia chat={chat} />}
-          aria-current={id === activeTab?.id || undefined}
-          onSelect={() => selectTab(id)}
+          key={tab.id}
+          icon={tab.group ? <GroupMedia tab={tab} /> : <TabMedia chat={tab.chat} />}
+          aria-current={tab.id === activeTab?.id || undefined}
+          onSelect={() => selectTab(tab.id)}
         >
-          {chat.status ? `${chat.title}, ${chat.status}` : chat.title}
+          {tab.group ? groupSpoken(tab) : tabWords(tab.chat)}
         </MenuItem>
       ))}
       {tabs.length > 0 ? <MenuSeparator /> : null}
