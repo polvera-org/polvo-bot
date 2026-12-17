@@ -480,12 +480,14 @@ describe("on a phone", () => {
   const header = () =>
     within(screen.getByRole("main").querySelector<HTMLElement>(".polvo-screen__bar")!);
 
-  it("has no strip; the chat's header lists the open chats, and picking one replaces the entry", async () => {
+  it("has no top bar, its strip is in the phone header; the chat's header lists the open chats, and picking one replaces the entry", async () => {
     const u = user();
     save([CHAT.zineCover, CHAT.zineGlossary]);
     const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, phone);
     await screen.findByTestId("thread-face", {}, { timeout: 3000 });
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(
+      within(document.querySelector<HTMLElement>(".phone-header")!).getAllByRole("tab"),
+    ).toHaveLength(2);
     expect(document.querySelector(".shell__bar")).toBeNull();
     await u.click(await header().findByRole("button", { name: "Open chats, 2" }));
     await u.click(
