@@ -9,5 +9,6 @@ hosts and ports through the egress proxy, with its network on or off, private an
 addresses included when the address itself is listed (a tailnet machine by its `100.x` address).
 Loopback and link-local stay refused, so an ssh tunnel ending on the server's loopback is not
 reachable this way, and everything not listed is refused as before. A bad entry is a warning at
-start and is ignored. **Settings › Security** shows the list to the owner, read-only. What it
-gives up: a run tricked by what it reads can reach every listed host on its listed port.
+start and is ignored. Runs are told the list and how to ssh through the proxy. **Settings ›
+Security** shows the list to the space's owner, read-only. What it gives up: a run tricked by
+what it reads can reach every listed host on its listed port.

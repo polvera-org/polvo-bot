@@ -647,7 +647,10 @@ or the harness sign-in. **What it gives up:** a run tricked by what it reads can
 host on its listed port, with whatever that service lets an unauthenticated or key-holding client
 do, so list only services you would let any of your agents use. The proxy opens TCP tunnels only:
 tools that ignore `HTTPS_PROXY`, such as `ssh`, need a `ProxyCommand` that sends `CONNECT
-host:port` with the run's proxy credentials.
+host:port` with the run's proxy credentials. When the list is not empty, a run that goes through
+the proxy is told the entries and one ssh line for that in its notes (`trustedHostsLine`,
+`SSH_PROXY_COMMAND` in the engine's runs/instructions.ts: bash `/dev/tcp` and base64 only, since
+the image has no nc or socat). With the list empty its notes say nothing about it.
 
 Where the connection leaves from: on a Docker install, Sandcrab included, the proxy runs in the API
 inside the workspace container, on polvo's bridge network (`POLVO_NET_SUBNET`, default
@@ -671,7 +674,8 @@ run's details in the chat show a **Network** section (hosts reached, with counts
 why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
 filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`). Connections to
 trusted hosts are counted and shown there like any other. The same screen shows the owner the
-trusted hosts the server holds, read-only (`GET /api/instance/trusted-hosts`, owner only).
+trusted hosts the server holds, read-only, to the space's owner only (`GET /api/space/trusted-hosts`;
+a member, even the install's owner, is refused).
 
 ### The browser
 
