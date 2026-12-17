@@ -156,6 +156,8 @@ describe("pane headers and the active pane", () => {
     await composer("Researcher");
     const bar = () => document.querySelector<HTMLElement>(".shell-bar__context")!;
     await waitFor(() => expect(bar().childElementCount).toBeGreaterThan(0));
+    // the chat's own controls, once: a chat draws no bar of its own to lift on a wide screen
+    expect(within(bar()).getAllByRole("button", { name: "Call Researcher" })).toHaveLength(1);
     const before = bar().innerHTML;
     fireEvent.pointerDown(stage().querySelector(`[data-leaf="${paneId("pkg")}"] .pane__body`)!);
     await waitFor(() =>

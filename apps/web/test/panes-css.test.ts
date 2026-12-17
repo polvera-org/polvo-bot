@@ -24,7 +24,20 @@ describe("panes.css", () => {
     expect(narrow).toContain(".pane--group .composer__field");
     expect(narrow).toContain('"plus box actions"');
     expect(narrow).toContain("min-width: 12ch");
-    expect(css.match(/@container/g)).toHaveLength(1);
+    expect(css.match(/@container/g)).toHaveLength(2);
+  });
+
+  it("under 330 px a group pane's conversation keeps narrow margins and its cards stack their facts", () => {
+    // measured in a browser (step 10 review): a consent card at a 240 px pane was 84 px wide with
+    // 18 elements past its edge; with this rule it is 172 px with none
+    const narrow = block("@container (max-width: 329px)");
+    expect(narrow).toContain(".pane--group .chat {");
+    expect(narrow).toContain(".pane--group .chat-facts > div");
+    expect(narrow).toContain("grid-template-columns: minmax(0, 1fr)");
+    expect(narrow).toContain("white-space: normal");
+    for (const rule of narrow.match(/^ +[^\s@][^{;\n]*\{$/gm) ?? []) {
+      expect(rule.trim().startsWith(".pane--group "), rule).toBe(true);
+    }
   });
 
   it("the active pane's header is paper with a 2 px ink rule on top", () => {

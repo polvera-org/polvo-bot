@@ -120,3 +120,43 @@
     min-width: 12ch;
   }
 }
+
+/* the empty pane: Home's team, smaller; its faces are buttons (Home's are links) */
+.pane-empty {
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-5) var(--polvo-space-3);
+}
+.pane-empty__title {
+  font-size: var(--polvo-text-xl);
+}
+.pane-empty__agent {
+  font: inherit;
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+/* A pane under 330 px (a narrow group pane): the conversation keeps narrower margins, its cards
+   stack their facts (label over value) and take less padding, and their buttons may wrap their
+   words, so nothing runs past a card's edge. Only a group's pane is a container: a plain tab is
+   untouched. */
+@container (max-width: 329px) {
+  .pane--group .chat {
+    padding-inline: var(--polvo-space-2);
+  }
+  .pane--group .turn {
+    padding-right: 0;
+  }
+  .pane--group .chat-card--consent {
+    padding: var(--polvo-space-2);
+  }
+  .pane--group .chat-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .pane--group .chat-card__actions > .polvo-button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+}

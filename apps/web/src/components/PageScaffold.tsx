@@ -80,11 +80,17 @@ function useScreenNames(title: ReactNode, documentTitle: string | undefined, spe
 function usePaneChrome(bar: boolean | undefined): {
   speaks: boolean;
   bar: boolean | undefined;
-  grouped: boolean;
+  /** In a group: the bar's controls go to the top bar instead (while the pane is active). */
+  lifted: boolean;
 } {
   const pane = usePane();
   const grouped = pane?.grouped === true;
-  return { speaks: pane === null || pane.active, bar: grouped ? false : bar, grouped };
+  // A screen that draws no bar of its own here (a chat on a wide screen) has nothing to lift.
+  return {
+    speaks: pane === null || pane.active,
+    bar: grouped ? false : bar,
+    lifted: grouped && bar !== false,
+  };
 }
 
 /**
@@ -192,7 +198,7 @@ export function PageScaffold({
         showBack ? <BackButton onClick={goBack} /> : null,
         leading,
       )}
-      actions={pane.grouped ? null : barActions}
+      actions={pane.lifted ? null : barActions}
       fab={
         primaryAction && phone ? (
           <Fab
@@ -206,7 +212,7 @@ export function PageScaffold({
     >
       {/* In a group the pane header stands for the bar: the screen's own controls go to the top
           bar's end while its pane is the active one (multiplexing blueprint Q16 a). */}
-      {pane.grouped && barActions ? <BarContext>{barActions}</BarContext> : null}
+      {pane.lifted && barActions ? <BarContext>{barActions}</BarContext> : null}
       {children}
     </Screen>
   );
