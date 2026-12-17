@@ -61,6 +61,7 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   // A Postgres URL with its password, like DATABASE_URL: masked whole, not only by urlParts.
   POLVO_DB: "secret",
   POLVO_EGRESS_ALLOW: "plain",
+  POLVO_EGRESS_TRUSTED_HOSTS: "plain",
   POLVO_EGRESS_PORT: "plain",
   POLVO_ELEVENLABS_API_BASE: "plain",
   POLVO_GID: "plain",

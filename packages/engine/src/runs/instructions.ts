@@ -17,6 +17,7 @@ import { CREDENTIAL_PROXY_SPECS } from "@polvo/base";
 
 import type { RunCapabilities } from "./capabilities.js";
 import type { ProxiedKey } from "./credential-proxy.js";
+import type { TrustedHost } from "../egress/index.js";
 
 import { dataBlock, handOverBlock, recordBlock } from "./record.js";
 import { SYSTEM_INSTRUCTIONS } from "./system-instructions.js";
@@ -71,6 +72,11 @@ export function runInstructions(p: {
    * file-tools rule and the web tools' curl line. Absent or false: the text is exactly as before.
    */
   computer?: boolean;
+  /**
+   * `POLVO_EGRESS_TRUSTED_HOSTS` (#761), for a run that has an egress grant: `trustedHostsLine`.
+   * Absent or empty: the text is exactly as before.
+   */
+  trustedHosts?: readonly TrustedHost[];
 }): string {
   const lines: string[] = [`You are ${p.agent.name}, working for ${p.ownerName}.`];
   if (p.computer) {
@@ -109,6 +115,7 @@ export function runInstructions(p: {
       "Create and change files with your file tools, never with shell commands (no `cat > file`, heredocs, `sed -i`, `tee` or redirection): a shell command that writes files stops and waits for the owner's approval every time. Keep each shell command short and to one job, so the owner can read what they are approving.",
       RUN_ENDS_LINE,
     );
+  if (p.trustedHosts && p.trustedHosts.length > 0) lines.push(trustedHostsLine(p.trustedHosts));
   lines.push(OWNER_FACING_LINE);
   if (p.hasTools) {
     lines.push(
@@ -454,6 +461,27 @@ export function computerLines(c: Pick<RunCapabilities, "repository">): string {
   ]
     .filter((x): x is string => x !== null)
     .join("\n");
+}
+
+/**
+ * ssh's ProxyCommand through the egress proxy (#761): ssh ignores HTTPS_PROXY, and a run reaches
+ * nothing but the proxy. ssh runs it as `$SHELL -c "exec <this>"` after putting in %h and %p, so
+ * it holds no other `%` (ssh refuses unknown tokens) and no single quote (the run's notes wrap it
+ * in one). Only bash (`/dev/tcp`) and base64: the image has no nc or socat. It reads the proxy and
+ * its credentials from the run's HTTPS_PROXY, sends `CONNECT host:port` (IPv6 in brackets), fails
+ * with the proxy's status line on stderr unless 200, skips the answer's headers, then relays. The
+ * writer half (stdin kept on fd 4: bash gives a background job /dev/null) stops the reader when
+ * ssh closes stdin; the reader alone holds stdout, so ssh sees the end when the far side closes.
+ */
+export const SSH_PROXY_COMMAND = String.raw`bash -c "p=\${HTTPS_PROXY#*://}; a=\${p/@*/}; h=\${p#*@}; case %h in *:*) t=[%h];; *) t=%h;; esac; exec 3<>/dev/tcp/\${h/:*/}/\${h#*:}; printf \"CONNECT \$t:%p HTTP/1.1\r\nHost: \$t:%p\r\nProxy-Authorization: Basic \$(echo -n \$a | base64 -w0)\r\n\r\n\" >&3; read -r s <&3; case \$s in *\ 200\ *) ;; *) echo egress proxy: \$s >&2; exit 1;; esac; while read -r l <&3 && [ \${#l} -gt 1 ]; do :; done; exec 4<&0; { cat <&4 >&3; kill \$\$; } >/dev/null & exec cat <&3 4<&-"`;
+
+/** "host:port", IPv6 in brackets. */
+const hostPortOf = (h: TrustedHost): string =>
+  `${h.host.includes(":") ? `[${h.host}]` : h.host}:${h.port}`;
+
+/** The trusted hosts open to a run (#761), and the one ssh line through the egress proxy. */
+export function trustedHostsLine(hosts: readonly TrustedHost[]): string {
+  return `Besides that, these hosts the owner trusts are open to you on exactly these ports, through the egress proxy: ${hosts.map(hostPortOf).join(", ")}. ssh ignores HTTPS_PROXY, so connect with: ssh -o 'ProxyCommand=${SSH_PROXY_COMMAND}' <user>@<host> (add -p <port> when the port is not 22).`;
 }
 
 /**

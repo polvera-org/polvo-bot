@@ -18,7 +18,7 @@ import type { Launcher } from "@polvo/kernel/harness";
 import type { Workspaces } from "@polvo/workspaces";
 
 import type { EngineBudget } from "../budget/index.js";
-import type { EgressProxy } from "../egress/index.js";
+import type { EgressProxy, TrustedHost } from "../egress/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
 import type { RouterHook } from "../routing/index.js";
@@ -76,6 +76,8 @@ export interface EngineConfig {
   holdMs: number | null;
   /** `POLVO_EGRESS_ALLOW`, already split. */
   egressAllow: string[];
+  /** `POLVO_EGRESS_TRUSTED_HOSTS`, already parsed: exact `host:port` every run may reach (#761). */
+  egressTrusted: TrustedHost[];
   /** USER and LOGNAME of the child in development. */
   harnessUser: string | null;
   /** PATH of the child. Default: `buildHarnessEnv`'s. */
@@ -172,6 +174,7 @@ export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {
   toolTimeoutMs: 120_000,
   holdMs: null,
   egressAllow: [],
+  egressTrusted: [],
   harnessUser: null,
   harnessPath: null,
   scratchNetwork: false,

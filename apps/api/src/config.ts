@@ -8,13 +8,13 @@ import path from "node:path";
 import { CodedError, errorMessage } from "@polvo/base";
 import { dbConfigFrom } from "@polvo/db";
 import type { DbConfig } from "@polvo/db";
-import type { EngineHostSettings } from "@polvo/engine";
+import type { EngineHostSettings, TrustedHost } from "@polvo/engine";
 import { HARNESS_ID_RE } from "@polvo/kernel";
 
 import { engineSettingsFrom } from "./config/engine.js";
 import { isWorkspaceContainer, isolationFrom, requireIsolationFrom } from "./config/isolation.js";
 import type { Isolation } from "./config/isolation.js";
-import { allowedHostsFrom, egressAllowFrom, githubFrom, sidePortsFrom, trustedProxyFrom } from "./config/network.js";
+import { allowedHostsFrom, egressAllowFrom, egressTrustedFrom, githubFrom, sidePortsFrom, trustedProxyFrom } from "./config/network.js";
 import type { GithubBases, SidePorts } from "./config/network.js";
 import { createReader } from "./config/read.js";
 import type { Env, Reader, UidRange } from "./config/read.js";
@@ -39,6 +39,7 @@ export type { SandcrabSettings } from "./config/sandcrab.js";
 export {
   allowedHostsFrom,
   egressAllowFrom,
+  egressTrustedFrom,
   githubFrom,
   loopbackGitBaseOf,
   sidePortsFrom,
@@ -128,6 +129,11 @@ export interface ApiConfig {
    * commas and white space and normalized. An entry that is not a host name is a warning.
    */
   egressAllow: string[];
+  /**
+   * `POLVO_EGRESS_TRUSTED_HOSTS`: exact `host:port` targets every run may reach, private-network
+   * addresses included when listed. Loopback and link-local never. A bad entry is a warning.
+   */
+  egressTrusted: TrustedHost[];
   /** `POLVO_WEB_DIST`: the built web app to serve. Null: the API serves no static files. */
   webDist: string | null;
   /** `NODE_ENV === "production"`: `__Host-` cookies, Secure. */
@@ -301,6 +307,7 @@ export function loadConfig(env: Env): ApiConfig {
     problems.push("POLVO_HARNESS_LOGIN_UID must differ from POLVO_HARNESS_CHECK_UID.");
 
   const egressAllow = egressAllowFrom(r, warnings);
+  const egressTrusted = egressTrustedFrom(r, warnings);
   const allowedHosts = allowedHostsFrom(r, [publicUrl], problems);
 
   const testPgUrl = str("POLVO_TEST_PG_URL");
@@ -362,6 +369,7 @@ export function loadConfig(env: Env): ApiConfig {
     harnessCheckUid,
     harnessLoginUid,
     egressAllow,
+    egressTrusted,
     webDist: str("POLVO_WEB_DIST"),
     production,
     logLevel: str("POLVO_LOG_LEVEL") ?? "info",

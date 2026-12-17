@@ -112,6 +112,7 @@ with code 3, "polvo could not start".
 | `POLVO_MAX_RUNS` | whole number 1–64, default `4` | problem |
 | `POLVO_TEST_PG_URL` | `postgres://` URL of a separate Postgres for the runs' test databases. Unset: off | not a `postgres://` URL, or the live database's host and port: problem |
 | `POLVO_EGRESS_ALLOW` | extra hosts or `*.domain` runs may reach with network off, separated by commas or white space | an entry that is not a host name: warning, the entry is ignored |
+| `POLVO_EGRESS_TRUSTED_HOSTS` | exact `host:port` (or `[IPv6]:port`) entries every run may reach, network on or off, on that port; a private or tailnet address only when the address itself is listed. Loopback and link-local never. Separated by commas or white space. What it gives up: a tricked run can reach every listed host on its port (docs/security.md) | no port, a wildcard, or loopback, link-local or another address no run may reach: warning, the entry is ignored |
 | `POLVO_AUTONOMY` | unset, empty or `on`: each agent's own setting decides. Anything else: off for every agent | |
 | `POLVO_COMPUTER` | only `on` turns the agent's computer on | |
 | `POLVO_MIN_FREE_GB` | number of GB left free on the data disk, default `5`; `0` turns it off | problem |

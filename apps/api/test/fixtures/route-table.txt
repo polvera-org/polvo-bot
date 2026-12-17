@@ -93,6 +93,7 @@ GET /api/space-files/roots private space -
 GET /api/space-files/tree private space -
 GET /api/space/egress private space -
 GET /api/space/settings private space -
+GET /api/space/trusted-hosts private space -
 GET /api/spaces private no-space -
 GET /api/static/:folder/* private no-space -
 GET /api/team/edges private space -

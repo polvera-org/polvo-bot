@@ -631,11 +631,55 @@ A computer run's network is on whatever its folders say, through the egress prox
 public addresses only, no local names, no LAN, loopback or link-local, resolved once (no
 rebinding). The proxy sees host names, never a path or body.
 
+**Trusted hosts** (`POLVO_EGRESS_TRUSTED_HOSTS` in `polvo.env`, #761) are the one exception: exact
+`host:port` entries (`10.0.0.5:22`, `build.example.com:2222`, `[fd7a:115c:a1e0::1]:22`; one port
+each, no wildcard, no `*.domain`). A CONNECT whose host and port match an entry exactly may use
+that port, skips the local-name check and the network-off allowlist, and so works whether the
+run's network is on or off. The name is still resolved once, and every answer must be public; one
+answer that is not refuses the whole CONNECT, as before. A private-network address (RFC 1918,
+CGNAT/tailnet `100.64.0.0/10`, unique-local IPv6) is reached only when the CONNECT names that
+listed IP literal itself. So for a host on your LAN or tailnet, list its address and connect to the
+address: a listed name reaches only its public answers, even when its private answer is listed
+too. Loopback and link-local are refused even when listed: the API, its proxies and the database
+listen on loopback, and link-local holds cloud metadata. An entry naming them, with no port, or
+with a name that reads as a number (`2130706433`, `0x7f.1`), is a start-up warning and is ignored.
+List only addresses you know: `172.16.0.0/12` holds Docker's bridge and the other containers on
+it, and some clouds put their metadata service inside `100.64.0.0/10`. Unlisted targets keep every rule above; with the
+setting unset nothing changes. Trusted hosts go to the trusted working runs of every space only:
+not to a run in untrusted mode (it works on outside content), a short ask or summary, sandbox
+steps, or the harness sign-in. **What it gives up:** a run tricked by what it reads can reach every listed
+host on its listed port, with whatever that service lets an unauthenticated or key-holding client
+do, so list only services you would let any of your agents use. The proxy opens TCP tunnels only:
+tools that ignore `HTTPS_PROXY`, such as `ssh`, need a `ProxyCommand` that sends `CONNECT
+host:port` with the run's proxy credentials. When the list is not empty, a run that goes through
+the proxy is told the entries and one ssh line for that in its notes (`trustedHostsLine`,
+`SSH_PROXY_COMMAND` in the engine's runs/instructions.ts: bash `/dev/tcp` and base64 only, since
+the image has no nc or socat). With the list empty its notes say nothing about it.
+
+Where the connection leaves from: on a Docker install, Sandcrab included, the proxy runs in the API
+inside the workspace container, on polvo's bridge network (`POLVO_NET_SUBNET`, default
+`172.30.44.0/24`). `polvo.nft` filters only the run users, never polvo's own uid. So a trusted
+connection leaves the container through Docker's NAT and the host's own routing. A **tailnet**
+machine is reachable when Tailscale runs on the host itself with its `tailscale0` interface. That
+does not cover `--tun=userspace-networking`, which has no interface to route to, or Tailscale
+running only in another container. The machine sees the server's own tailnet address, so your
+tailnet's access rules must let the server reach it on that port. Tailnet names (MagicDNS)
+usually do not resolve inside the container. List the machine's `100.x.y.z` address, for example
+`100.101.102.103:22`. An **ssh tunnel** that ends on the server's loopback (`ssh -L
+127.0.0.1:2222:…` or `ssh -L 2222:…`) cannot be reached through this setting: loopback stays
+refused, and the container's loopback is not the host's anyway. Bind the tunnel's local end to an
+address the container reaches and that may be listed: the server's LAN or tailnet address, or
+polvo's bridge gateway (`POLVO_NET_GATEWAY`, default `172.30.44.1`). Then list that address and
+port, for example `ssh -L 172.30.44.1:2222:build:22 …` with `172.30.44.1:2222`.
+
 Every CONNECT through the proxy is counted per run, host, port and verdict, and written to the
 `run_egress` table every 30 seconds and when the run ends. Rows older than 30 days are removed. The
 run's details in the chat show a **Network** section (hosts reached, with counts; refused ones with
 why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
-filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
+filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`). Connections to
+trusted hosts are counted and shown there like any other. The same screen shows the owner the
+trusted hosts the server holds, read-only, to the space's owner only (`GET /api/space/trusted-hosts`;
+a member, even the install's owner, is refused).
 
 ### The browser
 
