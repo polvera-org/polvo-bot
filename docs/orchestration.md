@@ -309,9 +309,19 @@ How the page reads:
   decision at a time, so only a decision refused on its own is dropped. A browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
   once as an import, then removes it. A time ahead of the browser's clock is brought back to now
   first, and the log written back as it is sent, so a retry sends the same rows. A row that is not
-  a decision, or one the server refuses (a batch refused is split in halves until the refused rows
-  stand alone), is kept as it was under `polvo.review.decided.v1.unsent:<spaceId>` and never sent
-  again. Decisions in a chat's card or a notification are not counted yet.
+  a decision is set aside at once. When the server refuses the log, it is split in halves to find
+  the rows it refuses, but only once the server has taken some rows in that visit: if both halves
+  and then the first row alone are refused, the server is the problem (a web and API mismatch, a
+  validation bug), so the whole log stays as it is and is tried again on the next visit, with that
+  first row moved last. That costs four requests, whatever the log's length. Finding refused rows
+  costs at most 20 requests a visit; what is not settled then waits for the next visit. A row the
+  server refuses alone while it takes others is kept as it was under
+  `polvo.review.decided.v1.unsent:<spaceId>`, once each, even when two tabs import at once.
+  Nothing reads that key again: a row set aside there is out of the log for good. Two cases put
+  rows there that would pass later, by design: a 403 (the import is not the owner's to send; if
+  ownership comes later, those rows are not imported), and a browser clock more than a day ahead
+  of the server's (the newest rows are refused alone). Decisions in a chat's card or a
+  notification are not counted yet.
 - **Sound.** A short tone when you decide, a tick on Skip, and a chime when nothing is left. On by
   default; the **Sound** switch turns it off, remembered in this browser, and every open tab
   follows. Nothing plays before you touched the page.
