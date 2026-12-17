@@ -133,7 +133,6 @@ export function TeamPage() {
     <PageScaffold
       title="Who can ask whom"
       back="/settings"
-      width="wide"
       description="An agent can hand part of its work to another agent and get a report back, but only if you let it here."
       primaryAction={
         several ? { label: "Add a helper", onClick: () => setSheet({ kind: "choose" }) } : undefined

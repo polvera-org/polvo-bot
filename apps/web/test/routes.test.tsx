@@ -1,6 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import { BrowserRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { PageScaffold } from "../src/components/PageScaffold";
 import { sidebarOf } from "../src/layout/sidebars";
 import { seed } from "../src/mock/fixtures";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
@@ -109,9 +111,10 @@ describe("route smoke tests (mock transport)", () => {
 });
 
 /** The `Screen` the route draws, once its heading is there. */
-async function screenOf(path: string, heading: string | RegExp): Promise<HTMLElement> {
+async function screenOf(path: string, heading?: string | RegExp): Promise<HTMLElement> {
   renderApp(path, { spaceId: SPACE.polvera });
-  const h1 = (await screen.findAllByRole("heading", { level: 1, name: heading }, { timeout: 3000 }))[0];
+  const name = heading === undefined ? {} : { name: heading };
+  const h1 = (await screen.findAllByRole("heading", { level: 1, ...name }, { timeout: 3000 }))[0];
   const section = h1?.closest<HTMLElement>(".polvo-screen");
   if (!section) throw new Error(`no screen around the heading of ${path}`);
   return section;
@@ -128,6 +131,11 @@ describe("column width", () => {
     ["/plugins", "Plugins"],
     ["/plugins/claude", /Claude Code/],
     [`/agents/${agent}/edit`, /^Edit /],
+    ["/team", "Who can ask whom"],
+    [`/skills/${first(T.skills)}`, undefined],
+    ["/skills/new", "New skill"],
+    // past the loading screen's "Edit skill", to the form's own "Edit <name>"
+    [`/skills/${first(T.skills)}/edit`, /^Edit (?!skill$)/],
   ])("%s steps up with the window", async (path, heading) => {
     expect(await screenOf(path, heading)).toHaveClass("polvo-screen--stepped");
   });
@@ -143,6 +151,17 @@ describe("column width", () => {
   });
 
   it("a Settings page that asks for its own width keeps it", async () => {
-    expect(await screenOf("/team", "Who can ask whom")).toHaveClass("polvo-screen--wide");
+    window.history.replaceState(null, "", "/settings/general");
+    render(
+      <BrowserRouter>
+        <PageScaffold title="Own width" width="wide">
+          <input className="polvo-input" aria-label="Field" />
+        </PageScaffold>
+      </BrowserRouter>,
+    );
+    const page = screen.getByRole("heading", { level: 1, name: "Own width" }).closest(".polvo-screen");
+    expect(page).toHaveClass("polvo-screen--wide");
+    // the form cap belongs to the defaulted column only
+    expect(page).not.toHaveClass("page-settings");
   });
 });

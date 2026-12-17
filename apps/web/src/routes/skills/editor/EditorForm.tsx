@@ -368,7 +368,6 @@ export function EditorForm({ skill }: { skill?: Skill }) {
     <PageScaffold
       title={editing ? `Edit ${savedTitle}` : "New skill"}
       back={editing ? `/skills/${skill.id}` : "/skills"}
-      width="wide"
       description={
         editing
           ? undefined

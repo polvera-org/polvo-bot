@@ -71,7 +71,6 @@ export function SkillDetail() {
     <PageScaffold
       title={skill ? skillTitle(skill.name) : "Skill"}
       back="/skills"
-      width="wide"
       actions={
         skill ? (
           <Button
