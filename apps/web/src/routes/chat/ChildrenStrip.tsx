@@ -1,7 +1,5 @@
-import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
-import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import {
   AgentAvatar,
   Button,
@@ -15,7 +13,6 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
-  useChildren,
   useMergeChild,
   useStopChild,
   type Child,
@@ -26,22 +23,15 @@ import { safeHref } from "../../lib/links";
 import {
   childNext,
   childStatus,
-  childrenGroups,
-  childrenLabel,
-  childrenSummary,
-  type ChildGroup,
   diffWords,
   filesWords,
   mergeOutcomeWords,
   needsYou,
-  openChildren,
   refusalWords,
 } from "../../lib/children";
 import { formatCost } from "./run";
 
 import "./children.css";
-
-export { childrenSummary };
 
 /** The face by state; "needs you" only for a real decision (`needsYou`, #499). */
 const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
@@ -91,7 +81,18 @@ function closeWords(child: Child, report: boolean): string {
   return `Its chat is archived and its copy removed. ${kept}${pr}`;
 }
 
-function ChildRow({ child }: { child: Child }) {
+/**
+ * `onConfirmChange`: the Close confirmation opened or closed. It is portaled outside the desktop
+ * Helpers popover: its clicks must not close the popover and take the confirmation with it (#62).
+ */
+type RowProps = { child: Child; onConfirmChange?: (open: boolean) => void };
+
+function checksWords(checks: Child["checks"]): string {
+  if (checks === "passed") return "Checks passed";
+  return checks === "failed" ? "Checks failed" : "No checks yet";
+}
+
+function ChildRow({ child, onConfirmChange }: RowProps) {
   const look = useAgentLook()(child.agentId);
   const navigate = useNavigate();
   const stop = useStopChild();
@@ -106,12 +107,7 @@ function ChildRow({ child }: { child: Child }) {
       ? { label: "Done", tone: "done" as const }
       : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
   const face = needsYou(child) ? "needs-you" : (FACE[child.state] ?? "idle");
-  const checks =
-    child.checks === "passed"
-      ? "Checks passed"
-      : child.checks === "failed"
-        ? "Checks failed"
-        : "No checks yet";
+  const checks = checksWords(child.checks);
   const fail = (err: unknown, fallback: string) =>
     toast({ title: refusalWords(err, fallback, child.title), variant: "danger" });
   const merged = (res: ChildMergeResult) => {
@@ -125,18 +121,21 @@ function ChildRow({ child }: { child: Child }) {
   };
   const send = (fallback: string) =>
     merge.mutate(child.id, { onSuccess: merged, onError: (err) => fail(err, fallback) });
+  const confirm = (open: boolean) => {
+    setClosing(open);
+    onConfirmChange?.(open);
+  };
+  // Not `mutate`'s own callbacks: the refreshed list drops this row before they run, and React
+  // Query skips them once it is gone, leaving the Helpers popover held open with no toast.
   const close = () =>
-    stop.mutate(
-      { id: child.id, discard: true },
-      {
-        onSuccess: () => {
-          setClosing(false);
-          toast({ title: `Closed ${child.title}.`, variant: "info" });
-        },
-        onError: (err) => {
-          setClosing(false);
-          fail(err, "Couldn't close it. Try again.");
-        },
+    stop.mutateAsync({ id: child.id, discard: true }).then(
+      () => {
+        confirm(false);
+        toast({ title: `Closed ${child.title}.`, variant: "info" });
+      },
+      (err: unknown) => {
+        confirm(false);
+        fail(err, "Couldn't close it. Try again.");
       },
     );
 
@@ -213,7 +212,7 @@ function ChildRow({ child }: { child: Child }) {
             </Button>
           ) : null}
           {next.close ? (
-            <Button size="sm" variant="secondary" onClick={() => setClosing(true)}>
+            <Button size="sm" variant="secondary" onClick={() => confirm(true)}>
               Close
             </Button>
           ) : null}
@@ -232,7 +231,7 @@ function ChildRow({ child }: { child: Child }) {
       </div>
       <ConfirmDialog
         open={closing}
-        onClose={() => setClosing(false)}
+        onClose={() => confirm(false)}
         onConfirm={close}
         loading={stop.isPending}
         title={`Close ${child.title}?`}
@@ -244,91 +243,19 @@ function ChildRow({ child }: { child: Child }) {
   );
 }
 
-/** Faces shown per count before "+N". A phone's CSS shows two and no +N (the number counts). */
-const FACES = 3;
-const FACE_BOX = { width: "var(--children-strip-face)", height: "var(--children-strip-face)" };
-
-/** One count of the summary: its agents' faces, overlapping, then "2 working" ("2" on a phone). */
-function GroupFaces({ group }: { group: ChildGroup }) {
-  const lookOf = useAgentLook();
-  const shown = group.agents.slice(0, FACES);
-  const more = group.agents.length - shown.length;
+/** The current helper rows and every action the standalone strip had, now inside its panel. */
+export function ChildrenList({
+  list,
+  onConfirmChange,
+}: {
+  list: Child[];
+  onConfirmChange?: (open: boolean) => void;
+}) {
   return (
-    <span className="children-strip__group">
-      <span
-        className="children-strip__faces"
-        data-testid="children-strip-faces"
-        title={group.agents.map((a) => a.name).join(", ")}
-        aria-hidden
-      >
-        {shown.map((a) => (
-          <AgentAvatar
-            key={a.id}
-            seed={lookOf(a.id).seed}
-            size={20}
-            className="children-strip__face"
-            // Its size inline is 20px; the strip's CSS makes it smaller on a phone.
-            style={FACE_BOX}
-          />
-        ))}
-        {more > 0 ? (
-          <span className="children-strip__more" data-testid="children-strip-more">
-            +{more}
-          </span>
-        ) : null}
-      </span>
-      <span className="children-strip__count" data-testid="children-strip-count">
-        <span className="children-strip__number">{group.count}</span>{" "}
-        <span className="children-strip__label">{group.words}</span>
-      </span>
-    </span>
-  );
-}
-
-/**
- * Above the message box of a lead's chat: its children (the web calls them helpers). Closed, one
- * line says how they are doing; open, a row per child with what it changed, what happens next and
- * the owner's actions. Closed children are left out; nothing when none is open.
- */
-export function ChildrenStrip({ threadId }: { threadId: string }) {
-  const children = useChildren(threadId);
-  // Closed children are left out: only closed ones, and there is no strip.
-  const list = openChildren(children.data ?? []);
-  // The strip goes with the last open child, and whether it was expanded goes with it: the next
-  // helper brings it back as one line.
-  if (list.length === 0) return null;
-  return <StripBody threadId={threadId} list={list} />;
-}
-
-/** The strip itself, mounted only while a child is open, so it always comes back collapsed. */
-function StripBody({ threadId, list }: { threadId: string; list: Child[] }) {
-  const [open, setOpen] = useState(false);
-  const id = `children-${threadId}`;
-  return (
-    <section className="children-strip" aria-label="Helpers of this chat" data-testid="children-strip">
-      <Button
-        variant="ghost"
-        className="children-strip__summary"
-        leadingIcon={<Icon icon={TreeStructureIcon} size={18} />}
-        aria-label={childrenLabel(list)}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="children-strip__words">
-          {childrenGroups(list).map((g) => (
-            <GroupFaces key={g.words} group={g} />
-          ))}
-        </span>
-        <Icon icon={CaretUpIcon} size={16} className="children-strip__caret" />
-      </Button>
-      {open ? (
-        <ul className="children-strip__rows polvo-scroll" id={id} role="list">
-          {list.map((c) => (
-            <ChildRow key={c.id} child={c} />
-          ))}
-        </ul>
-      ) : null}
-    </section>
+    <ul className="helpers-list polvo-scroll" role="list">
+      {list.map((c) => (
+        <ChildRow key={c.id} child={c} onConfirmChange={onConfirmChange} />
+      ))}
+    </ul>
   );
 }

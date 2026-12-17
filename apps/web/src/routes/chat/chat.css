@@ -1416,6 +1416,16 @@
     flex: none;
     white-space: nowrap;
   }
+  /* the pull request's words give way last of all (ellipsis), so the model, folders, helpers and
+     changes stay readable at 360px; the whole address is one tap away in the Changes sheet */
+  .status-line > .status-line__pr {
+    flex: 0 1 auto;
+  }
+  .status-line__pr-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 /* the kit's picker is opened from the "+" menu; its own button is not shown */
 .composer__file {

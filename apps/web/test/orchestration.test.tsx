@@ -97,19 +97,18 @@ describe("one agent's chats", () => {
 });
 
 describe("a lead's chat and its children", () => {
-  it("sums the children up above the box, and opens to a row each with what it changed", async () => {
+  it("sums the children up in the status line, and opens a row each with what it changed", async () => {
     const u = user();
     // `resume: false`: the working child stays at work, as the fixture left it.
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
-    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
-    const summary = within(strip).getByRole("button", { expanded: false });
+    const summary = await screen.findByTestId("status-helpers", {}, { timeout: 3000 });
     expect(summary).toHaveAccessibleName(/^6 helpers: /);
     // The merged, closed child is left out of the count and the rows.
     expect(summary).not.toHaveAccessibleName(/closed/);
-    expect(summary).toHaveTextContent(/1 working/);
-    expect(summary).toHaveTextContent(/1 waiting for a slot/);
-    expect(summary).toHaveTextContent(/1 with conflicts/);
+    expect(summary).toHaveTextContent("6 helpers · 1 waiting for you");
+    expect(summary.closest(".thread-foot")?.querySelector(":scope > section.children-strip")).toBeNull();
     await u.click(summary);
+    const strip = await screen.findByRole("dialog", { name: "Helpers" });
     const rows = within(strip).getAllByTestId("child-row");
     expect(rows).toHaveLength(6);
     expect(rows.some((r) => r.textContent?.includes("Fix image paths in chapter 4"))).toBe(false);
@@ -134,13 +133,40 @@ describe("a lead's chat and its children", () => {
     const u = user();
     // `resume: false`: the working child stays at work, as the fixture left it.
     renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
-    const strip = await screen.findByTestId("children-strip", {}, { timeout: 3000 });
-    await u.click(within(strip).getByRole("button", { expanded: false }));
+    await u.click(await screen.findByTestId("status-helpers", {}, { timeout: 3000 }));
+    const strip = await screen.findByRole("dialog", { name: "Helpers" });
     const running = within(strip)
       .getAllByTestId("child-row")
       .find((r) => r.textContent?.includes("Check the sources in chapter 3"))!;
     await u.click(within(running).getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("Stopped Check the sources in chapter 3.")).toBeInTheDocument();
+  });
+
+  it("closes a finished child after its confirmation, without losing the desktop list", async () => {
+    const u = user();
+    renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, resume: false });
+    await u.click(await screen.findByTestId("status-helpers", {}, { timeout: 3000 }));
+    const strip = await screen.findByRole("dialog", { name: "Helpers" });
+    const row = within(strip)
+      .getAllByTestId("child-row")
+      .find((r) => r.textContent?.includes("Proofread chapter 4"))!;
+    await u.click(within(row).getByRole("button", { name: "Close" }));
+    const confirm = await screen.findByRole("dialog", { name: "Close Proofread chapter 4?" });
+    expect(strip).toBeInTheDocument();
+    // The popover's layer sits above the modal's: it steps down while its confirmation is open.
+    expect(strip).toHaveClass("is-confirming");
+    // By keyboard: focus starts on Cancel, Tab reaches "Close it".
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await u.tab();
+    expect(within(confirm).getByRole("button", { name: "Close it" })).toHaveFocus();
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText("Closed Proofread chapter 4.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Close Proofread chapter 4?" })).toBeNull());
+    await waitFor(() => expect(within(strip).queryByText("Proofread chapter 4")).toBeNull());
+    expect(within(strip).getAllByTestId("child-row")).toHaveLength(5);
+    expect(strip).not.toHaveClass("is-confirming");
+    // The row and its Close button are gone: focus goes back to the trigger, not to the page.
+    await waitFor(() => expect(screen.getByTestId("status-helpers")).toHaveFocus());
   });
 
   it("prints the lead's news about its children in the conversation", async () => {
@@ -158,8 +184,8 @@ describe("a lead's chat and its children", () => {
     expect(parent).toHaveTextContent("Chapter 4 sprint");
     expect(parent).toHaveAccessibleName(/^Back to .*Chapter 4 sprint/);
     expect((await screen.findAllByText(/Queued, 2 ahead/)).length).toBeGreaterThan(0);
-    // A child's chat has no children strip of its own.
-    expect(screen.queryByTestId("children-strip")).toBeNull();
+    // A child's chat has no helpers affordance of its own.
+    expect(screen.queryByTestId("status-helpers")).toBeNull();
   });
 
   it("the mock will not merge a child that is still working", async () => {

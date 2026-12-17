@@ -88,119 +88,65 @@
   flex: none;
 }
 
-/* ---- the children strip, above the message box of a lead's chat ---- */
+/* ---- a lead's helpers: a compact button in the status line, their rows in its panel ---- */
 
-.children-strip {
-  display: grid;
-  border-top: 1px solid var(--polvo-border);
-}
-.children-strip__summary.polvo-button {
-  justify-content: flex-start;
-  gap: var(--polvo-space-2);
-  width: 100%;
-  /* a grid item: without this the one-line counts widen the strip past a phone's edge */
-  min-width: 0;
-  min-height: 44px;
-  height: auto;
-  padding: var(--polvo-space-2) var(--polvo-page-gutter);
-  font-weight: var(--polvo-weight-semibold);
-  white-space: normal;
-  text-align: left;
-  border-radius: 0;
-}
-/* one line, also on a phone: the counts never wrap, what does not fit is cut at the edge */
-.children-strip__words {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  /* what does not fit fades out before the caret instead of being cut mid-word */
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-}
-.children-strip__group {
-  display: inline-flex;
+/* one more quiet part of the line, kept whole: "3 helpers · 1 working" never wraps mid-count */
+.status-line > .polvo-button.status-line__helpers {
   flex: none;
-  align-items: center;
-  gap: var(--polvo-space-1);
+  white-space: nowrap;
 }
-.children-strip__group + .children-strip__group::before {
-  content: "·";
-  margin-right: var(--polvo-space-1);
-  color: var(--polvo-text-subtle);
+/* open, it reads open like the setup button: a fill and ink */
+.status-line > .polvo-button.status-line__helpers[aria-expanded="true"] {
+  --_bg: var(--polvo-surface-2);
+  --_fg: var(--polvo-text);
 }
-/* the agents of a count, overlapping; each face ringed in the strip's colour so they read apart */
-.children-strip__faces {
-  --children-strip-face: 20px;
-  display: inline-flex;
-  align-items: center;
-}
-.children-strip__face {
-  border-radius: 50%;
-  background: var(--polvo-surface);
-  box-shadow: 0 0 0 var(--polvo-border-width) var(--polvo-surface);
-}
-.children-strip__face + .children-strip__face,
-.children-strip__faces > .children-strip__more {
-  margin-left: -6px;
-}
-.children-strip__more {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  font-size: var(--polvo-text-xs);
+/* a helper waits for your decision: printed in ink, as unkept files are */
+.status-line > .polvo-button.status-line__helpers.is-waiting {
+  --_fg: var(--polvo-text);
   font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
-  background: var(--polvo-surface-2);
-  border-radius: var(--polvo-radius-pill);
-  box-shadow: 0 0 0 var(--polvo-border-width) var(--polvo-surface);
 }
-/* a phone: faces and numbers only ("[faces] 2  [faces] 4"): two smaller faces a stack, no +N
-   (the number counts), no dots, no icon. Five counts fit one line at 360px. The words stay in
-   the label and in the open list. */
-@media (max-width: 480px) {
-  .children-strip__words {
-    gap: var(--polvo-space-2);
-    /* five counts fit by design here, so nothing fades */
-    mask-image: none;
-  }
-  .children-strip__group {
-    gap: 3px;
-  }
-  /* the leading icon's box, so its gap goes with it */
-  .children-strip__summary > .polvo-button__icon:first-child,
-  .children-strip__label,
-  .children-strip__face:nth-child(n + 3),
-  .children-strip__more,
-  .children-strip__group + .children-strip__group::before {
+.status-line__helpers-number {
+  font-variant-numeric: var(--polvo-numeric);
+}
+/* a phone, or a narrow pane of a group: the icon and the number only, so the model, folders and
+   changes keep their room. The words stay in the label and the open panel's description. */
+@media (max-width: 767px) {
+  .status-line__helpers-word,
+  .status-line__helpers-state,
+  .status-line__helpers > .polvo-button__icon:last-child {
     display: none;
   }
-  .children-strip__faces {
-    --children-strip-face: 16px;
+}
+@container (max-width: 419px) {
+  .status-line__helpers-word,
+  .status-line__helpers-state,
+  .status-line__helpers > .polvo-button__icon:last-child {
+    display: none;
   }
-  .children-strip__face + .children-strip__face {
-    margin-left: -5px;
-  }
 }
-.children-strip__caret {
-  flex: none;
-  color: var(--polvo-text-subtle);
+/* the desktop popover: wide enough for a row and its actions, never past the screen's edge;
+   the kit's popover scrolls a long list */
+.helpers-panel.polvo-popover {
+  width: 30rem;
+  max-height: min(var(--polvo-available-height, 80vh), 32rem);
+  padding: 0;
 }
-.children-strip__summary[aria-expanded="true"] .children-strip__caret {
-  transform: rotate(180deg);
+/* the dropdown layer is above the modal one: under its Close confirmation, the popover steps down */
+.helpers-panel.polvo-popover.is-confirming {
+  z-index: var(--polvo-z-overlay);
 }
-.children-strip__rows {
+/* the phone sheet takes the screen's width; its body scrolls, the rows cut their own words */
+.helpers-panel.polvo-sheet__panel {
+  min-width: 0;
+}
+.helpers-list {
   display: grid;
-  max-height: min(40dvh, 22rem);
   margin: 0;
-  padding: 0 var(--polvo-page-gutter) var(--polvo-space-2);
-  overflow-y: auto;
+  padding: var(--polvo-space-1) var(--polvo-space-4);
   list-style: none;
+}
+.helpers-panel.polvo-sheet__panel .helpers-list {
+  padding: 0 var(--polvo-page-gutter);
 }
 .child-row {
   display: grid;
