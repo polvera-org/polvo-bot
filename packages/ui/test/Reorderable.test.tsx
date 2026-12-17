@@ -13,10 +13,12 @@ const ITEMS = [
 ];
 
 function Harness({
+  keyboard,
   pinned,
   onActivate,
   onReorder,
 }: {
+  keyboard?: boolean;
   pinned?: string[];
   onActivate?: (id: string) => void;
   onReorder?: (ids: string[]) => void;
@@ -27,6 +29,7 @@ function Harness({
       items={items}
       axis="horizontal"
       pinned={pinned}
+      keyboard={keyboard}
       onReorder={(ids) => {
         onReorder?.(ids);
         setItems(ids.map((id) => ITEMS.find((i) => i.id === id)!));
@@ -61,6 +64,23 @@ describe("moveAmong", () => {
 });
 
 describe("Reorderable", () => {
+  it("with keyboard off, Space and the arrows do nothing and nothing is announced", async () => {
+    const user = userEvent.setup();
+    const onReorder = vi.fn();
+    render(<Harness keyboard={false} onReorder={onReorder} />);
+    screen.getByRole("button", { name: "Alpha" }).focus();
+    await user.keyboard(" {ArrowRight}{ArrowRight} ");
+    expect(names()).toEqual(["Alpha", "Bravo", "Charlie", "Settings"]);
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((n) => n.textContent)
+        .join(""),
+    ).toBe("");
+    expect(document.querySelector(".polvo-reorderable__item--lifted")).toBeNull();
+  });
+
   it("lifts with Space, moves with arrows, drops with Space, and keeps focus", async () => {
     const user = userEvent.setup();
     const onReorder = vi.fn();

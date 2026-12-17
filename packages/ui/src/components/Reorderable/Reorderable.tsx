@@ -63,6 +63,12 @@ export interface ReorderableProps {
   itemClassName?: string;
   /** Switch dragging off: items draw as they are. */
   disabled?: boolean;
+  /**
+   * Space, the arrows and Escape lift and move an item. Default true. Switch it off where the
+   * items cannot be reordered by keyboard (a single item whose drag goes somewhere else), so a
+   * press of Space does not lift something the arrows cannot move.
+   */
+  keyboard?: boolean;
   /** Called with true when an item is lifted (pointer or keyboard) and false when it is let go. */
   onLiftChange?: (lifted: boolean) => void;
   /**
@@ -335,6 +341,7 @@ export function Reorderable({
   itemAs = "div",
   itemClassName,
   disabled = false,
+  keyboard = true,
   onLiftChange,
   onDragMove,
   onDropOutside,
@@ -397,7 +404,7 @@ export function Reorderable({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>, id: string) => {
-    if (disabled || pinned.includes(id)) return;
+    if (disabled || !keyboard || pinned.includes(id)) return;
     const handle = nodes.current.get(id)?.querySelector<HTMLElement>(FOCUSABLE);
     if (event.target !== handle) return;
     if (!preview) {

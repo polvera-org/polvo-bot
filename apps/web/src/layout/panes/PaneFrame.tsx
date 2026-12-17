@@ -97,6 +97,7 @@ function PaneHeader({
           axis="horizontal"
           items={[{ id: leafId, label }]}
           itemClassName="pane__drag"
+          keyboard={false}
           onReorder={() => undefined}
           onDragMove={(_id, point) => dragOver(source, point)}
           onDropOutside={(_id, point) => {
@@ -106,7 +107,6 @@ function PaneHeader({
           onLiftChange={(on) => {
             if (!on) dragEnd();
           }}
-          strings={{ lifted: (l) => `${l}: use the pane menu to move it from the keyboard.` }}
           renderItem={() => face}
         />
       ) : (
