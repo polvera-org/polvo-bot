@@ -923,11 +923,13 @@ describe("the review queue on the real API", () => {
       (c.body as { decisions: { action: string }[] }).decisions.map((d) => d.action),
     );
     expect(actions).toEqual(["approve", "deny", "approve", "reject", "done"]);
-    // None of these buttons carries a note.
-    const notes = logged.flatMap((c) =>
-      (c.body as { decisions: { note?: string | null }[] }).decisions.map((d) => d.note ?? null),
+    // None of these buttons carries a note or a choice.
+    const texts = logged.flatMap((c) =>
+      (c.body as { decisions: { note?: string | null; choice?: string | null }[] }).decisions.map(
+        (d) => [d.note ?? null, d.choice ?? null],
+      ),
     );
-    expect(notes).toEqual([null, null, null, null, null]);
+    expect(texts).toEqual(Array.from({ length: 5 }, () => [null, null]));
   });
 
   it("send back asks for a note first and posts it", async () => {

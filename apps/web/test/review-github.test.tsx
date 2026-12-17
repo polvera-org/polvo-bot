@@ -102,8 +102,9 @@ describe("GitHub on the review page", () => {
     expect(github()).toHaveLength(9);
     // The Review page's decision log keeps the note with the answer (#754).
     await waitFor(() =>
-      expect(server.db.table<{ id: string; action: string; note?: string | null }>("reviewDecisions").all()).toContainEqual(
-        expect.objectContaining({ action: "answer", note: "Sync them later." }),
+      expect(
+        server.db.table<{ id: string; action: string; note?: string | null; choice?: string | null }>("reviewDecisions").all(),
+      ).toContainEqual(expect.objectContaining({ action: "answer", choice: "Per account", note: "Sync them later." }),
       ),
     );
   });

@@ -227,13 +227,22 @@ function subscribe(listener: () => void): () => void {
 }
 
 /**
+ * What the owner wrote or picked with a decision: `note`, free text (a send back, a request for
+ * changes, a GitHub answer); `choice`, the option picked in a GitHub answer.
+ */
+export interface DecisionText {
+  note?: string;
+  choice?: string;
+}
+
+/**
  * The space's decision log (the server's, plus what this browser has not sent yet), and a way to
- * add to it: `record(entry, action, note?)` with the entry as the owner saw it, the button pressed
- * and the owner's free text, if the action carried one.
+ * add to it: `record(entry, action, text?)` with the entry as the owner saw it, the button pressed
+ * and what the owner wrote or picked with it.
  */
 export function useDecisionLog(spaceId: string | null): {
   log: readonly Decision[];
-  record: (entry: QueueEntry, action: ReviewDecisionAction, note?: string) => void;
+  record: (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => void;
 } {
   const qc = useQueryClient();
   const saved = useQuery({
@@ -260,7 +269,7 @@ export function useDecisionLog(spaceId: string | null): {
   const log = useMemo(() => merge(records, pending), [records, pending]);
 
   const record = useCallback(
-    (entry: QueueEntry, action: ReviewDecisionAction, note?: string) => {
+    (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => {
       if (!spaceId) return;
       const at = Date.now();
       const taken: Taken = {
@@ -270,7 +279,8 @@ export function useDecisionLog(spaceId: string | null): {
         action,
         waitedMs: Math.max(0, at - Date.parse(entry.since)) || 0,
         entry,
-        ...(note ? { note } : {}),
+        ...(text?.note ? { note: text.note } : {}),
+        ...(text?.choice ? { choice: text.choice } : {}),
       };
       writeOutbox(spaceId, [...readOutbox(spaceId), taken]);
       void flush(spaceId, qc);

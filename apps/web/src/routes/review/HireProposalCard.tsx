@@ -9,6 +9,7 @@ import {
   type QueueEntry,
   type ReviewDecisionAction,
 } from "../../api";
+import type { DecisionText } from "./history";
 import { refusalReason, refusalWords } from "../../lib/children";
 
 type Hire = Extract<ChangeProposalDetail, { kind: "agent_hire" }>;
@@ -42,7 +43,7 @@ export function HireProposalCard({
 }: {
   proposal: Hire;
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
+  onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void;
 }) {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -102,7 +103,7 @@ export function HireProposalCard({
               ? { action: { label: `Open ${h.name}`, onClick: () => navigate(`/agents/${id}`) } }
               : {}),
           });
-          onDecided?.(body.decision, body.note);
+          onDecided?.(body.decision, body.note ? { note: body.note } : undefined);
         },
         onError: (err) => {
           if (refusalReason(err) === "stale") {

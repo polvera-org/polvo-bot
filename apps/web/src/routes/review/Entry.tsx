@@ -4,6 +4,7 @@ import { AgentAvatar, Button, Card, Icon, ScrollArea, StatusPill } from "@polvo/
 import { Link } from "react-router";
 
 import type { QueueEntry, QueueKind, ReviewDecisionAction } from "../../api";
+import type { DecisionText } from "./history";
 import { useAgentLook } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
@@ -122,7 +123,7 @@ export function QueueItem({
   onSkip,
 }: {
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
+  onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void;
   focused?: boolean;
   /** One by one: move on without deciding. Absent when nothing else waits. */
   onSkip?: () => void;

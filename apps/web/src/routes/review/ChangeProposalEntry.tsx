@@ -7,6 +7,7 @@ import {
   type QueueEntry,
   type ReviewDecisionAction,
 } from "../../api";
+import type { DecisionText } from "./history";
 import { refusalWords } from "../../lib/children";
 
 import { HireProposalCard } from "./HireProposalCard";
@@ -64,7 +65,7 @@ export function ChangeProposalEntry({
   fallback,
 }: {
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
+  onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void;
   fallback: ReactNode;
 }) {
   const query = useChangeProposal(entry.sourceId);
@@ -85,7 +86,7 @@ export function ChangeProposalEntry({
           setAsking(false);
           if (body.decision === "request_changes") setNote("");
           toast({ title: DONE[body.decision], variant: "success" });
-          onDecided?.(body.decision, body.note);
+          onDecided?.(body.decision, body.note ? { note: body.note } : undefined);
         },
         onError: (err) =>
           toast({

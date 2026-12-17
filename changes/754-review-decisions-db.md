@@ -7,4 +7,5 @@ Decisions taken on the Review page are saved in the space's database instead of 
 with what you pressed and the entry as you saw it, and none is ever removed. A browser that kept
 its own log before sends it once on its next visit, so no earlier day is lost and none is counted
 twice.
-The note you write with a decision (a send back, a request for changes, a GitHub answer) is kept.
+The note you write with a decision (a send back, a request for changes, a GitHub answer) is kept,
+and so is the option you pick when you answer a question from GitHub.
