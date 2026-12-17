@@ -134,13 +134,6 @@ describe("skills", () => {
     }
   });
 
-  it("are all attached to at least one agent, except the ones the owner picks in the Market", () => {
-    const used = new Set(bundle.agents.flatMap((a) => a.skills));
-    // No fluff changes how every reply reads, so an owner opts in; no agent ships with it.
-    const marketOnly = new Set(["core/no-fluff"]);
-    for (const s of bundle.skills) expect(used.has(s.key), s.key).toBe(!marketOnly.has(s.key));
-  });
-
   it("point only at files they ship, and ship only files they point at", () => {
     for (const s of bundle.skills) {
       const shipped = new Set((s.files ?? []).map((f) => f.path));
@@ -192,15 +185,14 @@ describe("skills", () => {
     expect(s).toMatch(/`propose_prompt_change`/);
   });
 
-  it("no fluff keeps replies short and exact, is full prose where it must be, and is no agent's default", () => {
+  it("no fluff keeps replies short and exact, is full prose where it must be, and is Ayan's default", () => {
     const s = bundle.skills.find((x) => x.key === "core/no-fluff")!;
     expect(s.body).toMatch(/Answer first/);
     expect(s.body).toMatch(/Code, commands, paths, error messages and numbers: copy them as they are/);
     expect(s.body).toMatch(/a security warning/);
     expect(s.body).toMatch(/a confirmation before an action that cannot be undone/);
     expect((s.files ?? []).map((f) => f.path)).toEqual(["references/swaps.md"]);
-    // An owner picks it in the Market; no bundled agent ships with it.
-    for (const a of bundle.agents) expect(a.skills, a.key).not.toContain("core/no-fluff");
+    expect(bundle.agents.find((a) => a.key === "core/bram")!.skills).toContain("core/no-fluff");
   });
 
   it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {

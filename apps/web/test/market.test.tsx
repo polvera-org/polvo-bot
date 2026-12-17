@@ -369,10 +369,16 @@ describe("a listing", () => {
     expect(
       within(promise).getByRole("heading", { name: "Adding this puts the following in polvera" }),
     ).toBeInTheDocument();
-    for (const n of ["Ayan", "Make a code change", "Find the root cause", "Keep memory tidy"])
+    for (const n of [
+      "Ayan",
+      "Make a code change",
+      "Find the root cause",
+      "Keep memory tidy",
+      "No fluff",
+    ])
       expect(within(promise).getByText(n)).toBeInTheDocument();
-    expect(promise).toHaveTextContent("This agent, and 3 skills.");
-    expect(within(promise).getAllByText("New")).toHaveLength(4);
+    expect(promise).toHaveTextContent("This agent, and 4 skills.");
+    expect(within(promise).getAllByText("New")).toHaveLength(5);
     // how it behaves, the first message, the instructions behind a disclosure
     expect(screen.getByText("Asks first")).toBeInTheDocument();
     expect(
@@ -389,7 +395,7 @@ describe("a listing", () => {
     await user.click(screen.getByRole("button", { name: "Add Ayan to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });
     expect(moment).toHaveTextContent("Ayan joins your team.");
-    expect(moment).toHaveTextContent("3 skills came along");
+    expect(moment).toHaveTextContent("4 skills came along");
     expect(await agentNames(server)).toContain("Ayan");
     // now it says it is in the space, and the button is gone
     expect(await screen.findByRole("region", { name: "In polvera" })).toBeInTheDocument();

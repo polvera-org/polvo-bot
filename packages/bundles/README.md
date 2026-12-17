@@ -26,7 +26,7 @@ The names below are what a new install gets. Keys never change, and a Market upd
 | `core/lead` | Ori | The main agent and thinking partner: the one you talk to; answers simple things, hands the rest to the team with `spawn`, checks what comes back, reports back | break-down-a-request, catch-me-up, keep-memory-tidy, work-loop, skill-craft |
 | `core/juno` | Iza | The architect: designs how a change fits together and splits it into steps; returns a design and does not run it | system-architect, break-down-a-request, keep-memory-tidy |
 | `core/noor` | Noor | Pins down what you mean, so everyone knows when it is done | define-done, keep-memory-tidy |
-| `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, systematic-debug, keep-memory-tidy |
+| `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, systematic-debug, keep-memory-tidy, no-fluff |
 | `core/wren` | Vero | Checks a change, runs it, and says plainly what is wrong | review-a-change, live-qa, keep-memory-tidy |
 | `core/quill` | Pena | Writes posts, emails, pitches, docs and changelogs in your voice | house-voice, comms-craft, content-strategy, write-a-changelog, update-the-docs, keep-memory-tidy |
 | `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, financial-analysis, update-the-docs, keep-memory-tidy |
