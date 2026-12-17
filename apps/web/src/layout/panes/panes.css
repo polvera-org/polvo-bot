@@ -103,3 +103,20 @@
   border: 1px solid var(--polvo-border-strong);
   border-radius: var(--polvo-radius-md);
 }
+
+/* A narrow pane (380 to 419 px): the composer is one line, "+", the words, then the controls (the
+   mockup's rule; container queries, no JavaScript), the words never under 12 characters wide.
+   Narrower than that, one line would leave the words a sliver: the composer keeps its two rows
+   (the words the whole width, "+" and the controls under them). Only a group's pane is a
+   container. */
+@container (min-width: 380px) and (max-width: 419px) {
+  .pane--group .composer__field {
+    grid-template-areas:
+      "slash slash slash"
+      "pictures pictures pictures"
+      "plus box actions";
+  }
+  .pane--group .composer__box-wrap {
+    min-width: 12ch;
+  }
+}
