@@ -7,12 +7,12 @@ import { Button, EmptyState, FilterChip, Icon, SegmentedControl } from "@polvo/u
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useReview, type QueueEntry } from "../../api";
+import { useReview, type QueueEntry, type ReviewDecisionAction } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { QueueItem } from "./Entry";
-import { useDecisionLog } from "./history";
+import { useDecisionLog, type DecisionText } from "./history";
 import {
   filterCounts,
   matches,
@@ -36,8 +36,9 @@ import "./review.css";
  * its kind. The server orders it: what holds a run first.
  *
  * Above the queue, the owner's rhythm (`Rhythm`): a streak, 16 weeks of decisions as a matrix and
- * this visit's progress, from the decisions taken on this page in this browser (`history.ts`). A
- * decision plays a short sound, and emptying the queue a chime (`sound.ts`), unless muted.
+ * this visit's progress, from the decisions taken on this page, kept in the space's database
+ * (`history.ts`). A decision plays a short sound, and emptying the queue a chime (`sound.ts`),
+ * unless muted.
  *
  * Two ways to go through it: the list, and one by one (`?focus=<entry id>`), where deciding an
  * entry moves on to the next, Previous / Next (or the arrow keys, j / k) step through, and Skip
@@ -125,10 +126,9 @@ function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart
       playTone("zero");
   }, [waiting]);
 
-  const decided = (entry: QueueEntry) => {
-    const now = Date.now();
-    decidedAt.current = now;
-    record({ at: now, kind: entry.kind, waited: Math.max(0, now - Date.parse(entry.since)) });
+  const decided = (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => {
+    decidedAt.current = Date.now();
+    record(entry, action, text);
     setPulse((p) => p + 1);
     // The last one gets the chime instead, once the queue is read again.
     if (waiting > 1) playTone("decided");
@@ -213,7 +213,7 @@ function Queue({
   onDecided,
 }: {
   entries: QueueEntry[];
-  onDecided: (entry: QueueEntry) => void;
+  onDecided: (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => void;
 }) {
   const [params, setParams] = useSearchParams();
   const focus = params.get("focus");
@@ -343,15 +343,15 @@ function Queue({
           onPick={setFocus}
           onStep={step}
           onSkip={entries.length > 1 ? skip : undefined}
-          onDecided={() => {
-            onDecided(current);
+          onDecided={(action, text) => {
+            onDecided(current, action, text);
             advance(current.id);
           }}
         />
       ) : (
         <ol className="review-list" aria-label="Waiting for your decision">
           {entries.map((e) => (
-            <QueueItem key={e.id} entry={e} onDecided={() => onDecided(e)} />
+            <QueueItem key={e.id} entry={e} onDecided={(action, text) => onDecided(e, action, text)} />
           ))}
         </ol>
       )}
@@ -373,7 +373,7 @@ function OneByOne({
   onPick: (id: string) => void;
   onStep: (by: 1 | -1) => void;
   onSkip?: () => void;
-  onDecided: () => void;
+  onDecided: (action: ReviewDecisionAction, text?: DecisionText) => void;
 }) {
   const current = entries[at]!;
   return (

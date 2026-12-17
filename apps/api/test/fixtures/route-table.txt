@@ -74,6 +74,7 @@ GET /api/programs private no-space -
 GET /api/push private no-space -
 GET /api/quality/prs/:owner/:repo/:number private space -
 GET /api/review private space -
+GET /api/review/decisions private space -
 GET /api/runs/:id private space -
 GET /api/runs/:id/egress private space -
 GET /api/runs/:id/events private space -
@@ -189,6 +190,7 @@ POST /api/push/unsubscribe private no-space -
 POST /api/quality/prs/:owner/:repo/:number/score private space -
 POST /api/quality/prs/:owner/:repo/:number/static private space -
 POST /api/review/:id/decision private space -
+POST /api/review/decisions private space -
 POST /api/runs/:id/approvals/:approvalId private space -
 POST /api/runs/:id/cancel private space -
 POST /api/runs/:id/memory/undo private space -

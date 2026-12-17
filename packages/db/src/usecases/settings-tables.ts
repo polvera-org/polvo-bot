@@ -65,6 +65,7 @@ export const SETTINGS_TABLES = {
       change_proposals: "work history",
       agent_prompt_versions: "history of each agent's prompt (the current prompt is exported with the agent)",
       review_items: "work history",
+      review_decisions: "decision history (the Review page's log)",
       gh_identity: "cache: read again from the GitHub token",
       gh_prs: "GitHub state, polled again",
       gh_checks: "GitHub state, polled again",

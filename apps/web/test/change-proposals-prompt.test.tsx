@@ -35,7 +35,7 @@ async function open(prepare?: (row: Row, update: (patch: Partial<Row>) => void) 
     expect(found).toBeDefined();
     return found!;
   });
-  return { u, entry, mine: () => table.all().find((r) => r.kind === "agent_prompt")! };
+  return { u, entry, server, mine: () => table.all().find((r) => r.kind === "agent_prompt")! };
 }
 
 const kinds = (group: HTMLElement) =>
@@ -180,7 +180,7 @@ describe("a system prompt proposal in the review queue", () => {
   });
 
   it("asks for a note before requesting changes", async () => {
-    const { u, entry, mine } = await open();
+    const { u, entry, mine, server } = await open();
     await u.click(await within(entry).findByRole("button", { name: "Request changes…" }));
     const dialog = await screen.findByRole("dialog");
     const send = within(dialog).getByRole("button", { name: "Send note" });
@@ -189,6 +189,12 @@ describe("a system prompt proposal in the review queue", () => {
     await u.click(send);
     await waitFor(() => expect(entry).not.toBeInTheDocument());
     expect(mine()).toMatchObject({ state: "changes_requested", decisionNote: "Shorter, please." });
+    // The Review page's decision log keeps the note with the decision (#754).
+    await waitFor(() =>
+      expect(server.db.table<{ id: string; action: string; note?: string | null }>("reviewDecisions").all()).toContainEqual(
+        expect.objectContaining({ action: "request_changes", note: "Shorter, please." }),
+      ),
+    );
   });
 });
 

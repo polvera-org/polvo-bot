@@ -2,8 +2,13 @@ import type {
   QueueAction,
   QueueEntryDto,
   QueueKind,
+  ReviewDecisionAction,
   ReviewDecisionInput,
+  ReviewDecisionRecord,
+  ReviewDecisionRecordInput,
   ReviewDecisionResult,
+  ReviewDecisionsList,
+  ReviewDecisionsResult,
   ReviewItemDto,
   ReviewList,
 } from "@polvo/shared";
@@ -27,10 +32,23 @@ import { spaceKey } from "./queryClient";
  * - `POST /api/review/:id/decision` `{ decision, note? }` → `{ item, outcome }`. `approve`,
  *   `reject`, `send_back` for a `child_merge` item, `done` for a `pull_request` item. 400 for a
  *   send back without a note; 404; 409 `not_open` (already decided) or `wrong_kind`.
+ * - `GET /api/review/decisions?since=<ms>` → `{ decisions }`: the Review page's decision log kept
+ *   in the space's database (#754), oldest first, 17 weeks without `since`. Owner only.
+ * - `POST /api/review/decisions` `{ decisions }` → `{ created, kept }`: one decision taken on the
+ *   page, or a batch (a browser's old local log, imported once). Idempotent; 400 for a decision
+ *   that is not one; 403 for anyone but the owner. `routes/review/history.ts` drives both.
  */
 export type ReviewItem = ReviewItemDto;
 export type QueueEntry = QueueEntryDto;
-export type { QueueAction, QueueKind, ReviewDecisionInput, ReviewDecisionResult };
+export type {
+  QueueAction,
+  QueueKind,
+  ReviewDecisionAction,
+  ReviewDecisionInput,
+  ReviewDecisionRecord,
+  ReviewDecisionRecordInput,
+  ReviewDecisionResult,
+};
 
 export const listReview = () => request<ReviewList>("/review");
 export const decideReview = (id: string, body: ReviewDecisionInput) =>
@@ -38,6 +56,11 @@ export const decideReview = (id: string, body: ReviewDecisionInput) =>
     method: "POST",
     body,
   });
+
+export const listReviewDecisions = (since?: number) =>
+  request<ReviewDecisionsList>("/review/decisions", { query: { since } });
+export const postReviewDecisions = (decisions: ReviewDecisionRecordInput[]) =>
+  request<ReviewDecisionsResult>("/review/decisions", { method: "POST", body: { decisions } });
 
 /** How often the queue (and the dock's count) is read again. */
 export const REVIEW_REFRESH_MS = 10_000;

@@ -33,6 +33,7 @@ import * as review from "./repos/review.js";
 import * as changeProposals from "./repos/change-proposals.js";
 import * as promptVersions from "./repos/prompt-versions.js";
 import * as attachments from "./repos/attachments.js";
+import * as reviewDecisions from "./repos/review-decisions.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
 
@@ -519,6 +520,16 @@ export const {
 });
 export const { insertAttachments } = spaceTxFns({ insertAttachments: attachments.insertAttachments });
 export type { Attachment, AttachmentInput, AttachmentOrigin, AttachmentSourceRoot } from "./repos/attachments.js";
+
+export const { listReviewDecisions } = spaceFns({ listReviewDecisions: reviewDecisions.listReviewDecisions });
+export const { recordReviewDecisions } = spaceTxFns({
+  recordReviewDecisions: reviewDecisions.recordReviewDecisions,
+});
+export type {
+  ReviewDecision,
+  ReviewDecisionInput,
+  ReviewDecisionSummary,
+} from "./repos/review-decisions.js";
 
 export type {
   EvalDefectLinkInput,

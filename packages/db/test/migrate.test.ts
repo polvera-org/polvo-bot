@@ -153,6 +153,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "messages",
         "permission_rules",
         "plugin_state",
+        "review_decisions",
         "review_items",
         "run_egress",
         "run_events",

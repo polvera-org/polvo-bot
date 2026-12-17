@@ -1,12 +1,32 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { reviewDecisionRecordInput } from "@polvo/shared";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
-import type { QueueKind } from "../../api";
+import {
+  ApiError,
+  listReviewDecisions,
+  postReviewDecisions,
+  type QueueEntry,
+  type QueueKind,
+  type ReviewDecisionAction,
+  type ReviewDecisionRecord,
+  type ReviewDecisionRecordInput,
+} from "../../api";
+import { spaceKey } from "../../api/queryClient";
+import { getActiveSpaceId } from "../../state/activeSpace";
 
 /*
- * What the owner decided on the Review page, kept in this browser, one log per space. The server
- * keeps no history of decisions across approvals, review items, children and proposals that the
- * web can read, so the activity matrix, the streak and the visit's progress come from here: they
- * count decisions taken on this page, in this browser, and say so on the page.
+ * What the owner decided on the Review page, one log per space, kept in the space's database for
+ * good (#754, `GET` and `POST /api/review/decisions`). The activity matrix, the streak, the average
+ * wait and the visit's progress come from here, so every device shows the same. Only decisions
+ * taken on this page are counted. Days are worked out on the client, in local time.
+ *
+ * A decision goes to an outbox in this browser first (`polvo.review.outbox.v1:<spaceId>`), is
+ * counted at once, and leaves the outbox once the server kept it. One the server could not take
+ * (offline, a restart) stays and is sent again on the next visit; its id is the client's, so the
+ * server keeps it once whatever the retries. A browser that kept the log locally before
+ * (`polvo.review.decided.v1:<spaceId>`) sends it once as an import and then forgets it; the
+ * server keeps each imported decision once, whatever the devices or tabs that send it.
  */
 
 /** One decision: when, on what kind of entry, and how long the entry had waited. */
@@ -18,60 +38,243 @@ export interface Decision {
   waited: number;
 }
 
-const PREFIX = "polvo.review.decided.v1:";
-/** The matrix shows 16 weeks; a little more is kept so a week's edge never loses a day. */
-const KEEP_MS = 17 * 7 * 24 * 60 * 60 * 1000;
-const MAX_ENTRIES = 5000;
-const EMPTY: readonly Decision[] = Object.freeze([]);
+type Taken = Extract<ReviewDecisionRecordInput, { source: "review" }>;
 
-const cache = new Map<string, readonly Decision[]>();
+const LEGACY = "polvo.review.decided.v1:";
+const OUTBOX = "polvo.review.outbox.v1:";
+/** Decisions per request when the outbox is sent again: each carries its entry. */
+const OUTBOX_BATCH = 50;
+/** And at most this much JSON per request: well under the API's 1 MB body limit. */
+const OUTBOX_BATCH_CHARS = 256 * 1024;
+/** An old log in one request at most this long (the old log kept 5000). */
+const IMPORT_BATCH = 5000;
+const EMPTY: readonly Taken[] = Object.freeze([]);
+const NO_RECORDS: readonly ReviewDecisionRecord[] = Object.freeze([]);
+
+const outboxes = new Map<string, readonly Taken[]>();
 const listeners = new Set<() => void>();
+/** Spaces whose outbox is being sent, and those to send again once it is done. */
+const sending = new Set<string>();
+const again = new Set<string>();
+/** Spaces whose old local log is being imported. */
+const importing = new Set<string>();
 
-const isDecision = (v: unknown): v is Decision =>
-  typeof v === "object" &&
-  v !== null &&
-  typeof (v as Decision).at === "number" &&
-  typeof (v as Decision).kind === "string" &&
-  typeof (v as Decision).waited === "number";
+const decisionsKey = (spaceId: string | null) => spaceKey(spaceId, "reviewDecisions");
 
-function read(spaceId: string): readonly Decision[] {
-  const hit = cache.get(spaceId);
+function readOutbox(spaceId: string): readonly Taken[] {
+  const hit = outboxes.get(spaceId);
   if (hit) return hit;
-  let log: readonly Decision[] = EMPTY;
+  let box: readonly Taken[] = EMPTY;
   try {
-    const raw = localStorage.getItem(PREFIX + spaceId);
+    const raw = localStorage.getItem(OUTBOX + spaceId);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed)) log = parsed.filter(isDecision);
+    if (Array.isArray(parsed))
+      box = parsed.filter(
+        (v): v is Taken =>
+          typeof v === "object" && v !== null && (v as Taken).source === "review" && typeof (v as Taken).id === "string",
+      );
   } catch {
     /* storage unavailable or garbled: start empty */
   }
-  cache.set(spaceId, log);
-  return log;
+  outboxes.set(spaceId, box);
+  return box;
 }
 
-/** Keeps what the matrix can show, newest `MAX_ENTRIES` at most. */
-export function prune(log: readonly Decision[], now: number): Decision[] {
-  return log.filter((d) => d.at > now - KEEP_MS && d.at <= now + 60_000).slice(-MAX_ENTRIES);
-}
-
-/** Adds a decision to the space's log. Kept in memory when storage is unavailable. */
-export function recordDecision(spaceId: string, decision: Decision): void {
-  const next = prune([...read(spaceId), decision], decision.at);
-  cache.set(spaceId, next);
+function writeOutbox(spaceId: string, box: readonly Taken[]): void {
+  outboxes.set(spaceId, box);
   try {
-    localStorage.setItem(PREFIX + spaceId, JSON.stringify(next));
+    if (box.length === 0) localStorage.removeItem(OUTBOX + spaceId);
+    else localStorage.setItem(OUTBOX + spaceId, JSON.stringify(box));
   } catch {
-    /* storage unavailable: this visit still counts it */
+    /* storage unavailable: kept in memory for this visit */
   }
   listeners.forEach((l) => l());
 }
 
+/**
+ * Reads the log again. A read under way is dropped first: it may have left before the write, and a
+ * first read still under way would otherwise be joined rather than started again.
+ */
+async function readAgain(spaceId: string, qc: QueryClient): Promise<void> {
+  const queryKey = decisionsKey(spaceId);
+  await qc.cancelQueries({ queryKey });
+  await qc.invalidateQueries({ queryKey });
+}
+
+/**
+ * A refusal that will never pass as it is: a decision that is not one (400), a body too large
+ * (413), or not the owner's to record (403). Anything else may pass later.
+ */
+const refusedFor = (err: unknown): number | null =>
+  err instanceof ApiError && (err.status === 400 || err.status === 403 || err.status === 413)
+    ? err.status
+    : null;
+
+/** The head of the outbox: at most `OUTBOX_BATCH` decisions and `OUTBOX_BATCH_CHARS` of JSON. */
+function headOf(box: readonly Taken[]): Taken[] {
+  const batch: Taken[] = [];
+  let chars = 0;
+  for (const d of box) {
+    const size = JSON.stringify(d).length;
+    if (batch.length === OUTBOX_BATCH || (batch.length > 0 && chars + size > OUTBOX_BATCH_CHARS)) break;
+    batch.push(d);
+    chars += size;
+  }
+  return batch;
+}
+
+interface Sent {
+  /** Out of the outbox: kept by the server, or refused for good. */
+  settled: Taken[];
+  /** Kept by the server. */
+  kept: Taken[];
+  /** A failure worth trying again, or the space no longer the active one: stop for this visit. */
+  stop: boolean;
+}
+
+/**
+ * Sends one batch. A batch refused as a whole for its content or its size (400, 413) is sent again
+ * one decision at a time, so one bad decision (an old outbox the schema has moved past, a clock a
+ * day ahead) or one too large drops alone and the others are kept.
+ */
+async function sendBatch(spaceId: string, batch: readonly Taken[]): Promise<Sent> {
+  try {
+    await postReviewDecisions([...batch]);
+    return { settled: [...batch], kept: [...batch], stop: false };
+  } catch (err) {
+    const status = refusedFor(err);
+    if (status === null) return { settled: [], kept: [], stop: true };
+    if (status === 403 || batch.length === 1) return { settled: [...batch], kept: [], stop: false };
+  }
+  const out: Sent = { settled: [], kept: [], stop: false };
+  for (const d of batch) {
+    if (getActiveSpaceId() !== spaceId) return { ...out, stop: true };
+    try {
+      await postReviewDecisions([d]);
+      out.kept.push(d);
+    } catch (err) {
+      if (refusedFor(err) === null) return { ...out, stop: true };
+    }
+    out.settled.push(d);
+  }
+  return out;
+}
+
+/** What the server now keeps, as the log lists it. */
+const asRecord = (d: Taken): ReviewDecisionRecord => ({
+  id: d.id,
+  decidedAt: new Date(d.decidedAt).toISOString(),
+  kind: d.entry.kind,
+  entryId: d.entry.id,
+  action: d.action,
+  waitedMs: d.waitedMs,
+  source: "review",
+});
+
+/**
+ * Sends the space's outbox, a batch at a time, while the space is the active one (a request goes
+ * to the active space). What the server kept, or refused for good, leaves the outbox; any other
+ * failure leaves the rest for the next visit.
+ */
+async function flush(spaceId: string, qc: QueryClient): Promise<void> {
+  if (sending.has(spaceId)) {
+    again.add(spaceId);
+    return;
+  }
+  sending.add(spaceId);
+  try {
+    for (;;) {
+      const batch = headOf(readOutbox(spaceId));
+      if (batch.length === 0 || getActiveSpaceId() !== spaceId) break;
+      const { settled, kept, stop } = await sendBatch(spaceId, batch);
+      if (kept.length > 0) {
+        const key = decisionsKey(spaceId);
+        // A read under way may have missed them: read again. Otherwise add them to what was read.
+        if (qc.isFetching({ queryKey: key }) > 0) void readAgain(spaceId, qc);
+        else
+          qc.setQueryData<{ decisions: ReviewDecisionRecord[] }>(key, (old) => {
+            if (!old) return old;
+            const have = new Set(old.decisions.map((d) => d.id));
+            return {
+              decisions: [...old.decisions, ...kept.filter((d) => !have.has(d.id)).map(asRecord)],
+            };
+          });
+      }
+      if (settled.length > 0) {
+        const done = new Set(settled.map((d) => d.id));
+        writeOutbox(
+          spaceId,
+          readOutbox(spaceId).filter((d) => !done.has(d.id)),
+        );
+      }
+      if (stop) break;
+    }
+  } finally {
+    sending.delete(spaceId);
+  }
+  if (again.delete(spaceId)) await flush(spaceId, qc);
+}
+
+/** The old local log's decisions the server would take, as imports. */
+function legacyImports(raw: unknown): ReviewDecisionRecordInput[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((v: unknown) => {
+    if (typeof v !== "object" || v === null) return [];
+    const d = v as Partial<Decision>;
+    const input = {
+      source: "import" as const,
+      decidedAt: d.at,
+      kind: d.kind,
+      waitedMs: typeof d.waited === "number" ? Math.max(0, Math.round(d.waited)) : d.waited,
+    };
+    return reviewDecisionRecordInput.safeParse(input).success
+      ? [input as ReviewDecisionRecordInput]
+      : [];
+  });
+}
+
+/**
+ * Sends the old local log of the space once, then removes it. Nothing worth keeping in it: it is
+ * removed without a request. A failure keeps it for the next visit; the server keeps each imported
+ * decision once, so sending it again (or from another tab or device) adds nothing.
+ */
+async function importLegacy(spaceId: string, qc: QueryClient): Promise<void> {
+  if (importing.has(spaceId) || getActiveSpaceId() !== spaceId) return;
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(LEGACY + spaceId);
+  } catch {
+    return; // storage unavailable: nothing was kept here
+  }
+  if (raw === null) return;
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    /* garbled: nothing to import */
+  }
+  const all = legacyImports(parsed);
+  importing.add(spaceId);
+  try {
+    for (let i = 0; i < all.length; i += IMPORT_BATCH) {
+      if (getActiveSpaceId() !== spaceId) return;
+      await postReviewDecisions(all.slice(i, i + IMPORT_BATCH));
+    }
+    localStorage.removeItem(LEGACY + spaceId);
+    if (all.length > 0) await readAgain(spaceId, qc);
+  } catch {
+    /* kept: tried again on the next visit */
+  } finally {
+    importing.delete(spaceId);
+  }
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  // Another tab decided something: read the log again.
+  // Another tab decided something, or sent its outbox: read the outbox again.
   const onStorage = (e: StorageEvent) => {
-    if (e.key === null || e.key.startsWith(PREFIX)) {
-      cache.clear();
+    if (e.key === null || e.key.startsWith(OUTBOX)) {
+      outboxes.clear();
       listener();
     }
   };
@@ -82,28 +285,90 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The space's decision log, and a way to add to it. */
+/**
+ * What the owner wrote or picked with a decision: `note`, free text (a send back, a request for
+ * changes, a GitHub answer); `choice`, the option picked in a GitHub answer.
+ */
+export interface DecisionText {
+  note?: string;
+  choice?: string;
+}
+
+/**
+ * The space's decision log (the server's, plus what this browser has not sent yet), and a way to
+ * add to it: `record(entry, action, text?)` with the entry as the owner saw it, the button pressed
+ * and what the owner wrote or picked with it.
+ */
 export function useDecisionLog(spaceId: string | null): {
   log: readonly Decision[];
-  record: (decision: Decision) => void;
+  record: (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => void;
 } {
-  const log = useSyncExternalStore(
+  const qc = useQueryClient();
+  const saved = useQuery({
+    queryKey: decisionsKey(spaceId),
+    queryFn: () => listReviewDecisions(),
+    enabled: spaceId !== null,
+    // Another device may have decided meanwhile.
+    refetchOnWindowFocus: true,
+  });
+  const pending = useSyncExternalStore(
     subscribe,
-    () => (spaceId ? read(spaceId) : EMPTY),
+    () => (spaceId ? readOutbox(spaceId) : EMPTY),
     () => EMPTY,
   );
+
+  // On each visit: what this browser could not send before, and its old local log.
+  useEffect(() => {
+    if (!spaceId) return;
+    void flush(spaceId, qc);
+    void importLegacy(spaceId, qc);
+  }, [spaceId, qc]);
+
+  const records = saved.data?.decisions ?? NO_RECORDS;
+  const log = useMemo(() => merge(records, pending), [records, pending]);
+
   const record = useCallback(
-    (decision: Decision) => {
-      if (spaceId) recordDecision(spaceId, decision);
+    (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => {
+      if (!spaceId) return;
+      const at = Date.now();
+      const taken: Taken = {
+        source: "review",
+        id: crypto.randomUUID(),
+        decidedAt: at,
+        action,
+        waitedMs: Math.max(0, at - Date.parse(entry.since)) || 0,
+        entry,
+        ...(text?.note ? { note: text.note } : {}),
+        ...(text?.choice ? { choice: text.choice } : {}),
+      };
+      writeOutbox(spaceId, [...readOutbox(spaceId), taken]);
+      void flush(spaceId, qc);
     },
-    [spaceId],
+    [spaceId, qc],
   );
   return { log, record };
 }
 
-/** Test seam: forget what was read, so the next read goes to storage again. */
+/** The server's log and the outbox as one log, oldest first; a decision in both counts once. */
+export function merge(
+  records: readonly ReviewDecisionRecord[],
+  pending: readonly Taken[],
+): Decision[] {
+  const have = new Set(records.map((r) => r.id));
+  return [
+    ...records.map((r) => ({ at: Date.parse(r.decidedAt), kind: r.kind, waited: r.waitedMs })),
+    ...pending
+      .filter((p) => !have.has(p.id))
+      .map((p) => ({ at: p.decidedAt, kind: p.entry.kind, waited: p.waitedMs })),
+  ].sort((a, b) => a.at - b.at);
+}
+
+/** Test seam: forget what was read and sent, so the next read goes to storage again. */
 export function resetDecisionCache(): void {
-  cache.clear();
+  outboxes.clear();
+  sending.clear();
+  again.clear();
+  importing.clear();
 }
 
 // ---- what the page shows, worked out from the log ----
