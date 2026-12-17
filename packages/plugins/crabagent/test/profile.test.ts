@@ -101,7 +101,7 @@ const last = (events: HarnessEvent[]) => events.at(-1);
 const started = (req: RunRequest) => existsSync(req.env.FAKE_ACP_RECORD!);
 
 describe("the launch", () => {
-  it("is `crabagent --template <template> acp`, with everything else in the environment", async () => {
+  it("is `crab --template <template> acp`, with everything else in the environment", async () => {
     const req = request();
     const { events } = await run(req);
     expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "Hello." });
@@ -110,18 +110,20 @@ describe("the launch", () => {
     expect(cwd).toBe(realpathSync(req.workdir));
     const own = Object.fromEntries(Object.entries(env).filter(([k]) => /^(CRABAGENT_|SANDCRAB_|[A-Z]+_API_KEY$)/.test(k)));
     expect(own).toEqual({
-      CRABAGENT_PROVIDER: "openrouter",
-      CRABAGENT_MODEL: "openai/gpt-5.4-nano",
-      CRABAGENT_ACP_MODE: "ask",
-      CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
-      CRABAGENT_MCP_CALL_TIMEOUT_SECS: "240",
-      CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent", "sessions"),
-      CRABAGENT_ALLOWED_ROOTS: req.workdir,
+      SANDCRAB_AGENT_PROVIDER: "openrouter",
+      SANDCRAB_AGENT_MODEL: "openai/gpt-5.4-nano",
+      SANDCRAB_AGENT_ACP_MODE: "ask",
+      SANDCRAB_AGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
+      SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS: "240",
+      SANDCRAB_AGENT_SESSIONS_DIR: join(req.runDir, "crabagent", "sessions"),
+      SANDCRAB_AGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_BACKEND: "libkrun",
       SANDCRAB_AGENT_HOST_OWNED: "skills",
       SANDCRAB_AGENT_COMPACT_AT: String(CRABAGENT_DEFAULT_COMPACT_AT),
       OPENROUTER_API_KEY: API_KEY,
     });
+    // Sandcrab 0.5.0 reads no `CRABAGENT_*` variable: none is set.
+    expect(Object.keys(env).filter((k) => k.startsWith("CRABAGENT_"))).toEqual([]);
     // HOME is the engine's: crabagent gets no home of its own.
     expect(env.HOME).toBe(req.env.HOME);
   });
@@ -141,11 +143,15 @@ describe("the launch", () => {
     const req = request({ profile, request: { model: "some-model" } });
     await run(req, { profile });
     const { env } = launched(req);
-    expect(env.CRABAGENT_PROVIDER).toBe(provider === "subq" ? "openai-compatible" : provider);
-    if (provider === "subq") expect(env.CRABAGENT_BASE_URL).toBe("https://api.subq.ai/v1");
+    // SubQ and the OpenCode Console (pay as you go) are no presets of crab 0.5.0's for polvo: the
+    // compatible client on their fixed address.
+    const compatible: Record<string, string> = { subq: "https://api.subq.ai/v1", opencode: "https://opencode.ai/inference/openai/v1" };
+    expect(env.SANDCRAB_AGENT_PROVIDER).toBe(compatible[provider] ? "openai-compatible" : provider);
+    if (compatible[provider]) expect(env.SANDCRAB_AGENT_BASE_URL).toBe(compatible[provider]);
+    if (provider === "opencode-go") expect(CRABAGENT_KEY_ENV[provider]).toBe("OPENCODE_API_KEY");
     const keys = Object.entries(env).filter(([, v]) => v === API_KEY).map(([k]) => k);
     expect(keys).toEqual([CRABAGENT_KEY_ENV[provider]]);
-    expect(env.CRABAGENT_API_KEY_ENV).toBeUndefined();
+    expect(env.SANDCRAB_AGENT_API_KEY_ENV).toBeUndefined();
   });
 
   it("passes the template, the state folder and crabd from the settings", async () => {
@@ -162,7 +168,7 @@ describe("the launch", () => {
     const req = request({ request: { stateDir } });
     await run(req);
     const sessions = join(stateDir, "crabagent", "sessions");
-    expect(launched(req).env.CRABAGENT_SESSIONS_DIR).toBe(sessions);
+    expect(launched(req).env.SANDCRAB_AGENT_SESSIONS_DIR).toBe(sessions);
     // polvo makes the folder above; crabagent makes `sessions` itself, as the user it runs as
     // (it exits at start when that folder belongs to another user).
     expect(existsSync(join(stateDir, "crabagent"))).toBe(true);
@@ -173,7 +179,7 @@ describe("the launch", () => {
     const [extra, memoryDir, mirror] = [temp(), temp(), temp()];
     const req = request({ request: { extraDirs: [extra], memoryDir, mirrorDirs: [mirror, extra] } });
     await run(req);
-    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, extra, memoryDir, mirror].join(":"));
+    expect(launched(req).env.SANDCRAB_AGENT_ALLOWED_ROOTS).toBe([req.workdir, extra, memoryDir, mirror].join(":"));
     expect(sent(req, "session/new")[0]!.additionalDirectories).toEqual([extra, memoryDir, mirror]);
     // A path the list cannot carry: the variable is left out, never written wrong.
     expect(crabagentAllowedRoots({ ...req, extraDirs: ["/srv/a:b"] })).toBeNull();
@@ -224,12 +230,13 @@ describe("the launch", () => {
     const profile = profileOf(o);
     const req = request({ profile, request: { model: "local-model" } });
     await run(req, { profile });
-    expect(launched(req).env.CRABAGENT_BASE_URL).toBe("https://llm.example/v1");
+    expect(launched(req).env.SANDCRAB_AGENT_BASE_URL).toBe("https://llm.example/v1");
     expect(profile.modelHosts).toEqual(["llm.example"]);
   });
 
   it("the model hosts follow the provider", () => {
     expect(modelHostsOf({ provider: "opencode", baseUrl: null })).toEqual(["opencode.ai"]);
+    expect(modelHostsOf({ provider: "opencode-go", baseUrl: null })).toEqual(["opencode.ai"]);
     expect(modelHostsOf({ provider: "openrouter", baseUrl: null })).toEqual(["openrouter.ai"]);
     expect(modelHostsOf({ provider: "openai", baseUrl: null })).toEqual(["api.openai.com"]);
     expect(modelHostsOf({ provider: "anthropic", baseUrl: "https://elsewhere.example" })).toEqual(["api.anthropic.com"]);
@@ -306,7 +313,7 @@ describe("refused before anything starts", () => {
     const req = request({ profile, request: { model: null } });
     const { events } = await run(req, { profile });
     expect(last(events)).toMatchObject({ kind: "result", ok: true });
-    expect(launched(req).env.CRABAGENT_MODEL).toBeUndefined();
+    expect(launched(req).env.SANDCRAB_AGENT_MODEL).toBeUndefined();
   });
 });
 
@@ -345,7 +352,7 @@ describe("the session", () => {
     const opened = sent(req, "session/new")[0]!;
     expect(opened.additionalDirectories).toEqual([root, mirror]);
     expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [mirror, root] } });
-    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, mirror, root].join(":"));
+    expect(launched(req).env.SANDCRAB_AGENT_ALLOWED_ROOTS).toBe([req.workdir, mirror, root].join(":"));
     const text = (opened.systemPrompt as { content: { text: string }[] }).content[0]!.text;
     expect(text).toBe(
       [
@@ -393,7 +400,7 @@ describe("the session", () => {
       const opened = sent(req, "session/new")[0]!;
       expect(opened.additionalDirectories).toBeUndefined();
       expect(opened).not.toHaveProperty("_meta");
-      expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe(req.workdir);
+      expect(launched(req).env.SANDCRAB_AGENT_ALLOWED_ROOTS).toBe(req.workdir);
       expect(opened.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief." }] });
       expect(existsSync(join(stateDir, "crabagent-skills"))).toBe(false);
     }
@@ -873,10 +880,11 @@ const CLIENT_PATH: Record<RoutedProvider, string> = {
   anthropic: "/v1/messages",
   openrouter: "/chat/completions",
   opencode: "/chat/completions",
+  "opencode-go": "/chat/completions",
   openai: "/responses",
 };
-type RoutedProvider = "anthropic" | "openrouter" | "opencode" | "openai";
-const ROUTED: RoutedProvider[] = ["openrouter", "openai", "opencode", "anthropic"];
+type RoutedProvider = "anthropic" | "openrouter" | "opencode" | "opencode-go" | "openai";
+const ROUTED: RoutedProvider[] = ["openrouter", "openai", "opencode", "opencode-go", "anthropic"];
 const PROXY = { url: "http://127.0.0.1:4423", token: `polvo-run-${"p".repeat(64)}` };
 
 describe("the model proxy", () => {
@@ -891,9 +899,9 @@ describe("the model proxy", () => {
     expect(env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" });
     if (provider === "anthropic") {
       expect(env.ANTHROPIC_BASE_URL).toBe(PROXY.url);
-      expect(env.CRABAGENT_BASE_URL).toBeUndefined();
+      expect(env.SANDCRAB_AGENT_BASE_URL).toBeUndefined();
     } else {
-      expect(env.CRABAGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
+      expect(env.SANDCRAB_AGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
       expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
     }
     // The key is nowhere the process or the run can read it.
@@ -910,7 +918,7 @@ describe("the model proxy", () => {
   it.each(ROUTED)("%s: crabagent's request lands on the proxy's one route, forwarded to the provider", (provider) => {
     const up = crabagentUpstreamAuth({ provider, baseUrl: null }, { kind: "secret", value: API_KEY })!;
     const env = profileOf({ provider }).proxyEnv!(PROXY);
-    const base = provider === "anthropic" ? env.ANTHROPIC_BASE_URL! : env.CRABAGENT_BASE_URL!;
+    const base = provider === "anthropic" ? env.ANTHROPIC_BASE_URL! : env.SANDCRAB_AGENT_BASE_URL!;
     // What crabagent posts to, as the proxy sees it: the route, and the URL the proxy forwards to.
     const path = new URL(`${base}${CLIENT_PATH[provider]}`).pathname;
     expect(up.routes).toEqual([`POST ${path}`]);
@@ -924,6 +932,7 @@ describe("the model proxy", () => {
     expect(of("openrouter")).toEqual({ baseUrl: "https://openrouter.ai/api", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
     expect(of("openai")).toEqual({ baseUrl: "https://api.openai.com", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/responses"] });
     expect(of("opencode")).toEqual({ baseUrl: "https://opencode.ai/inference/openai", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
+    expect(of("opencode-go")).toEqual({ baseUrl: "https://opencode.ai/inference/go/openai", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
     expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "none" })).toBeNull();
     expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "secret", value: "" })).toBeNull();
   });
@@ -949,7 +958,7 @@ describe("the model proxy", () => {
     const profile = profileOf({ provider: "openai", baseUrl: "https://api.openai.com/v1" });
     const req = request({ profile, request: { model: "gpt-5.4-mini", modelProxy: PROXY } });
     await run(req, { profile });
-    expect(launched(req).env.CRABAGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
+    expect(launched(req).env.SANDCRAB_AGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
   });
 
   it("an unroutable provider has no proxy route: no grant, and its key in the process's environment", async () => {
@@ -963,7 +972,7 @@ describe("the model proxy", () => {
       expect("withUpstreamAuth" in harness({ profile })).toBe(false);
       const req = request({ profile, request: { model: "m" } });
       await run(req, { profile });
-      expect(launched(req).env.CRABAGENT_BASE_URL).toBe(o.baseUrl);
+      expect(launched(req).env.SANDCRAB_AGENT_BASE_URL).toBe(o.baseUrl);
       expect(launched(req).env[CRABAGENT_KEY_ENV[o.provider]]).toBe(API_KEY);
     }
   });
@@ -1034,7 +1043,7 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   });
 
   it("the sentences say what to do", () => {
-    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ or Anthropic/);
+    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode Go, OpenCode Console, SubQ or Anthropic/);
     expect(NO_MODEL_PROXY).toMatch(/model proxy/);
     // No token reaches the profile both when no key is saved and when the proxy is down: name both.
     expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);

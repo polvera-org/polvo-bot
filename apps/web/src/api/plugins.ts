@@ -1,6 +1,7 @@
 import type {
   HarnessDto,
   ModelCatalog,
+  ModelCatalogProvider,
   HarnessInstallDto,
   HarnessSignInDto,
   PluginActionResult,
@@ -144,13 +145,19 @@ export const getHarnessInstall = (id: string) => request<HarnessInstall>(`${path
 export const installHarness = (id: string) =>
   request<HarnessInstall>(`${path(id)}/install`, { method: "POST" });
 
-export const getOpenRouterCatalog = () => request<ModelCatalog>("/model-catalog/openrouter");
+/** A provider's model list, for a plugin's model field (#766). */
+export const getModelCatalog = (pluginId: string, provider: ModelCatalogProvider) =>
+  request<ModelCatalog>(`${path(pluginId)}/model-catalog/${provider}`);
 
-export function useOpenRouterCatalog(enabled: boolean) {
+/**
+ * `provider` null: no list. `keySaved` is in the key, so a list that needs the key (OpenAI) is
+ * asked again once the key is saved.
+ */
+export function useModelCatalog(pluginId: string, provider: ModelCatalogProvider | null, keySaved: boolean) {
   return useQuery({
-    queryKey: ["openrouter-model-catalog"],
-    queryFn: getOpenRouterCatalog,
-    enabled,
+    queryKey: ["model-catalog", pluginId, provider, keySaved],
+    queryFn: () => getModelCatalog(pluginId, provider!),
+    enabled: provider !== null,
     staleTime: (query) => (query.state.data?.available ? 15 * 60_000 : 30_000),
     retry: false,
   });

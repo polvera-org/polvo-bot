@@ -875,7 +875,7 @@ The CLI in use does not read a config dir `mcp.json`. Reviews:
 
 ## crabagent: tools in its own process
 
-crabagent's default backend runs `crabagent acp --host-sandbox` inside Polvo's own isolation (see
+crabagent's default backend runs `crab acp --host-sandbox` inside Polvo's own isolation (see
 [the crabagent README](../packages/plugins/crabagent/README.md)). Its file and command tools run
 in its own process, through the run launcher like any other agent CLI, so **its boundary is
 Polvo's isolation**: strongest with `POLVO_ISOLATION=sandcrab` (the process and its tools in the

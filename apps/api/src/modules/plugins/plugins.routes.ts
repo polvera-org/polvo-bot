@@ -5,6 +5,7 @@
 // plugin's CLI install (the workspace container's one-click install) is `/install`, signing
 // that CLI in from the page ("Log in with your Claude account") is `/sign-in`, and removing a
 // sign-in the server keeps as a file (Codex, Antigravity) is `/sign-out`.
+import { providerSettingsKeys } from "@polvo/base";
 import { getBootstrap, listPluginStates, writeAudit } from "@polvo/db";
 import type { HarnessInstallStatus, HarnessInstaller, LoginStatus } from "@polvo/engine";
 import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
@@ -15,13 +16,14 @@ import {
   harnessSignInCancelInput,
   harnessSignInCodeInput,
   harnessSignInSchema,
+  MODEL_CATALOG_PROVIDERS,
   modelCatalogSchema,
   pluginActionResultSchema,
   pluginDtoSchema,
   pluginPatchInput,
   pluginSetupGuideSchema,
 } from "@polvo/shared";
-import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
+import type { ModelCatalogProvider, PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, SettingsField } from "@polvo/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -34,10 +36,44 @@ import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../../htt
 import { createRateLimiter } from "../../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../../market/service.js";
 import { factsOf, offContributes } from "./facts.js";
-import { createOpenRouterCatalog } from "./openrouter-catalog.js";
+import { createModelCatalog, isKeyedProvider, type CatalogKey } from "./model-catalog.js";
 import { APPROVALS_KEY } from "../../plugins/registry.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
+const catalogParams = idParam.extend({ provider: z.enum(MODEL_CATALOG_PROVIDERS) });
+
+/** A plugin's key slot from before the per-provider keys, and the provider it was saved for. */
+const LEGACY_KEY_SLOT = "apiKey";
+
+/**
+ * The plugin's stored key for `provider`, lent for one model-list request: its slot for that
+ * provider (`apiKey_<provider>`), else the old single `apiKey` when it was saved for that provider.
+ * Only a secret field the plugin declares. None: no key, and a keyed list is not read.
+ */
+async function catalogKey(deps: ApiDeps, space: SpaceRef, id: string, provider: ModelCatalogProvider): Promise<CatalogKey | undefined> {
+  const manifest = deps.kernel.manifests().find((m) => m.id === id);
+  if (!manifest || !deps.credentials.configured) return undefined;
+  const secretKeys = new Set(fieldsOf(manifest).filter((f) => f.kind === "secret").map((f) => f.key));
+  const config = ((await listPluginStates(space)).find((r) => r.pluginId === id)?.config ?? {}) as Record<string, unknown>;
+  const legacyProvider = config.apiKeyProvider ?? config.provider;
+  const slots = [providerSettingsKeys(provider).apiKey, ...(legacyProvider === provider ? [LEGACY_KEY_SLOT] : [])];
+  const stored = await deps.credentials.list(space, { pluginId: id });
+  const row = slots
+    .filter((slot) => secretKeys.has(slot))
+    .map((slot) => stored.find((c) => c.slot === slot))
+    .find((c) => c !== undefined);
+  if (!row) return undefined;
+  return {
+    // Another space, plugin, key or a changed key: another cache entry. No key material in it.
+    cacheKey: [space.id, id, row.id, row.updatedAt.toISOString()].join("\0"),
+    // The key stays inside the store's callback; the store refuses a result that holds it.
+    lend: (fn) =>
+      deps.credentials.withSecret(space, row.id, (s) => {
+        const key = "value" in s ? s.value.trim() : "";
+        return key ? fn(key) : Promise.resolve({ available: false, items: [] });
+      }),
+  };
+}
 
 /** When each (space, plugin) health was last checked: the kernel keeps the result, not the time. */
 const checkedAt = new Map<string, string>();
@@ -281,8 +317,20 @@ function slotSecret(key: string, type: string, value: string): SecretValue {
 export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
 
-  const catalog = createOpenRouterCatalog();
-  app.get("/api/model-catalog/openrouter", { schema: { response: { 200: modelCatalogSchema } } }, catalog);
+  // A provider's model list for the plugin's model field (#766). A list that needs the key is read
+  // with the plugin's stored key, on the server; the response holds ids, names and prices only.
+  const catalog = createModelCatalog();
+  app.get(
+    "/api/plugins/:id/model-catalog/:provider",
+    { schema: { params: catalogParams, response: { 200: modelCatalogSchema } } },
+    async (req) => {
+      const { id, provider } = req.params;
+      if (!deps.kernel.manifests().some((m) => m.id === id)) throw notFound("That plugin");
+      // A public list needs no key: the plugin's states and credentials are not read.
+      const key = isKeyedProvider(provider) ? await catalogKey(deps, spaceOf(req), id, provider) : undefined;
+      return catalog(provider, key);
+    },
+  );
 
   const stateMap = async (req: FastifyRequest) =>
     new Map((await listPluginStates(spaceOf(req))).map((r) => [r.pluginId, { enabledAt: r.enabledAt, config: r.config }]));

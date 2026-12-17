@@ -1,37 +1,37 @@
-// The crabagent build pinned for the workspace container's one-click install (#291, #296): the
-// static musl archives Sandcrab publishes with each release, which run on any Linux (Polvo's
+// The crab build pinned for the workspace container's one-click install (#291, #296, #766): the
+// static musl archives Sandcrab publishes with each release. They run on any Linux (Polvo's
 // container is Debian bookworm, glibc 2.36; Sandcrab's glibc builds need 2.39).
 //
-// Where the values came from: polvera-org/sandcrab release v0.4.2, published 2026-12-14 UTC (the
-// first with sandcrab#135, ACP compaction). Both archives were downloaded on 2026-12-13 (-03:00)
-// and hashed here; each digest equals the release's `SHA256SUMS` and GitHub's asset digest.
-// Neither file is read at install time: the pin is checked against what this file records, once,
-// when the build was pinned.
+// Source: polvera-org/sandcrab release v0.5.1, published 2026-12-17 UTC. Both archives were
+// downloaded on 2026-12-17 and hashed here. Each digest equals the release's `SHA256SUMS`, the
+// asset's `.sha256` file and GitHub's asset digest. The install does not read these files: it
+// checks the download against this pin.
 //
-// 0.4.0 renamed the agent to `sandcrab-agent`; 0.4.x still publishes the `crabagent-*` archives,
-// and their binary is the same program under its old name (`--version` says `crabagent <version>`,
-// the `CRABAGENT_*` variables still work). Each archive holds
-// `crabagent-<version>-<triple>/{crabagent,LICENSE}`. The binary's own SHA-256 is recorded too,
-// checked after unpacking. Neither Linux binary was run when 0.4.2 was pinned: x64 is
-// static-pie, arm64 static, both checked by digest only. The same release's macOS arm64 build,
-// started as `crabagent`, prints `crabagent 0.4.2`.
+// 0.5.0 renamed the agent to `crab` and removed the `crabagent-*` archives and the `CRABAGENT_*`
+// variables. Each archive holds `crab-<version>-<triple>/{crab,sandcrab-agent,LICENSE}`, where
+// `sandcrab-agent` is a link to `crab` (kept through 0.5.x only). The install takes `crab` alone.
+// The binary's own SHA-256 is recorded too, and checked after unpacking. Neither Linux binary was
+// run when 0.5.1 was pinned: both are checked by digest only. The same release's macOS arm64
+// build prints `crab 0.5.1` for `crab --version`. 0.5.1 keeps 0.5.0's archive names and layout.
+//
+// To move to a new release, change this one constant: version and the four digests.
 
 export interface CrabagentPin {
   version: string;
-  /** SHA-256 of `crabagent-<version>-<x86_64|aarch64>-unknown-linux-musl.tar.gz`. */
+  /** SHA-256 of `crab-<version>-<x86_64|aarch64>-unknown-linux-musl.tar.gz`. */
   sha256: { arm64: string; x64: string };
-  /** SHA-256 of the `crabagent` binary inside: checked after unpacking. */
+  /** SHA-256 of the `crab` binary inside: checked after unpacking. */
   binarySha256: { arm64: string; x64: string };
 }
 
 export const CRABAGENT_CLI_PIN: CrabagentPin = {
-  version: "0.4.2",
+  version: "0.5.1",
   sha256: {
-    arm64: "3e6ed6d872b66e2ba6c477a04dfa3daacb385c763a4c297528cb36671539bd86",
-    x64: "5e74c574960f793fc2defc64e6e2b9e358dfedb3b4eadd92dca805c7a94fd5b2",
+    arm64: "bd26fd409207714d311dd83d0bd9b72b40251329c2eee3e19aa07cf176fc117a",
+    x64: "bc6836937fe1c31bcecaa4f4ee2070562988d04cf106817f6f97a9012616b128",
   },
   binarySha256: {
-    arm64: "82206748bd01fc49aa6eb385ccd2f31853d38c5c472e4278a3e2de89373351b1",
-    x64: "2394afe363c3aad68a7316ae050b771123a4d0cc172a6f2ac6c831a6830bbc36",
+    arm64: "4ad5bdb32909e0a1bdbb4ef22564a0121895b80d873f44913679f579e88ba9e3",
+    x64: "d91fd0e31d05652322683c77f535887f0a65f83bcc47f1242a5878cb22c91bd3",
   },
 };
