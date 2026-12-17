@@ -11,7 +11,7 @@ import { int, newId, now, table } from "./rows.js";
  *
  * A decision taken on the page (`source: "review"`) carries the client's id, so a retried write
  * lands once. One read from a browser's old local log (`source: "import"`) has no entry id,
- * action, snapshot or note; a unique index on (when, kind, wait) among imports keeps the same log,
+ * action, snapshot, note or choice; a unique index on (when, kind, wait) among imports keeps the same log,
  * imported from several devices or tabs, to one row per decision.
  */
 
@@ -29,6 +29,8 @@ export interface ReviewDecision {
   entrySnapshot: unknown;
   /** The owner's free text at decision time (a send back's note, a GitHub answer's note). */
   note: string | null;
+  /** The option picked in a GitHub answer (its text is its value); only `answer` sets it. */
+  choice: string | null;
   source: ReviewDecisionSource;
   /** The user who decided (or imported). */
   decidedBy: string;
@@ -36,8 +38,8 @@ export interface ReviewDecision {
   createdAt: Date;
 }
 
-/** What a read of the window returns: every column but the snapshot and the note. */
-export type ReviewDecisionSummary = Omit<ReviewDecision, "entrySnapshot" | "note">;
+/** What a read of the window returns: every column but the snapshot, the note and the choice. */
+export type ReviewDecisionSummary = Omit<ReviewDecision, "entrySnapshot" | "note" | "choice">;
 
 export type ReviewDecisionInput =
   | {
@@ -50,6 +52,7 @@ export type ReviewDecisionInput =
       waitedMs: number;
       entrySnapshot: unknown;
       note?: string | null;
+      choice?: string | null;
       decidedBy: string;
     }
   | {
@@ -69,6 +72,7 @@ const T = table<ReviewDecision>("review_decisions", {
   waitedMs: ["waited_ms", int],
   entrySnapshot: ["entry_snapshot", nullable(json())],
   note: "note",
+  choice: "choice",
   source: "source",
   decidedBy: "decided_by",
   createdAt: ["created_at", ts],
@@ -98,7 +102,7 @@ export async function recordReviewDecisions(
   for (const input of inputs) {
     const row: Partial<ReviewDecision> =
       input.source === "review"
-        ? { ...input, note: input.note ?? null, createdAt: now() }
+        ? { ...input, note: input.note ?? null, choice: input.choice ?? null, createdAt: now() }
         : {
             ...input,
             id: newId(),

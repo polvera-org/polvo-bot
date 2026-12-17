@@ -5,7 +5,9 @@
 -- with none of those; `review_decisions_import_dedupe` keeps the same log, imported from several
 -- devices or tabs, to one row per decision. `note`: the owner's free text at decision time (a send
 -- back's note, a GitHub answer's note), optional on the page, never on an import; at most 20,000
--- characters, checked by the API. (SQLite: space 0030_review_decisions.)
+-- characters, checked by the API. `choice`: the option picked in a GitHub answer (the option's
+-- text, which is its value), set only by `answer`, never on an import; at most 200 characters,
+-- checked by the API. (SQLite: space 0030_review_decisions.)
 CREATE TABLE "review_decisions" (
   "id" uuid PRIMARY KEY NOT NULL,
   "decided_at" timestamp with time zone NOT NULL,
@@ -15,13 +17,15 @@ CREATE TABLE "review_decisions" (
   "waited_ms" bigint NOT NULL CONSTRAINT "review_decisions_waited_ms_check" CHECK ("waited_ms" >= 0),
   "entry_snapshot" jsonb,
   "note" text,
+  "choice" text,
   "source" text NOT NULL CONSTRAINT "review_decisions_source_check" CHECK ("source" IN ('review', 'import')),
   "decided_by" text NOT NULL,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   CONSTRAINT "review_decisions_shape_check" CHECK (
     ("source" = 'review' AND "entry_id" IS NOT NULL AND "action" IS NOT NULL AND "entry_snapshot" IS NOT NULL)
-    OR ("source" = 'import' AND "entry_id" IS NULL AND "action" IS NULL AND "entry_snapshot" IS NULL AND "note" IS NULL)
-  )
+    OR ("source" = 'import' AND "entry_id" IS NULL AND "action" IS NULL AND "entry_snapshot" IS NULL AND "note" IS NULL AND "choice" IS NULL)
+  ),
+  CONSTRAINT "review_decisions_choice_check" CHECK ("choice" IS NULL OR "action" = 'answer')
 );
 --> statement-breakpoint
 CREATE INDEX "review_decisions_decided_idx" ON "review_decisions" ("decided_at");

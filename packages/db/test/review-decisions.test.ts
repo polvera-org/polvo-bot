@@ -72,6 +72,7 @@ describe.skipIf(!reachable)("review decisions", () => {
     waited_ms: number | string;
     entry_snapshot: unknown;
     note: string | null;
+    choice: string | null;
     source: string;
     decided_by: string;
   }
@@ -96,6 +97,7 @@ describe.skipIf(!reachable)("review decisions", () => {
       decided_by: owner,
       entry_snapshot: snapshot,
       note: null,
+      choice: null,
     });
     expect(Number(row.waited_ms)).toBe(65_000);
     const listed = await listReviewDecisions(space, { since: new Date("2026-12-01T00:00:00Z") });
@@ -186,5 +188,28 @@ describe.skipIf(!reachable)("review decisions", () => {
             'merge', 1, 'import', ${owner}, 'not mine')`),
       ),
     ).rejects.toThrow(/review_decisions_shape_check|CHECK constraint/);
+  });
+
+  it("keeps the option picked in an answer, and the read leaves it out", async () => {
+    const input = taken({ action: "answer", entryKind: "github", choice: "Per account", note: "Sync later." });
+    await recordReviewDecisions(space, [input]);
+    const id = (input as { id: string }).id;
+    expect((await rows()).find((r) => r.id === id)).toMatchObject({ choice: "Per account", note: "Sync later." });
+    const listed = await listReviewDecisions(space, { since: new Date("2026-12-01T00:00:00Z") });
+    expect(listed.find((d) => d.id === id)).not.toHaveProperty("choice");
+  });
+
+  it("the table refuses a choice on an imported decision, or on any action but answer", async () => {
+    const insert = (source: string, action: string | null, snap: string | null) =>
+      withSpaceDb(S, (db) =>
+        db.run(sql`INSERT INTO review_decisions
+            (id, decided_at, entry_kind, entry_id, action, waited_ms, entry_snapshot, source, decided_by, choice)
+          VALUES (${crypto.randomUUID()}, ${ts.enc(new Date("2026-08-02T00:00:00Z"), db.kind)}, 'github',
+            ${action === null ? null : "github:x"}, ${action}, 1, ${snap}, ${source}, ${owner}, 'Per account')`),
+      );
+    const check = /review_decisions_(shape|choice)_check|CHECK constraint/;
+    await expect(insert("import", null, null)).rejects.toThrow(check);
+    await expect(insert("review", "approve", "{}")).rejects.toThrow(check);
+    await expect(insert("review", "answer", "{}")).resolves.not.toThrow();
   });
 });
