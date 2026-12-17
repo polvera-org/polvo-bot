@@ -483,7 +483,7 @@ describe("the pure layout modules stay pure", () => {
       const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);
       for (const spec of imports) {
         expect(spec, `${file} imports ${spec}`).toMatch(
-          /^(@polvo\/shared|\.\/(tree|ops|geometry|address|words)|\.\.\/\.\.\/routes\/folders\/(urls|spaceUrls|chatFileUrls))$/,
+          /^(@polvo\/shared|\.\/(tree|ops|geometry|address|words)|\.\.\/\.\.\/routes\/folders\/(urls|spaceUrls|chatFileUrls|changeUrls))$/,
         );
       }
       expect(src, file).not.toMatch(/\b(window|document|localStorage|navigator)\s*\./);
