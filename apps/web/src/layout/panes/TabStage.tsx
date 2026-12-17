@@ -1,5 +1,13 @@
 import { Button, SplitView } from "@polvo/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { useBlocker, useLocation, useMatches, useSearchParams, type UIMatch } from "react-router";
 
@@ -8,13 +16,21 @@ import { useIsPhone } from "../../lib/viewport";
 import { ChatPane } from "../../routes/chat/ThreadScreen";
 import { FilePane, NotAFolderFile } from "../../routes/folders/FileScreen";
 import { NotASpaceFile, SpaceFilePane } from "../../routes/folders/SpaceFileScreen";
+import { ChangePane } from "../../routes/folders/ChangePane";
+import { changeContentId, parseChangeContentId, parseChangeUrl } from "../../routes/folders/changeUrls";
 import { parseSpaceFileUrl, parseSpaceTabId, spaceTabId } from "../../routes/folders/spaceUrls";
 import { fileTabId, parseFileTabId, parseFileUrl } from "../../routes/folders/urls";
 import { paneAddress } from "./address";
 import { EmptyPane } from "./EmptyPane";
 import { answer, describeDirty, isPassing, reportDirty, useGuard } from "./guard";
 import { PaneSlot, usePaneHosts, usePaneKeys } from "./hosts";
-import { PaneContext, PaneDirtyContext, type PaneInfo } from "./paneContext";
+import {
+  OpenBesideContext,
+  PaneContext,
+  PaneDirtyContext,
+  type OpenBeside,
+  type PaneInfo,
+} from "./paneContext";
 import { PaneFrame } from "./PaneFrame";
 import { setStageSize } from "./stageSize";
 import { staysOnTab, useStageLayout } from "./usePanes";
@@ -28,6 +44,8 @@ export const STAGE_ROUTE = {
   chat: "stage-chat",
   spaceFile: "stage-space-file",
   file: "stage-file",
+  /** `/folders/chat/<threadId>/changes/<folder>/<path>`: a chat's change to one file. */
+  change: "stage-change",
   /** `/tabs/<tabId>`: a tab whose active pane is empty. */
   tabs: "stage-tabs",
 } as const;
@@ -51,6 +69,11 @@ function stagedOf(match: UIMatch | undefined, pathname: string, openChanges: boo
     if (path === null) return { content: null, node: <NotASpaceFile /> };
     return { content: spaceTabId(path), node: <SpaceFilePane path={path} /> };
   }
+  if (match?.id === STAGE_ROUTE.change) {
+    const change = parseChangeUrl(pathname);
+    if (change === null) return { content: null, node: <NotAFolderFile /> };
+    return { content: changeContentId(change), node: <ChangePane {...change} /> };
+  }
   const file = parseFileUrl(pathname);
   if (file === null) return { content: null, node: <NotAFolderFile /> };
   return {
@@ -61,6 +84,8 @@ function stagedOf(match: UIMatch | undefined, pathname: string, openChanges: boo
 
 /** The screen of a pane's content (a content id, multiplexing blueprint 2.1). */
 function screenOf(content: string, openChanges: boolean): ReactNode {
+  const change = parseChangeContentId(content);
+  if (change) return <ChangePane {...change} />;
   const file = parseFileTabId(content);
   if (file) return <FilePane workspaceId={file.workspaceId} path={file.path} />;
   const space = parseSpaceTabId(content);
@@ -202,6 +227,8 @@ export function TabStage() {
             grouped={grouped}
             shown={zoomed === null || d.leafId === zoomed}
             pane={d.pane}
+            open={stage.open}
+            phone={phone}
           >
             {d.node}
           </PaneScreen>,
@@ -380,6 +407,8 @@ function PaneScreen({
   grouped,
   shown,
   pane,
+  open,
+  phone,
   children,
 }: {
   tab: StageTab | null;
@@ -388,6 +417,8 @@ function PaneScreen({
   grouped: boolean;
   shown: boolean;
   pane: StagePane | null;
+  open: Stage["open"];
+  phone: boolean;
   children: ReactNode;
 }) {
   const tabId = tab?.id ?? leafId;
@@ -395,11 +426,24 @@ function PaneScreen({
     () => ({ tabId, leafId, active, grouped, shown }),
     [tabId, leafId, active, grouped, shown],
   );
+  // A phone does not split: a plain tab. A screen drawn alone, before its tab exists, has no pane
+  // to split from (its `leafId` is its content).
+  const latest = useRef({ open, phone, tab, leafId });
+  useLayoutEffect(() => {
+    latest.current = { open, phone, tab, leafId };
+  });
+  const beside = useCallback<OpenBeside>((content) => {
+    const now = latest.current;
+    if (now.phone || now.tab === null) now.open(content, "tab");
+    else now.open(content, "right", now.leafId);
+  }, []);
   return (
     <PaneContext.Provider value={info}>
-      <PaneFrame tab={tab} pane={pane} info={info}>
-        {children}
-      </PaneFrame>
+      <OpenBesideContext.Provider value={beside}>
+        <PaneFrame tab={tab} pane={pane} info={info}>
+          {children}
+        </PaneFrame>
+      </OpenBesideContext.Provider>
     </PaneContext.Provider>
   );
 }
