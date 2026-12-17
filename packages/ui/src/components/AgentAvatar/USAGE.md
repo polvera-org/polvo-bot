@@ -40,7 +40,7 @@ The agent's `avatarSeed` is the one source of how it looks. Pass it everywhere (
 | ----------- | ------------------------------ | ----------------------------- | ------------------ |
 | `idle`      | nothing to report              | open eyes                     | none               |
 | `thinking`  | reading, planning              | eyes up to one side           | none               |
-| `working`   | doing the job                  | eyes low, on the work         | none               |
+| `working`   | doing the job                  | eyes low, on the work         | none; a turning sky ring at every size (a still ring under reduce motion) |
 | `needs-you` | waiting on the owner           | wide eyes                     | lime `!`           |
 | `done`      | finished                       | `^ ^`                         | check              |
 | `failed`    | it broke                       | sad eyes                      | flame `×`          |
