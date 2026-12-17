@@ -7,6 +7,7 @@ import {
   useEditChangeProposal,
   useSkills,
   type QueueEntry,
+  type ReviewDecisionAction,
 } from "../../api";
 import { refusalReason, refusalWords } from "../../lib/children";
 
@@ -41,7 +42,7 @@ export function HireProposalCard({
 }: {
   proposal: Hire;
   entry: QueueEntry;
-  onDecided?: () => void;
+  onDecided?: (action: ReviewDecisionAction) => void;
 }) {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -101,7 +102,7 @@ export function HireProposalCard({
               ? { action: { label: `Open ${h.name}`, onClick: () => navigate(`/agents/${id}`) } }
               : {}),
           });
-          onDecided?.();
+          onDecided?.(body.decision);
         },
         onError: (err) => {
           if (refusalReason(err) === "stale") {

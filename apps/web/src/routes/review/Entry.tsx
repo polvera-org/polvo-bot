@@ -3,7 +3,7 @@ import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle"
 import { AgentAvatar, Button, Card, Icon, ScrollArea, StatusPill } from "@polvo/ui";
 import { Link } from "react-router";
 
-import type { QueueEntry, QueueKind } from "../../api";
+import type { QueueEntry, QueueKind, ReviewDecisionAction } from "../../api";
 import { useAgentLook } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
@@ -122,7 +122,7 @@ export function QueueItem({
   onSkip,
 }: {
   entry: QueueEntry;
-  onDecided?: () => void;
+  onDecided?: (action: ReviewDecisionAction) => void;
   focused?: boolean;
   /** One by one: move on without deciding. Absent when nothing else waits. */
   onSkip?: () => void;

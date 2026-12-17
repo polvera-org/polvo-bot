@@ -62,8 +62,8 @@ function useToday(): string {
 
 /**
  * The top of the Review page: the streak and the week's numbers, 16 weeks of decisions as a
- * matrix, and how far this visit has come. Everything counts decisions taken on this page in this
- * browser (`history.ts`); the matrix's caption says so.
+ * matrix, and how far this visit has come. Everything counts decisions taken on this page, kept in
+ * the space's database and the same on every device (`history.ts`); the matrix's caption says so.
  */
 export function Rhythm({
   log,
@@ -276,7 +276,7 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
         <span role="status" data-testid="review-matrix-caption">
           {shown
             ? dayWords(shown)
-            : `${weeks} weeks of your decisions on this page, in this browser`}
+            : `${weeks} weeks of your decisions on this page`}
         </span>
         <span className="review-matrix__legend" aria-hidden="true">
           <span>Less</span>

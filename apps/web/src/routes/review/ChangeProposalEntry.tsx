@@ -1,7 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { Banner, Button, Dialog, Textarea, useToast } from "@polvo/ui";
 import type { ChangeProposalDecision, ChangeProposalDetail } from "@polvo/shared";
-import { useChangeProposal, useDecideChangeProposal, type QueueEntry } from "../../api";
+import {
+  useChangeProposal,
+  useDecideChangeProposal,
+  type QueueEntry,
+  type ReviewDecisionAction,
+} from "../../api";
 import { refusalWords } from "../../lib/children";
 
 import { HireProposalCard } from "./HireProposalCard";
@@ -59,7 +64,7 @@ export function ChangeProposalEntry({
   fallback,
 }: {
   entry: QueueEntry;
-  onDecided?: () => void;
+  onDecided?: (action: ReviewDecisionAction) => void;
   fallback: ReactNode;
 }) {
   const query = useChangeProposal(entry.sourceId);
@@ -80,7 +85,7 @@ export function ChangeProposalEntry({
           setAsking(false);
           if (body.decision === "request_changes") setNote("");
           toast({ title: DONE[body.decision], variant: "success" });
-          onDecided?.();
+          onDecided?.(body.decision);
         },
         onError: (err) =>
           toast({

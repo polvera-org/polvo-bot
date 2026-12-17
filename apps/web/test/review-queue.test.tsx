@@ -14,8 +14,8 @@ import {
   formatWait,
   levelOf,
   MATRIX_WEEKS,
+  merge,
   recentCounts,
-  recordDecision,
   resetDecisionCache,
   streakOf,
   type Decision,
@@ -196,19 +196,32 @@ describe("the decision log", () => {
     ]);
   });
 
-  it("keeps the log per space in this browser, and in memory when storage fails", () => {
-    recordDecision("space-1", { at: Date.now(), kind: "merge", waited: 5 });
-    const saved = JSON.parse(localStorage.getItem("polvo.review.decided.v1:space-1")!) as unknown[];
-    expect(saved).toHaveLength(1);
-    expect(localStorage.getItem("polvo.review.decided.v1:space-2")).toBeNull();
-
-    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("full");
+  it("counts the server's log and what this browser has not sent yet, each decision once", () => {
+    const server = {
+      id: "11111111-1111-4111-8111-111111111111",
+      decidedAt: new Date(at(1)).toISOString(),
+      kind: "merge" as const,
+      entryId: null,
+      action: null,
+      waitedMs: 5,
+      source: "import" as const,
+    };
+    const sent = { ...server, id: "22222222-2222-4222-8222-222222222222", decidedAt: new Date(at(0)).toISOString() };
+    const pending = (id: string, daysBack: number) => ({
+      source: "review" as const,
+      id,
+      decidedAt: at(daysBack),
+      action: "approve" as const,
+      waitedMs: 7,
+      entry: entry({ id: "approval:x" }),
     });
-    expect(() =>
-      recordDecision("space-1", { at: Date.now(), kind: "merge", waited: 5 }),
-    ).not.toThrow();
-    set.mockRestore();
+    expect(
+      merge([sent, server], [pending(sent.id, 0), pending("33333333-3333-4333-8333-333333333333", 2)]),
+    ).toEqual([
+      { at: at(2), kind: "approval", waited: 7 },
+      { at: at(1), kind: "merge", waited: 5 },
+      { at: at(0), kind: "merge", waited: 5 },
+    ]);
   });
 });
 

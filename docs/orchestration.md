@@ -297,10 +297,14 @@ How the page reads:
 - **Your rhythm**, at the top: a streak (days in a row with a decision; today without one yet does
   not break it), decisions today and in the last 7 days, the average wait before you answered, a
   matrix of the last 16 weeks (a column a week, darker for more decisions; point at a square, or
-  use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). The server
-  keeps no history of decisions the web can read, so these count only decisions taken on this
-  page **in this browser**, kept per space in its local storage for about 17 weeks, and the page
-  says so.
+  use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). These count
+  the decisions taken on this page, kept in the space's database (`review_decisions`, #754) and
+  the same on every device: the page reads the last 17 weeks, and no decision is ever removed.
+  Each row keeps the button pressed and the entry as you saw it. A decision the server could not
+  take waits in the browser (`polvo.review.outbox.v1:<spaceId>`) and is sent again on the next
+  visit; a browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
+  once as an import, then removes it. Decisions in a chat's card or a notification are not
+  counted yet.
 - **Sound.** A short tone when you decide, a tick on Skip, and a chime when nothing is left. On by
   default; the **Sound** switch turns it off, remembered in this browser, and every open tab
   follows. Nothing plays before you touched the page.
