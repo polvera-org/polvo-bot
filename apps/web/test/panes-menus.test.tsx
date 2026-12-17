@@ -78,6 +78,21 @@ describe("the tab menu", () => {
     expect(within(screen.getByRole("menu")).getAllByRole("separator")).toHaveLength(2);
   });
 
+  it.each([
+    ["a group tab", /^Tabs refactor/],
+    ["a plain tab", /^Reviewer|^Review/],
+  ])("%s shows no tooltip over its menu, even hovered and focused first", async (_n, name) => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, polvera);
+    const tab = await (await stripOf()).findByRole("tab", { name });
+    fireEvent.mouseEnter(tab);
+    fireEvent.focus(tab);
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+    fireEvent.contextMenu(tab);
+    await screen.findByRole("menu");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("Close other tabs is disabled with one tab", async () => {
     saveLayout(SPACE.polvera, layoutOf(tabOf(1, leaf("zine", ZINE))));
     renderApp(`/chat/${ZINE}`, polvera);

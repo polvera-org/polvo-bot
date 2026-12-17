@@ -194,7 +194,10 @@ export function TabStrip() {
                     onKeyDown={(e) => {
                       if (e.key === "F2") requestRename(tab.id);
                     }}
-                    onContextMenu={tabMenu.onContextMenu(tab.id)}
+                    onContextMenu={(e) => {
+                      tip.onContextMenu();
+                      tabMenu.onContextMenu(tab.id)(e);
+                    }}
                     closeLabel={`Close the group "${tab.name}"`}
                     closeTitle={selected ? "Close group (Alt+W)" : "Close group"}
                   />
@@ -221,7 +224,10 @@ export function TabStrip() {
                   controls="shell-stage"
                   onSelect={() => selectTab(tab.id)}
                   onClose={() => closeTab(tab.id)}
-                  onContextMenu={tabMenu.onContextMenu(tab.id)}
+                  onContextMenu={(e) => {
+                      tip.onContextMenu();
+                      tabMenu.onContextMenu(tab.id)(e);
+                    }}
                   closeLabel={`Close the tab "${chat.title}"`}
                   closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
                 />
