@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Thread } from "../src/api";
+import { ApiError, type Thread } from "../src/api";
 import {
   contentsOfGroup,
   pickerChats,
@@ -78,9 +78,12 @@ describe("startChat: a new chat and its first message, or nothing (#799)", () =>
     return { d, calls };
   };
 
+  const UNSURE =
+    "Couldn't tell whether your message was sent. The new chat is open: check it before sending again.";
+
   it("creates the chat, then sends; the chat's id comes back", async () => {
     const { d, calls } = deps();
-    await expect(startChat(d, "agent-a", "Hello")).resolves.toBe("new");
+    await expect(startChat(d, "agent-a", "Hello")).resolves.toEqual({ id: "new", unsure: null });
     expect(calls).toEqual(["create agent-a", "send new Hello"]);
   });
 
@@ -96,9 +99,9 @@ describe("startChat: a new chat and its first message, or nothing (#799)", () =>
     expect(calls).toEqual([]);
   });
 
-  it("a failed send removes the new chat: nothing is left", async () => {
+  it("a send refused for sure (4xx) removes the new chat: nothing is left", async () => {
     const { d, calls } = deps({
-      send: () => Promise.reject(new Error("down")),
+      send: () => Promise.reject(new ApiError(400, "bad_request", "Bad request")),
     });
     await expect(startChat(d, "agent-a", "Hello")).rejects.toMatchObject({
       left: null,
@@ -107,9 +110,30 @@ describe("startChat: a new chat and its first message, or nothing (#799)", () =>
     expect(calls).toEqual(["create agent-a", "remove new"]);
   });
 
-  it("a failed send whose cleanup fails too says the empty chat is left, and which", async () => {
+  it("a paused agent's 409 says the server's reason", async () => {
+    const { d, calls } = deps({
+      send: () => Promise.reject(new ApiError(409, "agent_paused", "Zine Editor is paused.")),
+    });
+    await expect(startChat(d, "agent-a", "Hello")).rejects.toMatchObject({
+      left: null,
+      message: "Zine Editor is paused. No chat was made; your message is still here.",
+    });
+    expect(calls).toEqual(["create agent-a", "remove new"]);
+  });
+
+  it.each([
+    ["a 5xx", new ApiError(502, "unknown", "Bad gateway")],
+    ["a network error", new ApiError(0, "network_error", "Cannot reach the server")],
+    ["an error that is not the API's", new Error("down")],
+  ])("after %s the message may be stored: the chat is kept and opened, unsure", async (_n, e) => {
+    const { d, calls } = deps({ send: () => Promise.reject(e) });
+    await expect(startChat(d, "agent-a", "Hello")).resolves.toEqual({ id: "new", unsure: UNSURE });
+    expect(calls).toEqual(["create agent-a"]);
+  });
+
+  it("a sure refusal whose cleanup fails says the empty chat is left, and which", async () => {
     const { d } = deps({
-      send: () => Promise.reject(new Error("down")),
+      send: () => Promise.reject(new ApiError(422, "invalid", "Invalid")),
       remove: () => Promise.reject(new Error("down too")),
     });
     await expect(startChat(d, "agent-a", "Hello")).rejects.toMatchObject({

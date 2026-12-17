@@ -11,10 +11,12 @@ import {
   ListRow,
   SkeletonList,
   Textarea,
+  useToast,
 } from "@polvo/ui";
 import { useState, type FormEvent } from "react";
 
 import {
+  ApiError,
   createThread,
   deleteThread,
   isAgentChat,
@@ -77,13 +79,29 @@ export class StartChatError extends Error {
   }
 }
 
+/** What `startChat` made: the chat, and `unsure` when its first message may not have gone. */
+export interface StartedChat {
+  id: string;
+  unsure: string | null;
+}
+
+/** Said when a send failed in a way that may have stored it (no answer, 5xx). */
+const UNSURE =
+  "Couldn't tell whether your message was sent. The new chat is open: check it before sending again.";
+
 /**
  * A new chat with `agentId` and its first message, or nothing (#799): the API has no call that
- * does both, so a chat whose first message fails is deleted again. Resolves to the chat's id.
- * Rejects with a `StartChatError` whose words say what happened; when the delete fails too, the
- * error names the empty chat left (`left`), so it is never left silently.
+ * does both. A send the server refused for sure (a 4xx) deletes the chat again, and the error says
+ * why (a 409 with the server's words: a paused agent). A send that may have been stored and its
+ * run started (no answer, a 5xx, anything else) keeps the chat: it resolves with `unsure` set, so
+ * the chat opens and the owner checks it before sending again. Rejects with a `StartChatError`;
+ * when the delete fails too, the error names the empty chat left (`left`), never left silently.
  */
-export async function startChat(deps: StartChatDeps, agentId: string, text: string) {
+export async function startChat(
+  deps: StartChatDeps,
+  agentId: string,
+  text: string,
+): Promise<StartedChat> {
   let id: string;
   try {
     ({ id } = await deps.create(agentId));
@@ -96,8 +114,10 @@ export async function startChat(deps: StartChatDeps, agentId: string, text: stri
   }
   try {
     await deps.send(id, text);
-    return id;
+    return { id, unsure: null };
   } catch (err) {
+    const refused = err instanceof ApiError && err.status >= 400 && err.status < 500;
+    if (!refused) return { id, unsure: UNSURE };
     try {
       await deps.remove(id);
     } catch {
@@ -108,7 +128,9 @@ export async function startChat(deps: StartChatDeps, agentId: string, text: stri
       );
     }
     throw new StartChatError(
-      "Couldn't send it, so no chat was made. Your message is still here; try again.",
+      err.status === 409 && err.message
+        ? `${err.message.replace(/\.?$/, ".")} No chat was made; your message is still here.`
+        : "Couldn't send it, so no chat was made. Your message is still here; try again.",
       null,
       err,
     );
@@ -200,6 +222,7 @@ const API: StartChatDeps = {
  */
 function NewChatBox({ agent, leafId }: { agent: Agent; leafId: string }) {
   const { open } = useStage();
+  const { toast } = useToast();
   const invalidate = useInvalidateSpace();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -211,9 +234,10 @@ function NewChatBox({ agent, leafId }: { agent: Agent; leafId: string }) {
     setSending(true);
     setError(null);
     try {
-      const id = await startChat(API, agent.id, message);
+      const { id, unsure } = await startChat(API, agent.id, message);
       void invalidate("threads");
       open(id, "here", leafId, { keep: true });
+      if (unsure) toast({ id: "pane-new-chat-unsure", title: unsure, variant: "warning" });
     } catch (err) {
       if (err instanceof StartChatError && err.left !== null) void invalidate("threads");
       setError(err instanceof StartChatError ? err.message : "Couldn't start a chat. Try again.");

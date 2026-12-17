@@ -170,21 +170,23 @@ describe("splitting", () => {
     expect(await screen.findAllByPlaceholderText("Message Zine Editor")).toHaveLength(2);
   });
 
-  it("a first message that fails leaves no chat, keeps the text and says so", async () => {
-    const u = user();
-    const { server } = renderApp(`/chat/${ZINE}`, polvera);
-    await screen.findByPlaceholderText("Message Zine Editor");
-    const before = await chatCount(server, AGENT.polZine);
+  /** The mock answers every message POST with `status` and `message` from here on. */
+  const failSends = (server: Server, status: number, code: string, message: string) => {
     const real = server.fetch;
     (server as { fetch: Server["fetch"] }).fetch = (url, init) =>
       init?.method === "POST" && /\/messages$/.test(url)
         ? Promise.resolve(
-            new Response(JSON.stringify({ error: { code: "unknown", message: "down" } }), {
-              status: 500,
+            new Response(JSON.stringify({ error: { code, message } }), {
+              status,
               headers: { "content-type": "application/json" },
             }),
           )
         : real(url, init);
+    return () => ((server as { fetch: Server["fetch"] }).fetch = real);
+  };
+
+  /** Split, pick Zine Editor, type and send a first message in the picker. */
+  const sendFirst = async (u: ReturnType<typeof user>) => {
     await u.click(within(bar()).getByRole("button", { name: "Split right" }));
     const empty = await screen.findByRole("region", { name: "Who do you need?" });
     await u.click(await within(empty).findByRole("button", { name: /^Zine Editor/ }));
@@ -192,15 +194,42 @@ describe("splitting", () => {
     const box = within(picker).getByLabelText("New chat with Zine Editor");
     await u.type(box, "Plan issue four");
     await u.click(within(picker).getByRole("button", { name: "Start chat" }));
+    return { picker, box };
+  };
+
+  it("a first message refused for sure (409) leaves no chat, keeps the text and says why", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polZine);
+    const restore = failSends(server, 409, "agent_paused", "Zine Editor is paused");
+    const { picker, box } = await sendFirst(u);
     expect(
       await within(picker).findByText(
-        "Couldn't send it, so no chat was made. Your message is still here; try again.",
+        "Zine Editor is paused. No chat was made; your message is still here.",
       ),
     ).toBeInTheDocument();
     expect(box).toHaveValue("Plan issue four");
-    (server as { fetch: Server["fetch"] }).fetch = real;
+    restore();
     expect(await chatCount(server, AGENT.polZine)).toBe(before);
     expect(leavesOf(layout().tabs[0]!.root).map((l) => l.c)).toEqual([ZINE, null]);
+  });
+
+  it("a first message that may have been stored (5xx) keeps the chat, opens it and says so", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polZine);
+    const restore = failSends(server, 502, "unknown", "Bad gateway");
+    await sendFirst(u);
+    expect(
+      await screen.findByText(
+        "Couldn't tell whether your message was sent. The new chat is open: check it before sending again.",
+      ),
+    ).toBeInTheDocument();
+    restore();
+    expect(await chatCount(server, AGENT.polZine)).toBe(before + 1);
+    await waitFor(() => expect(leavesOf(layout().tabs[0]!.root)[1]!.c).not.toBeNull());
   });
 
   it("8 panes is the limit: a ninth is refused with the mockup's sentence", async () => {
