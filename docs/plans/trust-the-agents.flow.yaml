@@ -1,19 +1,30 @@
 # Execution flow for polvo-bot v0.5.6 "Trust the agents" (epic #762).
 # RULE: parallelism is the ABSENCE of a dependency edge.
-# Each step is sized for one builder (S / M / L) with disjoint file ownership across parallel waves.
-# All owner decisions are settled (2026-12-17); Wave 1 (t1-t5) is completely unblocked.
+# Every pair of concurrent steps has strictly disjoint file ownership; single-writer shared files
+# (drizzle _journal.json, packages/db/src/index.ts, apps/api/src/compose.ts, apps/api/src/app.ts,
+# apps/api/test/fixtures/route-table.txt) are explicitly serialized.
+# Sizes follow the rubric: L = cross-package, migration, or security boundary.
+# Migration numbers are "next free" when each step lands (do not hardcode against v0.5.5).
 
 slug: trust-the-agents
 name: "v0.5.6 Trust the agents"
 epic: 762
 base_branch: v0.5.5
+prerequisites:
+  - pr: polvera-org/polvo-bot#765
+    issue: 761
+    required_before: [t7, t11b]
+    note: >-
+      #765 must merge into v0.5.5 so t7 reuses packages/engine/src/egress/{address,policy,proxy,index}.ts
+      and t11b removes the .env surface. Fallback if #765 does not merge first: t7 carries those
+      egress files directly and t11b shrinks to loadConfig unknown-key warnings.
 summary: >-
-  Remove interactive approval gates and opt-in switches so every work run operates prompt-free on
-  the agent's computer; delegate merge and branch policy to repository host rulesets while moving
-  the secret-filename push check into the host broker's receive-pack (#569); retire Cursor; add a
-  non-blocking multiple-choice Decision tool logged to agent scorecards; and add generic Machines
-  managed in the app (reusing #765's per-run egress target rules and then removing the
-  POLVO_EGRESS_TRUSTED_HOSTS .env mechanism completely).
+  Remove interactive approval gates and opt-in switches under one Origin x Resource capability
+  table so every trusted work run operates prompt-free on the agent's computer while !originTrusted
+  runs stay bounded; delegate merge and branch policy to GitHub rulesets while moving the
+  accidental secret-filename check into the host broker's receive-pack (#569); retire Cursor; add
+  an advisory multiple-choice Decision tool with scorecard calibration and mid-wait automation
+  migration; and add generic in-app Machines replacing POLVO_EGRESS_TRUSTED_HOSTS completely.
 phases: [plan, implement, verify, document]
 
 steps:
@@ -28,76 +39,60 @@ steps:
       - docs/plans/trust-the-agents.flow.yaml
     status: done
 
-  # --- Wave 1: independent foundations (all 5 unblocked and runnable in parallel) ---
+  # --- Wave 1: 4 independent parallel foundations (t1, t3, t4, t5) ---
 
   - id: t1
     phase: implement
     agent: ayan
-    size: M
+    size: L
     title: "T1 Decisions DB schema, repo, shared contracts and awaiting-owner count"
     depends_on: [design]
     files:
-      - packages/db/drizzle/tenant/0054_decisions.sql
-      - packages/db/migrations/sqlite/space/0030_decisions.sql
+      - packages/db/drizzle/tenant/meta/_journal.json
+      - packages/db/drizzle/tenant/<next-free>_decisions.sql
+      - packages/db/migrations/sqlite/space/<next-free>_decisions.sql
       - packages/db/src/repos/decisions.ts
+      - packages/db/src/index.ts
       - packages/db/src/usecases/awaiting-owner.ts
       - packages/shared/src/decisions.ts
       - packages/shared/src/review.ts
       - packages/engine/src/queue/types.ts
     done_when:
-      - Postgres 0054 and SQLite 0030 migrations create decisions table with CHECK constraints and scorecard indexes
-      - CAS answer transition computes agreed atomically and enforces option membership
-      - countAwaitingOwner includes open decisions; QueueKind adds decision with typed payload
-      - DB and shared unit tests pass on SQLite
-    status: todo
-
-  - id: t2
-    phase: implement
-    agent: ayan
-    size: M
-    title: "T2 Machines DB schema, repo, shared contracts, ssh_key credential support and runs.origin_trusted"
-    depends_on: [design]
-    files:
-      - packages/db/drizzle/tenant/0055_machines.sql
-      - packages/db/migrations/sqlite/space/0031_machines.sql
-      - packages/db/src/repos/machines.ts
-      - packages/db/src/repos/agents.ts
-      - packages/db/src/repos/runs.ts
-      - packages/shared/src/machines.ts
-      - packages/shared/src/agents.ts
-      - packages/shared/src/credentials.ts
-    done_when:
-      - Postgres 0055 and SQLite 0031 migrations create machines, agent_machines, and runs.origin_trusted
-      - Credential schemas expose ssh_key type (reusing existing DB CHECK and secretStrings redaction)
-      - Agent schemas and repos carry machineIds assignments
-      - DB and shared unit tests pass on SQLite
+      - Next-free Postgres and SQLite space migrations create decisions table with CHECK constraints (including expired state and nullable expires_at/automation_run_id/node_id) and scorecard/queue indexes
+      - CAS answer transition computes agreed atomically, enforces option membership, rejects a second answer, and handles nullable space_thread_id
+      - raiseDecisionInput rejects bidi override and zero-width characters (#546); QUEUE_KINDS adds decision (keeping approval until t8 deletes queue/approvals.ts)
+      - countAwaitingOwner includes open decisions; DB and shared unit tests pass on SQLite
     status: todo
 
   - id: t3
     phase: implement
     agent: ayan
-    size: M
+    size: L
     title: "T3 Broker and gh policy cleanup: agents may merge, repo policy moves to host rulesets"
     depends_on: [design]
     files:
       - packages/engine/src/computer/broker.ts
       - packages/engine/src/computer/gh-policy.ts
+      - packages/engine/src/computer/git-proxy.ts
       - packages/engine/src/computer/push-policy.ts
+      - packages/engine/src/computer/pr-branch.ts
       - packages/engine/src/computer/tools.ts
+      - packages/engine/src/computer/index.ts
+      - packages/engine/src/runs/request.ts
+      - packages/engine/src/compose/index.ts
       - deploy/agent/hooks/pre-push
-      - packages/plugins/github/src/tools.ts
     done_when:
-      - push-policy.ts, /broker/push-check, protectProduction checks, tag/branch/merge/workflow refusals and ChildGrant locks are deleted
-      - gh pr merge, merge API/GraphQL, releases and CI reruns pass through host gh; token, host file paths, extensions, SECRETS and ADMIN ruleset-edit perimeter stay refused
-      - Redundant github_list_prs, github_comment, github_label tools and COMPUTER_HIDDEN_TOOLS are deleted
-      - Branch/tag/workflow/child rules are removed from pre-push (t3b moves the remaining secret-filename check to receive-pack and deletes pre-push); engine and plugin tests pass
+      - push-policy.ts, pr-branch.ts, computer/tools.ts, /broker/push-check, protectProduction checks, tag/branch/merge/release/workflow/CI-rerun/project/gist refusals and ChildGrant (POLVO_PR_*) are deleted along with their call sites in runs/request.ts and compose/index.ts so t3 typechecks and passes tests completely alone
+      - gh pr merge, REST/GraphQL merge, releases, workflow dispatch, cache/artifacts and CI reruns pass through host gh; token, host file paths, extensions, SECRETS, ADMIN, GRAPHQL_ADMIN and ACTIONS_ADMIN (actions/runners*, actions/permissions*, actions/oidc* + org equivalents) stay refused
+      - Branch/tag/workflow/child rules are removed from pre-push (t3b moves the remaining secret-filename check to receive-pack and deletes pre-push)
+      - Engine computer/broker/gh-policy unit tests pass (including explicit tests refusing actions/runners, actions/permissions and actions/oidc on both repo and org paths)
     status: todo
 
   - id: t4
     phase: implement
     agent: ayan
-    size: M
-    title: "T4 Prompt-free harnesses and Cursor retirement"
+    size: L
+    title: "T4 Prompt-free harnesses, complete Cursor retirement and GitHub plugin tools cleanup"
     depends_on: [design]
     files:
       - packages/acp/src/settings.ts
@@ -108,60 +103,89 @@ steps:
       - packages/plugins/pi/
       - packages/plugins/crabagent/
       - packages/plugins/cursor/
+      - packages/plugins/github/src/tools.ts
+      - packages/plugins/github/src/review.ts
+      - packages/plugins/github/src/store.ts
+      - packages/plugins/github/src/index.ts
+      - packages/engine/src/harness-install/recipes.ts
+      - packages/engine/src/harness-install/index.ts
+      - packages/engine/src/runs/routing.ts
+      - packages/engine/src/redact/sources.ts
+      - apps/api/package.json
+      - pnpm-lock.yaml
       - apps/api/src/plugins/registry.ts
+      - apps/api/src/config.ts
+      - apps/api/src/config/plugins.ts
+      - apps/api/src/modules/agents/agent-profile.routes.ts
+      - apps/api/.env.example
+      - apps/api/README.md
+      - scripts/test-lanes.mjs
+      - scripts/test-lanes.test.mjs
+      - deploy/workspace/backup.sh
+      - deploy/workspace/entrypoint.sh
+      - deploy/workspace/install.sh
+      - deploy/workspace/polvo
+      - deploy/workspace/restore.sh
     done_when:
-      - Plugin Approvals setting, POLVO_PERMISSION_TOOL, Claude --permission-prompt-tool and ACP RunPermissions.ask fallback are deleted
-      - All remaining harnesses (Claude, Codex, Antigravity, pi, crabagent) run prompt-free on work runs while keeping untrusted/read-only/runDir hard guards
-      - packages/plugins/cursor/ is deleted and unregistered; existing Cursor agents remain readable and report blocked readiness prompting the owner to pick another harness
-      - Harness plugin and ACP unit tests pass
+      - Plugin Approvals setting, POLVO_PERMISSION_TOOL, Claude --permission-prompt-tool and ACP RunPermissions.ask fallback are deleted while keeping silent read-only/untrusted/runDir/control-file guards (#380, #548, read-only.ts, bridge.ts, pi files.ts/permissions.ts)
+      - packages/plugins/cursor/ and every backend/deploy/script Cursor reference (apps/api/package.json, pnpm-lock.yaml, cursorRecipe/CURSOR_DOWNLOADS/CursorPin, POLVO_CURSOR_BIN, test-lanes.mjs, deploy scripts) are removed; backup.sh keeps legacy .config/cursor/.cursor/auth.json exclusion with a comment
+      - packages/plugins/github/src/{tools,review,store,index}.ts delete redundant github_{list_prs,comment,label} tools, delete CURSOR_REFUSED and cursor enum, and map stored cursor repo harness to claude on read
+      - Named acceptance test proves an existing agent with harness "cursor" loads, reports blocked readiness with edit-agent fix link, and fails run start with EngineError("harness_unavailable") instead of silently falling back to another harness
+      - Harness plugin, ACP, GitHub plugin and API registry tests pass
     status: todo
 
   - id: t5
     phase: implement
     agent: ayan
-    size: S
+    size: M
     title: "T5 Direct child merges and direct owner chat PR push"
     depends_on: [design]
     files:
       - packages/engine/src/orchestration/merge.ts
       - packages/engine/src/orchestration/merge-tools.ts
       - packages/engine/src/orchestration/limits.ts
+      - packages/engine/src/orchestration/index.ts
+      - packages/engine/src/orchestration/prompts.ts
       - packages/engine/src/sessions/actions/pull-requests.ts
+      - packages/engine/src/sessions/actions/ctx.ts
+      - packages/engine/src/sessions/actions/types.ts
       - apps/api/src/modules/sessions/sessions.routes.ts
     done_when:
-      - merge_child merges stacked children directly into the lead branch without automatic owner review items (maxChildren kept)
+      - merge_child merges stacked children directly into the lead branch without creating child_merge review items (maxChildren and mergeMaxConflictFiles kept; mergeReasons, mergeMaxLines and mergeMaxFiles deleted)
       - Owner push/open PR action in a chat executes directly without creating an approval card while keeping branch/tip integrity checks and audit logs
-      - Orchestration and session-action tests pass
+      - Orchestration and session-action unit and contract tests pass
     status: todo
 
-  # --- Wave 2: core services, receive-pack guard and engine unification (t3b, t6, t7, t8 parallel where deps allow) ---
-  # Shared-file note: t6 and t7 both append 2 lines of route/extension registration in apps/api/src/compose.ts
-  # and apps/api/src/app.ts; t6 adds decisions.queueSource and t8 removes approvalSource in review.routes.ts;
-  # t3b adds the receive-pack check call in packages/engine/src/computer/broker.ts after t3 lands.
-  # Merge order across those wiring lines is trivial and conflict-isolated.
+  # --- Wave 2: Machines schema (after t1 journal), Decisions service (after t1), Receive-pack guard (after t3) ---
 
-  - id: t3b
+  - id: t2
     phase: implement
     agent: ayan
-    size: M
-    title: "T3b Host broker receive-pack secret-filename check (#569) and delete pre-push hook"
-    depends_on: [t3]
+    size: L
+    title: "T2 Machines DB schema, repo, shared contracts, isolated ssh_key and runs.origin_trusted"
+    depends_on: [t1]
     files:
-      - packages/engine/src/computer/receive-pack-check.ts
-      - packages/engine/src/computer/broker.ts
-      - deploy/agent/hooks/pre-push
-      - deploy/workspace/Dockerfile
+      - packages/db/drizzle/tenant/meta/_journal.json
+      - packages/db/drizzle/tenant/<next-free>_machines.sql
+      - packages/db/migrations/sqlite/space/<next-free>_machines.sql
+      - packages/db/src/repos/machines.ts
+      - packages/db/src/repos/agents.ts
+      - packages/db/src/repos/runs.ts
+      - packages/db/src/index.ts
+      - packages/shared/src/machines.ts
+      - packages/shared/src/agents.ts
     done_when:
-      - Host broker inspects git-receive-pack packfile safely in a throwaway bare dir (no hooks/filters, bounded size and timeout, fail-closed on unreadable pack) and refuses added secret-looking files (.env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, id_ecdsa*, id_dsa*, .netrc, _netrc) even with --no-verify
-      - deploy/agent/hooks/pre-push and its container/git hook installation are deleted
-      - Unit tests cover added vs deleted secret files, nested paths, delta packs, malformed packs and size/timeout caps; closes #569
+      - Next-free Postgres and SQLite space migrations create machines (with partial UNIQUE on credential_id), agent_machines, and runs.origin_trusted (DEFAULT false)
+      - CREDENTIAL_TYPES in packages/shared/src/credentials.ts stays restricted to user-created types (ssh_key is NOT accepted by POST /api/credentials; machines repo binds exclusively to type="ssh_key")
+      - Agent schemas and repos carry machineIds assignments; runs repo persists and reads origin_trusted
+      - DB and shared unit tests pass on SQLite
     status: todo
 
   - id: t6
     phase: implement
     agent: ayan
     size: L
-    title: "T6 Decisions service, MCP host tools, API routes, automation compat and scorecard metrics"
+    title: "T6 Decisions service, MCP host tools, API routes, automation alias and scorecard metrics"
     depends_on: [t1]
     files:
       - apps/api/src/decisions/
@@ -170,42 +194,93 @@ steps:
       - apps/api/src/scorecard/
       - packages/shared/src/scorecard.ts
       - packages/automations/src/nodes/actions.ts
+      - packages/automations/src/nodes/index.ts
+      - packages/automations/src/runner/runner.ts
+      - apps/api/src/dto/automation.ts
       - apps/api/src/compose.ts
+      - apps/api/src/app.ts
+      - apps/api/test/fixtures/route-table.txt
     done_when:
-      - raise_decision (proceed + wait via Holds), list_decisions and withdraw_decision host tools work and are hidden on untrusted/auxiliary runs
-      - POST /api/decisions/:id/answer (requireSpaceOwner) enforces CAS, wakes live wait calls or wakes source chat on override/note/post-restart, and emits decision.answered
-      - core.wait_approval saved graphs route seamlessly to 2-option blocking decisions
-      - Agent scorecard returns answered/agreed/overridden/agreementRate per window; contract and unit tests pass
+      - raise_decision (proceed + wait via Holds), list_decisions and withdraw_decision (scoped by agent_id so a follow-up run after restart can withdraw) work and are omitted on !originTrusted/untrusted/summary/compact runs
+      - POST /api/decisions/:id/answer (requireSpaceOwner) enforces final CAS (409 already_decided on second call), handles deleted thread (space_thread_id=NULL records answer with no wake), wakes live wait calls or wakes source chat idempotently on override/note/post-restart, and emits decision.answered
+      - core.wait_decision is registered with core.wait_approval kept as a first-class alias; createForAutomation sets agent_id=null and expires_at from timeoutHours (default 24h), runner cancel withdraws waiting decisions, and timeout expires the path cleanly
+      - Agent scorecard returns raised/answered/agreed/overridden/agreementRate/blocking/nonBlocking per window (excluding automation rows); contract and unit tests pass
     status: todo
+
+  - id: t3b
+    phase: implement
+    agent: ayan
+    size: L
+    title: "T3b Host broker receive-pack secret-filename check (#569) and delete pre-push hook"
+    depends_on: [t3]
+    files:
+      - packages/engine/src/computer/receive-pack-check.ts
+      - packages/engine/src/computer/broker.ts
+      - packages/engine/src/runs/computer.ts
+      - deploy/agent/hooks/pre-push
+      - deploy/workspace/Dockerfile
+    done_when:
+      - BrokerGrant carries each granted repo's host mirrorPath; receive-pack-check unpacks thin packs in a 0700 throwaway bare repo using mirrorPath/objects as alternates (no hooks/filters, 32 MB cap, 10s timeout) and fails closed with an actionable 403 retry message ("git push --no-thin") if a base object is missing from the local mirror
+      - Every non-delete ref update (branches, new branches, tags) walks new commits and refuses added/copied/renamed secret-looking files (.env, .env.* except example/sample/template, *.pem, *.key, id_rsa*, id_ed25519*, id_ecdsa*, id_dsa*, .netrc, _netrc) even with --no-verify or add-then-delete in the same push
+      - deploy/agent/hooks/pre-push and its Dockerfile hook install are deleted
+      - Unit tests cover thin packs via alternates, missing-base --no-thin refusal, add-then-delete in same push, deletions skipped, tags, malformed packs and size/timeout caps; closes #569 (noting accidents-only scope)
+    status: todo
+
+  # --- Wave 3: Machines executor (after t2 & t6 for compose/route-table), Web Decisions (after t6) ---
 
   - id: t7
     phase: implement
     agent: ayan
     size: L
-    title: "T7 Machines host SSH executor, per-agent egress targets, MCP host tools and API routes"
-    depends_on: [t2]
+    title: "T7 Machines host SSH executor, safe machine_copy, isolated ssh_key, per-agent egress and API routes"
+    depends_on: [t2, t6]
     files:
       - apps/api/src/machines/
       - apps/api/src/modules/machines/machines.routes.ts
       - apps/api/src/modules/agents/agents.routes.ts
+      - apps/api/src/modules/settings/settings.routes.ts
       - deploy/agent/libexec/egress-connect.mjs
+      - deploy/agent/libexec/write-run-file.mjs
       - packages/engine/src/extension/index.ts
-      - apps/api/src/compose.ts
+      - packages/engine/src/runs/credential-proxy.ts
       - packages/engine/src/runs/instructions.ts
+      - apps/api/src/compose.ts
+      - apps/api/src/app.ts
+      - apps/api/test/fixtures/route-table.txt
     done_when:
-      - EngineExtension.egressTargets supplies assigned Machines' exact { host, port } targets to EgressPolicy.trusted only for originTrusted work runs (never untrusted, summary, compact, sandbox steps or unassigned agents), with zero .env edit or restart
-      - POST/PATCH /api/machines validate host:port via @polvo/engine parseTrustedHost (refusing loopback, link-local, wildcards and numeric-label tricks); POST /api/machines/:id/test grants a short-lived single-target egress token revoked in finally
-      - Host SSH executor decrypts ssh_key inside withSecret into 0700 temp dir, connects via ProxyCommand through 127.0.0.1:4422 egress proxy (keeping #765 IP-literal private-address and rebinding rules and logging to run_egress), and cleans up in finally
-      - list_machines, machine_exec (via Holds) and machine_copy (symlink-confined, <=50 MB) are offered only on originTrusted work runs with assigned machines; CRUD and host Ed25519 keygen enforce requireSpaceOwner and audit writes
-      - runContext appends machinesBlock for assigned machines; unit and contract tests prove no secret leakage, per-agent isolation, and loopback/unassigned/private-DNS refusal
+      - POST/PATCH /api/machines validate host:port via parseTrustedHost and validate known_hosts via ssh-keygen -lf (requiring [host]:port for non-22, rejecting @cert-authority/@revoked/wildcards); POST /api/machines/keygen creates isolated ssh_key credentials that are filtered out of GET /api/credentials and refused by agent_credentials and grantRunCredentials
+      - Host SSH executor fails closed when egress proxy is off (including POLVO_ISOLATION=none), re-checks agent_machines in DB on every call, dials through 127.0.0.1:4422 using a host-only egress grant tagged with runId (or run egress grant if Q2 Option B is selected), wraps remote POSIX commands with timeout -k 5 <timeoutSec>, logs to run_egress and run_events, and revokes/aborts in-flight sessions immediately on cancel, machine edit/delete, or agent unassignment
+      - machine_copy uses open-run-file.ts (/proc/self/fd) for "to" and runAs-executed write-run-file.mjs (O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600, /proc/self/fd verify, streaming 50 MB cap, unlink on error) for "from"
+      - Symlink-swap race test proves both "to" and "from" refuse mid-operation symlink swaps and existing-file overwrites, and streaming >50 MB aborts and deletes partial files
+      - runContext appends machinesBlock for assigned machines on originTrusted work runs only; unit and contract tests pass
     status: todo
+
+  - id: t9
+    phase: implement
+    agent: ayan
+    size: M
+    title: "T9 Web: Decision review-queue card (plain text) and scorecard agreement rate"
+    depends_on: [t6]
+    files:
+      - apps/web/src/api/decisions.ts
+      - apps/web/src/mock/domains/decisions.ts
+      - apps/web/src/routes/review/DecisionEntry.tsx
+      - apps/web/src/routes/review/Entry.tsx
+      - apps/web/src/routes/agents/ScorecardSection.tsx
+    done_when:
+      - Review queue renders one-tap 2-4 option buttons with recommended badge, optional note, proceeded-with banner, blocking status pill, and "Agent's recommendation · mode self-declared" caption; all agent-supplied text renders strictly as plain text (no markdown or links)
+      - Agent scorecard displays decision raised, answered, agreed, overridden and agreementRate
+      - Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
+    status: todo
+
+  # --- Wave 4: Engine unification & full approvals/switches deletion (t8), Web Machines (t10) ---
 
   - id: t8
     phase: implement
     agent: ayan
     size: L
-    title: "T8 One run kind (decideRunCapabilities), persist origin_trusted and delete approvals/switches/workspaces.network"
-    depends_on: [t2, t3, t4, t5]
+    title: "T8 Unified Origin x Resource capabilities, persist origin_trusted, ruleset check and delete approvals/switches"
+    depends_on: [t3b, t4, t5, t7]
     files:
       - packages/engine/src/runs/capabilities.ts
       - packages/engine/src/runs/sweeper.ts
@@ -219,41 +294,57 @@ steps:
       - packages/engine/src/tools/permission.ts
       - packages/engine/src/tools/rules.ts
       - packages/engine/src/tools/steps/approval.ts
+      - packages/engine/src/tools/steps/types.ts
+      - packages/engine/src/tools/pipeline.ts
       - packages/engine/src/tools/proxy.ts
+      - packages/engine/src/tools/index.ts
       - packages/engine/src/queue/approvals.ts
+      - packages/engine/src/queue/types.ts
+      - packages/engine/src/compose/index.ts
+      - packages/engine/src/recovery/index.ts
+      - packages/engine/src/threads/presence.ts
+      - packages/engine/src/runs/types.ts
+      - packages/engine/src/index.ts
+      - packages/engine/src/redact/sources.ts
       - packages/kernel/src/points/tool.ts
-      - apps/api/src/agent-autonomy.ts
-      - apps/api/src/config/engine.ts
-      - apps/api/src/modules/runs/runs.routes.ts
-      - apps/api/src/modules/settings/settings.routes.ts
+      - packages/plugins/slack/src/tool.ts
+      - packages/plugins/github/src/api.ts
+      - packages/db/src/repos/settings.ts
+      - packages/db/src/repos/workspaces.ts
+      - packages/db/src/repos/orchestration.ts
+      - packages/db/src/repos/agents.ts
+      - packages/shared/src/agents.ts
       - packages/shared/src/settings.ts
       - packages/shared/src/workspaces.ts
+      - packages/shared/src/review.ts
+      - packages/shared/src/calls.ts
+      - packages/shared/src/run-events.ts
+      - packages/shared/src/sessions.ts
+      - apps/api/src/agent-autonomy.ts
+      - apps/api/src/create-agent.ts
+      - apps/api/src/dto/map.ts
+      - apps/api/src/market/install.ts
+      - apps/api/src/market/service.ts
+      - apps/api/src/config/engine.ts
+      - apps/api/src/compose.ts
+      - apps/api/src/app.ts
+      - apps/api/src/modules/runs/runs.routes.ts
+      - apps/api/src/modules/review/review.routes.ts
+      - apps/api/src/modules/agents/agents.routes.ts
+      - apps/api/src/modules/automations/automations.routes.ts
+      - apps/api/src/modules/market/market.routes.ts
+      - apps/api/src/modules/plugins/plugins.routes.ts
+      - apps/api/src/modules/instance/instance.routes.ts
+      - apps/api/src/modules/settings/settings.routes.ts
+      - apps/api/src/modules/github/github.routes.ts
+      - apps/api/test/fixtures/route-table.txt
     done_when:
-      - decideRunCapabilities replaces decideRunAutonomy and decideComputer; failed container isolation self-test refuses runs
-      - runs.origin_trusted is persisted and inherited across engine restarts (#537); unlisted channel senders and external-trigger routines get no broker, no assigned machines or private egress targets, and no proxied keys
-      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirmation step, POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked, workspaces.network and protectProduction are deleted
+      - decideRunCapabilities enforces the §2.1 Origin x Resource table verbatim; failed container self-test refuses runs; own-login harnesses are refused on !originTrusted runs; file-tool control-file guards (#380, #548, read-only.ts, bridge.ts) remain intact
+      - Named unit and integration tests prove unlisted channel senders and external-trigger routines receive restricted network (POLVO_EGRESS_ALLOW only, open 443 refused), zero memory/_shared, effect="outward" tools (slack_post) omitted and refused, zero broker/machines/keys, and Codex/Antigravity refused
+      - runs.origin_trusted is persisted and inherited across engine restarts (#537); POST/PATCH /api/agents and market agent creation enforce requireSpaceOwner
+      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirm() gate, QUEUE_KINDS "approval", POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines, mergeMaxFiles and chatApprovalMinutes are deleted across engine, db repos, shared and api (POLVO_EGRESS_ALLOW kept)
+      - Non-blocking GitHub default-branch ruleset check (GET /repos/:owner/:repo/rules/branches/:default with protected fallback, 15 min cache, soft failure) is exposed in security/GitHub status and logged at boot when unprotected
       - Engine and API contract tests pass
-    status: todo
-
-  # --- Wave 3: Web UI, prompt guardrails and DB cleanup migration (parallel) ---
-
-  - id: t9
-    phase: implement
-    agent: ayan
-    size: M
-    title: "T9 Web: Decision review-queue card and scorecard agreement rate"
-    depends_on: [t6]
-    files:
-      - apps/web/src/api/decisions.ts
-      - apps/web/src/mock/domains/decisions.ts
-      - apps/web/src/routes/review/DecisionEntry.tsx
-      - apps/web/src/routes/review/Entry.tsx
-      - apps/web/src/routes/review/actions.tsx
-      - apps/web/src/routes/agents/ScorecardSection.tsx
-    done_when:
-      - Review queue renders one-tap 2-4 option buttons with recommended badge, optional note, proceeded-with banner and blocking status pill
-      - Agent scorecard displays decision agreement rate and counts
-      - Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
     status: todo
 
   - id: t10
@@ -267,36 +358,68 @@ steps:
       - apps/web/src/mock/domains/machines.ts
       - apps/web/src/routes/settings/MachinesSettings.tsx
       - apps/web/src/routes/settings/index.tsx
-      - apps/web/src/routes/agents/editor/
+      - apps/web/src/routes/agents/editor/MachinesSection.tsx
+      - apps/web/src/routes/agents/editor/AgentEditor.tsx
     done_when:
-      - Owner can add/edit/delete machines in the app (with IP-literal hint for LAN/Tailscale hosts and inline validation errors for loopback/link-local/wildcards), generate a host Ed25519 key (showing public key only), and test connection and pin host key with no .env edit or restart
+      - Owner can add/edit/delete machines in the app (with IP-literal hint for LAN/Tailscale hosts, POSIX login shell note, and inline validation for loopback/link-local/wildcards/known_hosts), generate a host Ed25519 key (showing public key only), and test connection and pin host key with TOFU fingerprint confirmation — no .env edit or restart
       - Agent editor assigns/unassigns machines per agent
       - Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
     status: todo
+
+  # --- Wave 5: Web cleanup + ruleset banner (t11), Prompts rewrite (t12), DB cleanup & mid-wait migration (t13) ---
 
   - id: t11
     phase: implement
     agent: ayan
     size: M
-    title: "T11 Web: Delete ApprovalCard and retired switches across Settings and Agent Editor"
-    depends_on: [t8]
+    title: "T11 Web: Delete ApprovalCard, retired switches, Cursor UI refs and add ruleset warning banner"
+    depends_on: [t8, t9, t10]
     files:
       - apps/web/src/components/ApprovalCard.tsx
+      - apps/web/src/api/chat.ts
+      - apps/web/src/api/review.ts
+      - apps/web/src/lib/children.ts
+      - apps/web/src/routes/call/CallScreen.tsx
+      - apps/web/src/routes/chat/Conversation.tsx
+      - apps/web/src/routes/chat/ThreadScreen.tsx
+      - apps/web/src/routes/chat/cards.tsx
+      - apps/web/src/routes/chat/sheets.tsx
+      - apps/web/src/routes/review/actions.tsx
       - apps/web/src/routes/settings/SecuritySettings.tsx
       - apps/web/src/routes/settings/WorkspacesSettings.tsx
+      - apps/web/src/routes/settings/LeadsSettings.tsx
+      - apps/web/src/routes/settings/CredentialsSettings.tsx
       - apps/web/src/routes/agents/editor/AdvancedSection.tsx
-      - apps/web/src/api/chat.ts
-      - apps/web/src/mock/domains/
+      - apps/web/src/routes/agents/editor/EngineSection.tsx
+      - apps/web/src/routes/agents/editor/form.ts
+      - apps/web/src/routes/automations/editor/AddStep.tsx
+      - apps/web/src/routes/automations/editor/Editor.tsx
+      - apps/web/src/routes/automations/editor/StepPanel.tsx
+      - apps/web/src/routes/automations/editor/model/steps.ts
+      - apps/web/src/routes/automations/editor/model/words.ts
+      - apps/web/src/routes/plugins/model.tsx
+      - apps/web/src/routes/plugins/DemoStates.tsx
+      - apps/web/src/routes/plugins/SchemaForm.tsx
+      - apps/web/src/mock/domains/auth.ts
+      - apps/web/src/mock/domains/calls.ts
+      - apps/web/src/mock/domains/chat.ts
+      - apps/web/src/mock/domains/orchestration.ts
+      - apps/web/src/mock/domains/plugins.ts
+      - apps/web/src/mock/domains/settings.ts
+      - apps/web/src/mock/fixtures/agents.ts
+      - apps/web/src/mock/fixtures/chat.ts
+      - apps/web/src/mock/fixtures/plugins.ts
     done_when:
-      - ApprovalCard, Work without asking, openPrsUnasked, workspaces.network, protectProduction, merge-limit sliders and plugin Approvals controls are deleted
-      - Settings > Security reflects unified isolation cleanly
-      - Web tests and agent-browser screenshots pass in light and dark at desktop and mobile widths
+      - ApprovalCard, Work without asking, openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines/mergeMaxFiles sliders, plugin Approvals controls and live Cursor UI copy/icons are deleted (orphaned Cursor credentials remain deletable in CredentialsSettings)
+      - Settings > Security and Plugins > GitHub render the flat non-blocking lime warning banner (no mascot) whenever any connected repo reports no branch ruleset on its default branch
+      - Automation editor lists core.wait_decision and renders saved core.wait_approval nodes cleanly as "Waiting for your decision."
+      - Web tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
     status: todo
 
   - id: t12
     phase: implement
     agent: ayan
-    size: S
+    size: M
     title: "T12 Prompt guardrails rewrite: run instructions, system.md, AGENTS.md and work-loop bundle"
     depends_on: [t6, t7, t8]
     files:
@@ -308,28 +431,33 @@ steps:
       - packages/bundles/content/agents/
     done_when:
       - Standard-run prompt fork and Polvo never-merge/approval instructions are removed
-      - Prompts state plainly: this is yours; agents may merge when host rules allow; these few are never; use raise_decision when a call is the owner's (proceed if reversible, wait only if irreversible)
-      - Bundle content tests and instruction unit tests pass
+      - Assembled run notes include the canonical §2.4 "these few are never" list, explain raise_decision (proceed if reversible, wait only if irreversible), and name assigned Machines on trusted runs only
+      - Snapshot test verifies the assembled run notes for both an owner-origin work run and an unlisted-origin (!originTrusted) run; bundle content tests pass
     status: todo
 
   - id: t13
     phase: implement
     agent: ayan
-    size: S
-    title: "T13 Cleanup DB migration: drop permission_rules, approvals and retired columns"
-    depends_on: [t8]
+    size: L
+    title: "T13 Cleanup DB migration: migrate mid-wait approvals, log autonomy=false agents, drop retired tables/columns"
+    depends_on: [t6, t8]
     files:
-      - packages/db/drizzle/tenant/0056_trust_the_agents_drop.sql
-      - packages/db/migrations/sqlite/space/0032_trust_the_agents_drop.sql
+      - packages/db/drizzle/tenant/meta/_journal.json
+      - packages/db/drizzle/tenant/<next-free>_trust_the_agents_drop.sql
+      - packages/db/migrations/sqlite/space/<next-free>_trust_the_agents_drop.sql
       - packages/db/src/repos/permission-rules.ts
       - packages/db/src/repos/approvals.ts
+      - packages/db/src/usecases/settings-tables.ts
+      - packages/db/src/sqlite/constraints.ts
       - packages/db/src/index.ts
     done_when:
-      - Both PG 0056 and SQLite 0032 cleanly drop permission_rules, approvals, agents.autonomy, workspaces.open_prs_unasked, workspaces.network, space_settings.protect_production/chat_approval_minutes/merge_max_lines/merge_max_files and close open child_merge review items
-      - Migration tests pass on both Postgres and SQLite starting from a populated v0.5.5 schema
+      - Before dropping approvals, both Postgres and SQLite migrations copy waiting core.wait_approval rows into decisions (preserving id, automation_run_id, node_id, expires_at, Continue/Stop options) and update automation_node_runs.wait_kind to "decision"
+      - Both migrations close open child_merge review_items, drop permission_rules and approvals tables, and drop agents.autonomy, workspaces.open_prs_unasked, workspaces.network, space_settings.protect_production/chat_approval_minutes/merge_max_lines/merge_max_files (using SQLite table-rebuild wherever constraints reference a dropped column)
+      - Pre-drop upgrade step logs the count and slugs of any non-deleted agents that had autonomy=false
+      - Named upgrade test seeds a populated v0.5.5 DB with an in-flight core.wait_approval run, applies the migration on both Postgres and SQLite, answers the migrated decision (continue, stop, and timeout-expired cases), and asserts the automation resumes cleanly
     status: todo
 
-  # --- Wave 3.5: remove #761/.env trusted-hosts mechanism strictly AFTER Machines executor (t7) and UI (t10) ---
+  # --- Wave 6: Remove #761/.env trusted-hosts mechanism strictly AFTER Machines executor (t7) and UI (t10, t11) ---
 
   - id: t11b
     phase: implement
@@ -348,6 +476,7 @@ steps:
       - apps/api/test/trusted-hosts.test.ts
       - apps/api/README.md
       - packages/engine/src/core/context.ts
+      - packages/engine/src/egress/policy.ts
       - packages/engine/src/runs/request.ts
       - packages/engine/src/runs/instructions.ts
       - packages/engine/src/redact/sources.ts
@@ -364,26 +493,27 @@ steps:
       - docs/security.md
       - changes/762-remove-trusted-hosts-env.md
     done_when:
-      - Deleted: egressTrustedFrom and TRUSTED_HOST_WHY in apps/api/src/config/network.ts; ApiConfig.egressTrusted in apps/api/src/config.ts; egressTrusted plumbing in apps/api/src/config/engine.ts and packages/engine/src/core/context.ts; config.egressTrusted lookup in packages/engine/src/runs/request.ts; trustedHosts/trustedHostsLine/hostPortOf/SSH_PROXY_COMMAND in packages/engine/src/runs/instructions.ts; POLVO_EGRESS_TRUSTED_HOSTS in packages/engine/src/redact/sources.ts
+      - Deleted: egressTrustedFrom and TRUSTED_HOST_WHY in apps/api/src/config/network.ts (keeping POLVO_EGRESS_ALLOW); ApiConfig.egressTrusted in apps/api/src/config.ts; egressTrusted plumbing in apps/api/src/config/engine.ts and packages/engine/src/core/context.ts; config.egressTrusted lookup in packages/engine/src/runs/request.ts; trustedHosts/trustedHostsLine/hostPortOf/SSH_PROXY_COMMAND in packages/engine/src/runs/instructions.ts; POLVO_EGRESS_TRUSTED_HOSTS in packages/engine/src/redact/sources.ts; three comments naming POLVO_EGRESS_TRUSTED_HOSTS in packages/engine/src/egress/policy.ts
       - Deleted: GET /api/space/trusted-hosts in apps/api/src/modules/work/work.routes.ts and apps/api/test/fixtures/route-table.txt; trustedHostsSchema/TrustedHostsDto in packages/shared/src/settings.ts; getTrustedHosts/useTrustedHosts in apps/web/src/api/settings.ts and mock; TrustedHostsView/trustedTarget in apps/web/src/routes/settings/SecuritySettings.tsx
       - Deleted tests: apps/api/test/trusted-hosts.test.ts, packages/engine/test/runs/trusted-hosts-notes.test.ts, packages/engine/test/egress/ssh-proxy-command.test.ts; cleaned apps/api/test/{config,config-engine}.test.ts, apps/web/test/work.test.tsx, and updated packages/engine/test/runs/egress-token.test.ts for per-agent machine targets
-      - Reused #765 pieces remain intact and passing: packages/engine/src/egress/{address,policy,proxy,index}.ts and packages/engine/test/{egress/proxy,egress/trusted,sandbox/sandbox}.test.ts
-      - loadConfig in apps/api/src/config.ts logs a non-fatal startup warning for any unrecognized POLVO_* env var and ignores it (fails closed, does not block boot); upgrade note in docs/security.md and changelog fragment in changes/762-remove-trusted-hosts-env.md instruct installs to migrate those hosts to Settings > Machines
+      - Reused #765 pieces remain intact and passing: packages/engine/src/egress/{address,policy,proxy,index}.ts and packages/engine/test/{egress/proxy,egress/trusted,sandbox/sandbox}.test.ts; historical changes/761-trusted-egress-hosts.md kept intact
+      - loadConfig in apps/api/src/config.ts checks env POLVO_* keys against POLVO_SETTINGS plus explicit runtime prefixes (POLVO_*_BIN, POLVO_RUN_*, POLVO_PORT_BASE, POLVO_TEST_*, POLVO_BROKER_*, POLVO_GIT_*, POLVO_GH_*, POLVO_OWN_*), warns and ignores unrecognized keys; named test verifies a clean deploy/workspace/env.example produces zero warnings
       - Zero dead code: git grep POLVO_EGRESS_TRUSTED_HOSTS returns nothing outside changes/ and upgrade notes in docs/
     status: todo
 
-  # --- Wave 4: end-to-end verification and documentation ---
+  # --- Wave 7: End-to-end verification and documentation ---
 
   - id: t14
     phase: verify
     agent: vero
     size: M
     title: "T14 End-to-end verification and security audit on Sandcrab install"
-    depends_on: [t3b, t9, t10, t11, t11b, t12, t13]
+    depends_on: [t11b, t13]
     done_when:
       - Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)
-      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset, broker receive-pack refusal of added secret files under --no-verify (#569), untrusted/unlisted-origin isolation, blocking & non-blocking decisions + restart survival + scorecard agreement rate, adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart while unassigned agents are refused, private key stays off sandbox, and connections log in run_egress
-      - Upgrade test from v0.5.5 DB with removed POLVO_* env vars warns without crashing and opens zero private hosts from .env
+      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569), !originTrusted isolation (no open 443, no memory, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate
+      - Live Machines check proves: adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart, unassigned agents and proxy-off runs fail closed, unassigning mid-run aborts active SSH, connections log in run_egress, and grepping the sandbox filesystem, child env dump, and run_events log for the generated ssh_key private key's first base64 body line returns zero matches
+      - Upgrade test from v0.5.5 DB with an in-flight core.wait_approval run and removed POLVO_* env vars resumes the automation cleanly, warns on retired vars without crashing, opens zero private hosts from .env, and shows the non-blocking ruleset warning banner on an unprotected repo
     status: todo
 
   - id: t15
@@ -395,11 +525,12 @@ steps:
     files:
       - docs/security.md
       - docs/conversation-context.md
+      - docs/orchestration.md
       - deploy/workspace/env.example
       - deploy/workspace/README.md
       - changes/762-trust-the-agents.md
     done_when:
-      - docs/security.md documents the new bounded-not-gated threat model, operator ruleset upgrade checklist, Machines egress model and Codex/Antigravity own-login boundary
-      - Retired env vars removed from env.example and README; changelog fragments pass node scripts/changelog.mjs check
+      - docs/security.md documents the new bounded-not-gated threat model, Origin x Resource table, operator ruleset upgrade checklist, Machines egress model, receive-pack accidents-only scope, and Codex/Antigravity own-login boundary
+      - docs/orchestration.md removes retired child_merge/mergeMaxLines/mergeMaxFiles prose; retired env vars removed from env.example and README; changelog fragments pass node scripts/changelog.mjs check
       - v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closing #230, #455, #537, #569 and updating remaining scope)
     status: todo
