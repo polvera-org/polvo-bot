@@ -4,7 +4,7 @@
 // What the host passes in `HostContext.env` (the composition root fills it; the plugin reads no
 // process.env):
 //   POLVO_ISOLATION       "none" in development: no run user
-//   POLVO_CRABAGENT_BIN   the `crabagent` binary (else the installed one), overridden by the plugin setting
+//   POLVO_CRABAGENT_BIN   the `crab` binary (else the installed one), overridden by the plugin setting
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -44,6 +44,7 @@ import { CRABAGENT_CLI_PIN } from "./pin.js";
 import {
   CRABAGENT_BACKENDS,
   CRABAGENT_BIN,
+  CRAB_COMMAND,
   CRABAGENT_DEFAULT_BACKEND,
   CRABAGENT_DEFAULT_TEMPLATE,
   CRABAGENT_HARNESS_ID,
@@ -83,7 +84,7 @@ export const CRABAGENT_FACTS: PluginFacts = {
     "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code; its file tools stay limited to the agent's folders. With polvo's isolation only, not with libkrun or docker.",
   ],
   needs: [
-    `crabagent ${CRABAGENT_CLI_PIN.version}, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).`,
+    `crab ${CRABAGENT_CLI_PIN.version}, Sandcrab's agent, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).`,
     "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
     "The API key of the chosen provider pasted below.",
   ],
@@ -180,7 +181,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
 
 /** The pinned artifact, from the plugin setting, else the host: an absolute path, or the run is refused. */
 export function crabagentBins(config: Readonly<Record<string, unknown>>, host: HostSettings): Record<string, string> {
-  return { [CRABAGENT_BIN]: text(config.binaryPath) ?? host.bin ?? CRABAGENT_BIN };
+  return { [CRABAGENT_BIN]: text(config.binaryPath) ?? host.bin ?? CRAB_COMMAND };
 }
 
 /**
@@ -319,8 +320,8 @@ const ADVANCED_FIELDS = [
   {
     key: "binaryPath",
     kind: "text",
-    label: "crabagent binary",
-    help: "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
+    label: "crab binary",
+    help: "Absolute path of `crab`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
     advanced: true,
   },
 ] as const;
@@ -369,7 +370,7 @@ export function createCrabagentPlugin(): Plugin {
       },
       summary: "Runs agents on crabagent, Sandcrab's own coding agent, inside polvo's own isolation.",
       description:
-        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. By default it runs inside polvo's own isolation, like any other agent: as the space's run user, or in the run's Sandcrab sandbox, which is strongest. Its file and command tools run in its own process there, so it gets a per-run token from polvo's model proxy in place of the key, and a provider the proxy cannot reach is refused. On a computer one person owns (POLVO_ISOLATION=none), crabagent can instead make a Sandcrab sandbox of its own per conversation (libkrun or docker, under Advanced), with the agent's folders mounted and nothing else; it holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+        "Agents chat, read files, and change files or run commands through the `crab` binary (Sandcrab's agent) on this machine. By default it runs inside polvo's own isolation, like any other agent: as the space's run user, or in the run's Sandcrab sandbox, which is strongest. Its file and command tools run in its own process there, so it gets a per-run token from polvo's model proxy in place of the key, and a provider the proxy cannot reach is refused. On a computer one person owns (POLVO_ISOLATION=none), crabagent can instead make a Sandcrab sandbox of its own per conversation (libkrun or docker, under Advanced), with the agent's folders mounted and nothing else; it holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
       provides: ["harness", "ui"],
       // Off until the owner switches it on: not checked against the real binary yet (README).
       defaultEnabled: false,

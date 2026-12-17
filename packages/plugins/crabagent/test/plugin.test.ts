@@ -137,11 +137,11 @@ describe("settings", () => {
     });
   });
 
-  it("the binary: the setting, else POLVO_CRABAGENT_BIN, else a name the base refuses", () => {
-    const host = hostSettings({ POLVO_CRABAGENT_BIN: "/opt/polvo-harness/crabagent/current/crabagent" });
-    expect(crabagentBins({ binaryPath: "/x/crabagent" }, host)).toEqual({ crabagent: "/x/crabagent" });
-    expect(crabagentBins({}, host)).toEqual({ crabagent: "/opt/polvo-harness/crabagent/current/crabagent" });
-    expect(crabagentBins({}, hostSettings({}))).toEqual({ crabagent: "crabagent" });
+  it("the binary: the setting, else POLVO_CRABAGENT_BIN, else `crab`, a name the base refuses", () => {
+    const host = hostSettings({ POLVO_CRABAGENT_BIN: "/opt/polvo-harness/crabagent/current/crab" });
+    expect(crabagentBins({ binaryPath: "/x/crab" }, host)).toEqual({ crabagent: "/x/crab" });
+    expect(crabagentBins({}, host)).toEqual({ crabagent: "/opt/polvo-harness/crabagent/current/crab" });
+    expect(crabagentBins({}, hostSettings({}))).toEqual({ crabagent: "crab" });
   });
 });
 
@@ -185,10 +185,10 @@ describe("the manifest", () => {
   it("says the pinned crabagent installs from its page; a path or POLVO_CRABAGENT_BIN still overrides it", () => {
     const { manifest } = crabagentPlugin;
     expect(CRABAGENT_FACTS.needs[0]).toBe(
-      "crabagent 0.4.2, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
+      "crab 0.5.0, Sandcrab's agent, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
     );
     expect(manifest.settings!.fields.find((f) => f.key === "binaryPath")!.help).toBe(
-      "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
+      "Absolute path of `crab`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
     );
   });
 

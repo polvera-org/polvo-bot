@@ -1,20 +1,24 @@
 # @polvo/plugin-crabagent
 
 The crabagent harness: Sandcrab's own coding agent, one native binary started as
-`crabagent acp --host-sandbox` inside polvo's own isolation (the default backend, `polvo`), or as
-`crabagent --template <template> acp` with a Sandcrab sandbox of its own (`libkrun`, `docker`), and
+`crab acp --host-sandbox` inside polvo's own isolation (the default backend, `polvo`), or as
+`crab --template <template> acp` with a Sandcrab sandbox of its own (`libkrun`, `docker`), and
 driven over ACP v1 by the base (`@polvo/acp`). The
 plugin is a profile (`src/profile.ts`), its settings (`src/plugin.ts`) and model lists
 (`src/models.ts`). Off until the owner switches it on.
 
+Sandcrab 0.5.0 renamed the binary to `crab` (#766). The plugin id, the harness id, the settings keys
+and `POLVO_CRABAGENT_BIN` keep the name `crabagent`. crab reads only `SANDCRAB_AGENT_*` variables:
+0.5.0 ignores every `CRABAGENT_*` one, so polvo sets none.
+
 The unit tests run the kernel's scripted agent (`fake-acp.mjs`) in the binary's place. One live
 test drives the real binary ("Checked against", below). The contract was read from crabagent's own
-documentation and source (`docs/crabagent.md`, "ACP mode", and `crates/sandcrab-agent/src/acp/` of
+documentation and source (`docs/crab.md`, "ACP mode", and `crates/sandcrab-agent/src/acp/` of
 the Sandcrab repository); "Not verified" at the end lists what is still open.
 
 ## Polvo's isolation (the default backend, `polvo`)
 
-`crabagent acp --host-sandbox` (Sandcrab `docs/crabagent.md`, "Host-sandbox mode") runs the
+`crab acp --host-sandbox` (Sandcrab `docs/crab.md`, "Host-sandbox mode") runs the
 session's tools in crabagent's own process, through the same native tool code `crabd` runs. There
 is no sandbox of crabagent's own: like every other agent CLI the process starts on the run launcher
 (`currentRunLauncher()`; the profile sets no `placement`), so polvo's isolation is its whole
@@ -153,7 +157,7 @@ fills its token prices. The page keeps each provider's model list and key separa
 
 | Key | What |
 | --- | --- |
-| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
+| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode` (the OpenCode Console, pay as you go, on crab's `openai-compatible` client; not verified). Never `codex`: crab 0.5.0 removed it |
 | `apiKey` | secret: the provider's key |
 | `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
 | `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
@@ -198,20 +202,21 @@ limits apply on top of it too: a run ends at 320 turns or 2 hours, whatever it s
 
 In the workspace container, **Install crabagent** on the plugin page (or
 `POLVO_HARNESS_AUTO_INSTALL=crabagent`) runs the engine's `HarnessInstaller` with `crabagentRecipe`
-(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.4.2`,
-`crabagent-0.4.2-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
+(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.5.0`,
+`crab-0.5.0-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
 `https://github.com/polvera-org/sandcrab/releases/download`. The archive's SHA-256 is checked, then
-`crabagent-0.4.2-<triple>/crabagent` alone is unpacked (`tar --no-same-owner
---no-same-permissions`) and its own SHA-256 checked; only then is it put in place, 0755. The
-installer runs `crabagent --version` (`crabagent 0.4.2`) as its check user with the network refused,
-and switches `/opt/polvo-harness/crabagent/current` to it. That path reaches the plugin as
+`crab-0.5.0-<triple>/crab` alone is unpacked (`tar --no-same-owner --no-same-permissions`; not the
+`sandcrab-agent` link beside it) and its own SHA-256 checked; only then is it put in place, 0755.
+The installer runs `crab --version` (`crab 0.5.0`) as its check user with the network refused,
+and switches `/opt/polvo-harness/crabagent/current` to it (the binary is `current/crab`). That path reaches the plugin as
 `POLVO_CRABAGENT_BIN`; a `POLVO_CRABAGENT_BIN` set in the host's environment, or `binaryPath`,
 wins over it. `/opt/polvo-harness` is mounted read-only in every Sandcrab sandbox, so the same path
 runs under `POLVO_ISOLATION=users` and `POLVO_ISOLATION=sandcrab`.
 
 The build is static musl, so it runs on the container's glibc 2.36 (Sandcrab's glibc builds need
 2.39). A new pin: download both archives, check each against the release's `<archive>.sha256` and
-`SHA256SUMS`, hash the `crabagent` inside each, and record all four digests in `src/pin.ts`. Nothing
+`SHA256SUMS`, hash the `crab` inside each, and record the version and all four digests in
+`CRABAGENT_CLI_PIN` (`src/pin.ts`), the one constant to change. Nothing
 is read from the release at install time but the archive itself.
 
 ## The launch
@@ -222,22 +227,22 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 
 | Variable | Value |
 | --- | --- |
-| `CRABAGENT_PROVIDER` | the provider. SubQ uses the `openai-compatible` client |
-| `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
-| `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, and `subq`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| `SANDCRAB_AGENT_PROVIDER` | the provider. SubQ and `opencode` (the OpenCode Console) use the `openai-compatible` client: crab 0.5.0 reads `opencode` as `opencode-go` |
+| `SANDCRAB_AGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
+| `SANDCRAB_AGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, `subq` and `opencode`) or `ANTHROPIC_API_KEY`, by provider (crab's defaults; `SANDCRAB_AGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
 | `SANDCRAB_HOST_PROXY_KEY_VARS` | `polvo` only (#506): comma-separated key variables of the other providers whose value in the run's env is a host-issued credential proxy token (`polvo-cred-` + 64 hex), never the active provider's variable and never a variable that merely is set. Absent without such a grant. crabagent then lets those variables reach its commands; a build that does not read the variable still scrubs them |
 | `SANDCRAB_BACKEND` | the backend (`libkrun`, `docker`); never for `polvo` |
 | `SANDCRAB_HOME` | `polvo`: `<runDir>/sandcrab-home`, new and empty each run. Otherwise from the settings, when set |
 | `SANDCRAB_CRABD` | from the settings, when set (`libkrun`, `docker`) |
-| `CRABAGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, `<runDir>/crabagent/sessions`. polvo makes the folder above it (its own, writable by the run's group) and crabagent makes `sessions` itself: it exits with code 1 at start when that folder belongs to another user than the one it runs as, which a folder polvo made would under a run user |
-| `CRABAGENT_ALLOWED_ROOTS` | the workdir and every other folder of the session (below), `:`-separated: crabagent itself refuses any other folder (`directory_not_allowed`). Left unset when a path holds a `:` |
-| `SANDCRAB_AGENT_CONTEXT_WINDOW` | the model's window, when known (above). Never `CRABAGENT_CONTEXT_WINDOW`, its legacy alias |
+| `SANDCRAB_AGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, `<runDir>/crabagent/sessions`. polvo makes the folder above it (its own, writable by the run's group) and crabagent makes `sessions` itself: it exits with code 1 at start when that folder belongs to another user than the one it runs as, which a folder polvo made would under a run user |
+| `SANDCRAB_AGENT_ALLOWED_ROOTS` | the workdir and every other folder of the session (below), `:`-separated: crabagent itself refuses any other folder (`directory_not_allowed`). Left unset when a path holds a `:` |
+| `SANDCRAB_AGENT_CONTEXT_WINDOW` | the model's window, when known (above) |
 | `SANDCRAB_AGENT_COMPACT_AT` | the compaction target, 1 to 100, always (above) |
-| `SANDCRAB_AGENT_MAX_TURNS` | from the `maxTurns` setting, 1000 when it is empty. Never `CRABAGENT_MAX_TURNS`, its legacy alias |
-| `CRABAGENT_ACP_MODE` | `ask` |
-| `CRABAGENT_PERMISSION_TIMEOUT_SECS` | 86400: an owner may answer hours later; polvo's run limits end the run first |
-| `CRABAGENT_MCP_CALL_TIMEOUT_SECS` | 240: longer than polvo holds one tool call (below) |
+| `SANDCRAB_AGENT_MAX_TURNS` | from the `maxTurns` setting, 1000 when it is empty |
+| `SANDCRAB_AGENT_ACP_MODE` | `ask` |
+| `SANDCRAB_AGENT_PERMISSION_TIMEOUT_SECS` | 86400: an owner may answer hours later; polvo's run limits end the run first |
+| `SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS` | 240: longer than polvo holds one tool call (below) |
 
 A setting crabagent cannot work with (no base URL, no model) is refused by the profile before
 the spawn; crabagent itself would exit with code 1. A missing key is its `-32000` on the session,
@@ -251,7 +256,7 @@ bound, so a cancel never needs the SIGKILL).
 
 ### What a kill leaves, and polvo's sweep
 
-(`polvo`: see "Leftovers" above.) On Docker each `crabagent acp` starts a second process, `crabagent reap-on-exit`, in a session of
+(`polvo`: see "Leftovers" above.) On Docker each `crab acp` starts a second process, `crab reap-on-exit`, in a session of
 its own, with a cleared environment and no key. When the agent dies without cleaning up (SIGKILL),
 it removes the agent's containers about a second later and exits. Measured on Linux
 ("Checked against"):
@@ -262,7 +267,7 @@ it removes the agent's containers about a second later and exits. Measured on Li
   SIGTERM to every process of the uid, then SIGKILL) does reach it, as it must. The watcher has no
   handler for SIGTERM. After a clean exit there is nothing left for it to do. After a SIGKILL of
   the agent the sweep arrives before the watcher has removed the container, and **the container
-  stays**, with the session's folders mounted, until the next `crabagent acp` of the same user on
+  stays**, with the session's folders mounted, until the next `crab acp` of the same user on
   the same `SANDCRAB_HOME` starts (its start sweep; 1.3 s measured), or `sandcrab doctor --fix`.
   The container's processes are not the run user's, so polvo's sweep neither sees nor stops them.
 - A SIGKILL needs the process to overrun 8.5 s after the result or the kill grace after a cancel;
@@ -296,7 +301,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   A polvo tool is `mcpServer == "polvo"`, and `mcpTool` is its name; the model's `toolName` is
   never parsed. The bridge allows a granted polvo tool once without asking (polvo's own tool
   pipeline is its gate: grants, budget, the owner's approval), never `allow_always`.
-- `CRABAGENT_MCP_CALL_TIMEOUT_SECS` is 240, a minute more than polvo holds a tool call
+- `SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS` is 240, a minute more than polvo holds a tool call
   (`toolCallHoldMs`, 180 s): polvo always answers first ("pending", then `wait`), so crabagent
   never times out on a call polvo is holding for the owner. polvo's MCP server listens before any
   run starts, which `session/new` needs (it connects there, within 20 s).
@@ -331,7 +336,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   `<stateDir>/crabagent-skills/skills/<hash>` (`CRABAGENT_SKILLS_STATE_DIR`), beside
   `<stateDir>/crabagent`, which the run may write, never inside it. That folder is the host's
   (2750, files 0640), and it is in `additionalDirectories`, in `_meta.sandcrab.readOnlyDirectories`
-  and in `CRABAGENT_ALLOWED_ROOTS` (`crabagentSkillsRoot`). An index follows the instructions in
+  and in `SANDCRAB_AGENT_ALLOWED_ROOTS` (`crabagentSkillsRoot`). An index follows the instructions in
   the `systemPrompt` append, after a `---` line: one line saying to read a skill's `SKILL.md`
   before using it, then per skill its folder name, the path of its `SKILL.md` and its description
   on one line, cut at 300 characters (`SKILLS_INDEX_DESCRIPTION_MAX`). Bodies are not inlined. The
@@ -352,10 +357,10 @@ key host-side. Each upstream allows only the route crabagent's client calls (`CR
 | Provider | The run's base URL | Route | Forwarded to, with |
 | --- | --- | --- | --- |
 | `anthropic` | `ANTHROPIC_BASE_URL` = the proxy | `POST /v1/messages` | `https://api.anthropic.com`, `x-api-key` |
-| `openrouter` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
-| `opencode` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
-| `openai` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
-| `subq` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://api.subq.ai`, `Authorization: Bearer` |
+| `openrouter` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
+| `opencode` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
+| `openai` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
+| `subq` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://api.subq.ai`, `Authorization: Bearer` |
 
 The proxy cannot carry `openai-compatible` (the address is the owner's own; the proxy forwards to
 fixed upstreams only), nor a preset given another base URL than crabagent's default. Those runs
@@ -366,7 +371,7 @@ back to the key in the environment, as Claude and pi do.
 
 ### Where the tools run in crabagent's own process
 
-The owner's condition for `crabagent acp --host-sandbox` (#291): crabagent never holds a real
+The owner's condition for `crab acp --host-sandbox` (#291): crabagent never holds a real
 provider key there. Its tools run in its own process, so a command running as the same user could
 read the key from `/proc/<pid>/environ`. With any backend that is not crabagent's own sandbox
 (`isOwnSandbox`: `docker` and `libkrun` are), a run is refused before the key is lent and anything
@@ -637,7 +642,15 @@ runs as the caller):
 - a `setsid sleep` started by `bash` was still running after the run ended, as Sandcrab says:
   what the run user's sweep and the run's sandbox are for.
 
-### The release install (Sandcrab `v0.4.2`)
+### The release install (Sandcrab `v0.5.0`)
+
+17 December 2026, the pin moved to `v0.5.0` (#766). 0.5.0 renamed the binary to `crab`, removed the
+`crabagent-*` archives and stopped reading the `CRABAGENT_*` variables; the recipe now takes
+`crab-0.5.0-<triple>.tar.gz` and its `crab`, and the profile sets `SANDCRAB_AGENT_*` names only.
+Both archives downloaded from the release; each SHA-256 equals its `.sha256` file, its `SHA256SUMS`
+line and GitHub's asset digest, and the binary digests in `src/pin.ts` were taken from the unpacked
+archives. Neither Linux binary was started and the install through `HarnessInstaller` was not
+repeated; the release's macOS arm64 build prints `crab 0.5.0`. The `v0.4.2` record follows.
 
 13 December 2026, the pin moved to `v0.4.2`, the release with sandcrab#135 (ACP compaction).
 Between `v0.4.1` and `v0.4.2` only `sandcrab-agent`'s ACP layer changed (`acp/map.rs`,
