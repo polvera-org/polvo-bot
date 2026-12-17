@@ -187,3 +187,13 @@
   margin: 0;
   color: var(--polvo-text-muted);
 }
+.pane-picker__new {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--polvo-space-2);
+  margin-top: auto;
+}
+.pane-picker__new > :first-child {
+  align-self: stretch;
+}

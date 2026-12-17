@@ -10,9 +10,21 @@ import {
   ListGroup,
   ListRow,
   SkeletonList,
+  Textarea,
 } from "@polvo/ui";
+import { useState, type FormEvent } from "react";
 
-import { isAgentChat, useAgentChatChoices, useThreads, type Agent, type Thread } from "../../api";
+import {
+  createThread,
+  deleteThread,
+  isAgentChat,
+  sendThreadMessage,
+  useAgentChatChoices,
+  useInvalidateSpace,
+  useThreads,
+  type Agent,
+  type Thread,
+} from "../../api";
 import { agentSeed } from "../../lib/agents";
 import { chatTime } from "../../lib/dates";
 import { markdownToPlain } from "../../lib/plainText";
@@ -46,9 +58,67 @@ export function pickerChats(
   return [...(main ? [main] : []), ...rest];
 }
 
+/** What starting a chat calls: the API in the app, fakes in tests. */
+export interface StartChatDeps {
+  create: (agentId: string) => Promise<{ id: string }>;
+  send: (threadId: string, text: string) => Promise<unknown>;
+  remove: (threadId: string) => Promise<unknown>;
+}
+
+/** Why a chat did not start. `left`: the empty chat a failed cleanup left behind, else null. */
+export class StartChatError extends Error {
+  override name = "StartChatError";
+  constructor(
+    message: string,
+    readonly left: string | null,
+    override readonly cause: unknown,
+  ) {
+    super(message);
+  }
+}
+
 /**
- * An empty pane's second step (#799): one agent's chats not open in this group yet. A chat opens
- * in this pane, staying where else it is open. Back returns to the team, creating nothing.
+ * A new chat with `agentId` and its first message, or nothing (#799): the API has no call that
+ * does both, so a chat whose first message fails is deleted again. Resolves to the chat's id.
+ * Rejects with a `StartChatError` whose words say what happened; when the delete fails too, the
+ * error names the empty chat left (`left`), so it is never left silently.
+ */
+export async function startChat(deps: StartChatDeps, agentId: string, text: string) {
+  let id: string;
+  try {
+    ({ id } = await deps.create(agentId));
+  } catch (err) {
+    throw new StartChatError(
+      "Couldn't start a chat. Your message is still here; try again.",
+      null,
+      err,
+    );
+  }
+  try {
+    await deps.send(id, text);
+    return id;
+  } catch (err) {
+    try {
+      await deps.remove(id);
+    } catch {
+      throw new StartChatError(
+        "Couldn't send it, and the new empty chat couldn't be removed. It is in the agent's chats; delete it there or write in it.",
+        id,
+        err,
+      );
+    }
+    throw new StartChatError(
+      "Couldn't send it, so no chat was made. Your message is still here; try again.",
+      null,
+      err,
+    );
+  }
+}
+
+/**
+ * An empty pane's second step (#799): one agent's chats not open in this group yet, and a box for
+ * a new one. A chat opens in this pane, staying where else it is open. Back returns to the team,
+ * creating nothing.
  */
 export function ChatPicker({
   agent,
@@ -113,6 +183,63 @@ export function ChatPicker({
           })}
         </ListGroup>
       )}
+      <NewChatBox agent={agent} leafId={leafId} />
     </section>
+  );
+}
+
+const API: StartChatDeps = {
+  create: (agentId) => createThread(agentId),
+  send: (id, text) => sendThreadMessage(id, text),
+  remove: deleteThread,
+};
+
+/**
+ * The picker's box for a new chat: nothing is made until its first message is sent (`startChat`),
+ * then the new chat opens in this pane. A failure keeps the text and says what happened.
+ */
+function NewChatBox({ agent, leafId }: { agent: Agent; leafId: string }) {
+  const { open } = useStage();
+  const invalidate = useInvalidateSpace();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const message = text.trim();
+    if (!message || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const id = await startChat(API, agent.id, message);
+      void invalidate("threads");
+      open(id, "here", leafId, { keep: true });
+    } catch (err) {
+      if (err instanceof StartChatError && err.left !== null) void invalidate("threads");
+      setError(err instanceof StartChatError ? err.message : "Couldn't start a chat. Try again.");
+      setSending(false);
+    }
+  };
+  return (
+    <form className="pane-picker__new" onSubmit={(e) => void send(e)}>
+      <Textarea
+        label={`New chat with ${agent.name}`}
+        placeholder="Write the first message"
+        rows={2}
+        value={text}
+        disabled={sending}
+        error={error ?? undefined}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <Button type="submit" size="sm" disabled={sending || !text.trim()}>
+        {sending ? "Starting…" : "Start chat"}
+      </Button>
+    </form>
   );
 }
