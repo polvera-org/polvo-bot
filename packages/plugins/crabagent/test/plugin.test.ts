@@ -151,9 +151,20 @@ describe("the manifest", () => {
     expect(manifest.defaultEnabled).toBe(false);
     expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com", "api.subq.ai"]);
     expect(manifest.uses?.secrets).toEqual([
-      CRABAGENT_API_KEY_SLOT, "apiKey_opencode", "apiKey_subq", "apiKey_openrouter",
+      CRABAGENT_API_KEY_SLOT, "apiKey_opencode_go", "apiKey_opencode", "apiKey_subq", "apiKey_openrouter",
       "apiKey_openai_compatible", "apiKey_openai", "apiKey_anthropic",
     ]);
+  });
+
+  it("offers OpenCode Go beside the OpenCode Console, each with its own key, models and base URL (#766)", () => {
+    const fields = crabagentPlugin.manifest.settings!.fields;
+    const provider = fields.find((f) => f.key === "provider") as { options: { value: string; label: string }[] };
+    expect(provider.options.find((o) => o.value === "opencode-go")?.label).toBe("OpenCode Go (not verified)");
+    expect(provider.options.find((o) => o.value === "opencode")?.label).toBe("OpenCode Console (not verified)");
+    expect(fields.find((f) => f.key === "apiKey_opencode_go")).toMatchObject({ kind: "secret", label: "API key (OpenCode Go)" });
+    expect(fields.find((f) => f.key === "models_opencode_go")).toMatchObject({ default: "kimi-k3.1-pro" });
+    expect(fields.find((f) => f.key === "baseUrl_opencode_go")).toBeDefined();
+    expect(profileOptions({ provider: "opencode-go" })).toMatchObject({ provider: "opencode-go", baseUrl: null });
   });
 
   it("the backend sits under Advanced, polvo's isolation by default; libkrun and docker are for a computer one person owns", () => {
@@ -203,7 +214,7 @@ describe("the manifest", () => {
     expect(manifest.description).not.toMatch(/run user and holds the model key/);
     expect(manifest.description).toMatch(/holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own/);
     expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
-    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy/);
+    expect(help("provider")).toMatch(/OpenRouter, OpenAI, both OpenCode options, SubQ and Anthropic go through polvo's model proxy/);
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
   });
 

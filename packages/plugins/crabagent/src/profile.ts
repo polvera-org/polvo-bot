@@ -106,6 +106,7 @@ export const CRABAGENT_DEFAULT_TEMPLATE = "ts-dev";
 export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   opencode: "OPENAI_API_KEY",
+  "opencode-go": "OPENCODE_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   "openai-compatible": "OPENAI_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -116,6 +117,7 @@ export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
 export const CRABAGENT_PROVIDER_HOSTS: Record<CrabagentProvider, string[]> = {
   anthropic: ["api.anthropic.com"],
   opencode: ["opencode.ai"],
+  "opencode-go": ["opencode.ai"],
   openrouter: ["openrouter.ai"],
   "openai-compatible": [],
   openai: ["api.openai.com"],
@@ -131,6 +133,9 @@ export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
  *   anthropic   <ANTHROPIC_BASE_URL>/v1/messages           x-api-key: <token>
  *   openrouter  <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
  *   opencode    <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ *   opencode-go <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ * crab sends `x-opencode-session` to Go on each request; the proxy forwards it (it drops only
+ * credential and hop-by-hop headers).
  *   openai      <SANDCRAB_AGENT_BASE_URL>/responses        authorization: Bearer <token>
  * The run's base URL is the proxy's plus `proxyPath`, so the path lands on the one route.
  */
@@ -168,6 +173,14 @@ export const CRABAGENT_UPSTREAMS: Readonly<Partial<Record<CrabagentProvider, Cra
   opencode: {
     defaultBaseUrl: "https://opencode.ai/inference/openai/v1",
     baseUrl: "https://opencode.ai/inference/openai",
+    routes: ["POST /v1/chat/completions"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
+  // OpenCode Go, the subscription (crab's `opencode-go` preset, Sandcrab 0.5.0 `docs/crab.md`).
+  "opencode-go": {
+    defaultBaseUrl: "https://opencode.ai/inference/go/openai/v1",
+    baseUrl: "https://opencode.ai/inference/go/openai",
     routes: ["POST /v1/chat/completions"],
     proxyPath: "/v1",
     headers: bearer,
@@ -214,7 +227,7 @@ export const NO_RUN_USER =
   "crabagent's tools run in its own process with polvo's isolation, and this install runs agents as polvo's own user (POLVO_ISOLATION=none): nothing would keep its commands out of the read-only folders or end what they leave running. Choose libkrun or docker as the Sandcrab backend under Advanced on the crabagent plugin page.";
 
 export const UNROUTABLE_PROVIDER =
-  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode, SubQ or Anthropic, with no base URL, on the crabagent plugin page.";
+  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode Go, OpenCode Console, SubQ or Anthropic, with no base URL, on the crabagent plugin page.";
 /**
  * A routed run the engine gave no proxy token. The profile sees only `req.modelProxy`, not why it
  * is missing: no API key saved (the upstream auth gave none), the proxy off or down, or a failed

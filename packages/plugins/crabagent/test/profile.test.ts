@@ -148,6 +148,7 @@ describe("the launch", () => {
     const compatible: Record<string, string> = { subq: "https://api.subq.ai/v1", opencode: "https://opencode.ai/inference/openai/v1" };
     expect(env.SANDCRAB_AGENT_PROVIDER).toBe(compatible[provider] ? "openai-compatible" : provider);
     if (compatible[provider]) expect(env.SANDCRAB_AGENT_BASE_URL).toBe(compatible[provider]);
+    if (provider === "opencode-go") expect(CRABAGENT_KEY_ENV[provider]).toBe("OPENCODE_API_KEY");
     const keys = Object.entries(env).filter(([, v]) => v === API_KEY).map(([k]) => k);
     expect(keys).toEqual([CRABAGENT_KEY_ENV[provider]]);
     expect(env.SANDCRAB_AGENT_API_KEY_ENV).toBeUndefined();
@@ -235,6 +236,7 @@ describe("the launch", () => {
 
   it("the model hosts follow the provider", () => {
     expect(modelHostsOf({ provider: "opencode", baseUrl: null })).toEqual(["opencode.ai"]);
+    expect(modelHostsOf({ provider: "opencode-go", baseUrl: null })).toEqual(["opencode.ai"]);
     expect(modelHostsOf({ provider: "openrouter", baseUrl: null })).toEqual(["openrouter.ai"]);
     expect(modelHostsOf({ provider: "openai", baseUrl: null })).toEqual(["api.openai.com"]);
     expect(modelHostsOf({ provider: "anthropic", baseUrl: "https://elsewhere.example" })).toEqual(["api.anthropic.com"]);
@@ -878,10 +880,11 @@ const CLIENT_PATH: Record<RoutedProvider, string> = {
   anthropic: "/v1/messages",
   openrouter: "/chat/completions",
   opencode: "/chat/completions",
+  "opencode-go": "/chat/completions",
   openai: "/responses",
 };
-type RoutedProvider = "anthropic" | "openrouter" | "opencode" | "openai";
-const ROUTED: RoutedProvider[] = ["openrouter", "openai", "opencode", "anthropic"];
+type RoutedProvider = "anthropic" | "openrouter" | "opencode" | "opencode-go" | "openai";
+const ROUTED: RoutedProvider[] = ["openrouter", "openai", "opencode", "opencode-go", "anthropic"];
 const PROXY = { url: "http://127.0.0.1:4423", token: `polvo-run-${"p".repeat(64)}` };
 
 describe("the model proxy", () => {
@@ -929,6 +932,7 @@ describe("the model proxy", () => {
     expect(of("openrouter")).toEqual({ baseUrl: "https://openrouter.ai/api", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
     expect(of("openai")).toEqual({ baseUrl: "https://api.openai.com", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/responses"] });
     expect(of("opencode")).toEqual({ baseUrl: "https://opencode.ai/inference/openai", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
+    expect(of("opencode-go")).toEqual({ baseUrl: "https://opencode.ai/inference/go/openai", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
     expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "none" })).toBeNull();
     expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "secret", value: "" })).toBeNull();
   });
@@ -1039,7 +1043,7 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   });
 
   it("the sentences say what to do", () => {
-    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ or Anthropic/);
+    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode Go, OpenCode Console, SubQ or Anthropic/);
     expect(NO_MODEL_PROXY).toMatch(/model proxy/);
     // No token reaches the profile both when no key is saved and when the proxy is down: name both.
     expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);

@@ -562,8 +562,8 @@ crabagent is Sandcrab's own coding agent. It is off until you switch it on:
   `POLVO_ISOLATION=none` there is no run user and it refuses to run; choose `libkrun` or `docker`
   under **Advanced** there, which make a sandbox of crabagent's own and need `/dev/kvm` or the
   Docker socket.
-- Only providers Polvo's model proxy reaches (OpenRouter, OpenAI, OpenCode, Anthropic) run with
-  Polvo's isolation: crabagent never holds the key, only a per-run token.
+- Only providers Polvo's model proxy reaches (OpenRouter, OpenAI, OpenCode Go, OpenCode Console,
+  SubQ, Anthropic) run with Polvo's isolation: crabagent never holds the key, only a per-run token.
 - Its key is the **API key** of the **Model provider** chosen in its settings (OpenRouter by
   default), billed per use: runs count against your budgets like any other API key.
 

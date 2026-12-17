@@ -157,7 +157,7 @@ fills its token prices. The page keeps each provider's model list and key separa
 
 | Key | What |
 | --- | --- |
-| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode` (the OpenCode Console, pay as you go, on crab's `openai-compatible` client; not verified). Never `codex`: crab 0.5.0 removed it |
+| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode-go` (OpenCode Go, the subscription: the key must come from a workspace with a Go subscription, else Go answers 403; not verified), `opencode` (the OpenCode Console, pay as you go, on crab's `openai-compatible` client; not verified). Never `codex`: crab 0.5.0 removed it |
 | `apiKey` | secret: the provider's key |
 | `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
 | `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
@@ -230,7 +230,7 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 | `SANDCRAB_AGENT_PROVIDER` | the provider. SubQ and `opencode` (the OpenCode Console) use the `openai-compatible` client: crab 0.5.0 reads `opencode` as `opencode-go` |
 | `SANDCRAB_AGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `SANDCRAB_AGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, `subq` and `opencode`) or `ANTHROPIC_API_KEY`, by provider (crab's defaults; `SANDCRAB_AGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, `subq` and `opencode`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY` (`opencode-go`), by provider (crab's defaults; `SANDCRAB_AGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
 | `SANDCRAB_HOST_PROXY_KEY_VARS` | `polvo` only (#506): comma-separated key variables of the other providers whose value in the run's env is a host-issued credential proxy token (`polvo-cred-` + 64 hex), never the active provider's variable and never a variable that merely is set. Absent without such a grant. crabagent then lets those variables reach its commands; a build that does not read the variable still scrubs them |
 | `SANDCRAB_BACKEND` | the backend (`libkrun`, `docker`); never for `polvo` |
 | `SANDCRAB_HOME` | `polvo`: `<runDir>/sandcrab-home`, new and empty each run. Otherwise from the settings, when set |
@@ -359,6 +359,7 @@ key host-side. Each upstream allows only the route crabagent's client calls (`CR
 | `anthropic` | `ANTHROPIC_BASE_URL` = the proxy | `POST /v1/messages` | `https://api.anthropic.com`, `x-api-key` |
 | `openrouter` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
 | `opencode` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
+| `opencode-go` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/go/openai`, `Authorization: Bearer`. crab's `x-opencode-session` header passes through |
 | `openai` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
 | `subq` | `SANDCRAB_AGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://api.subq.ai`, `Authorization: Bearer` |
 
@@ -434,7 +435,7 @@ Where each provider's figure comes from:
 | --- | --- |
 | `openrouter` | what OpenRouter billed (`runCostUsd`); without it, the estimate at the list prices below |
 | `anthropic` | crabagent's own list-price figure (`runCostUsd`); without it, the estimate |
-| `openai`, `opencode` | the engine's estimate from the run's tokens and the model's list price |
+| `openai`, `opencode`, `opencode-go` | the engine's estimate from the run's tokens and the model's list price |
 | `openai-compatible` | the engine's estimate at the price in `modelPrices`, else $15 in / $75 out; no list price |
 
 ### Prices
@@ -450,6 +451,7 @@ Anthropic 5 minutes).
 | `openai` | `gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 | same |
 | `openai` | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 | same |
 | `opencode` | `kimi-k3` | 3.00 | 0.30 | 3.00 | 15.00 | opencode.ai/docs/zen |
+| `opencode-go` | `kimi-k3.1-pro` | 2.00 | 0.20 | 2.00 | 10.00 | opencode.ai/inference/go/v1/models, read 2026-12-17 (`cost.text`). Go is a subscription with usage limits; this is its list's USD price |
 | `openrouter` | `openai/gpt-5.4-nano` | 0.20 | 0.02 | (input) | 1.25 | OpenAI's pricing page |
 | `openrouter` | `anthropic/claude-haiku-5.5` | 0.10 | 0.01 | 0.125 | 0.50 | platform.claude.com/docs/en/about-claude/pricing |
 | `anthropic` | `claude-sonnet-5-5` | 2.00 | 0.10 | 2.50 | 10.00 | same |
@@ -724,14 +726,15 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
   folders, against the real agent: the live runs had a scratch folder and the memory folders.
 - The egress proxy (`HTTPS_PROXY`) on crabagent's model traffic: the live runs went straight to a
   loopback endpoint.
-- The providers `openrouter`, `openai`, `anthropic` and `opencode` against their real services,
+- The providers `openrouter`, `openai`, `anthropic`, `opencode` and `opencode-go` against their real services,
   and the Anthropic proxy route against the real agent. The other three routes were checked with
   the real agent (`crabagent 0.2.0`, `acp --host-sandbox`) and the engine's real model proxy
   against a loopback fake upstream (2026-12-07): the fake got `POST /api/v1/chat/completions`,
   `/v1/responses` and `/inference/openai/v1/chat/completions` with the key as the bearer, and the
   process's `/proc/<pid>/environ`, stderr and session files held the run's token only. The OpenRouter ids (`openai/gpt-5.4-nano`,
   `anthropic/claude-haiku-5.5`) were checked live by crabagent's gateway probe, not through this
-  plugin; the OpenAI ids are from OpenAI's pricing page, not checked against an account; `opencode` is built from docs only.
+  plugin; the OpenAI ids are from OpenAI's pricing page, not checked against an account; `opencode` is built from docs only. `opencode-go` (2026-12-17): the macOS build of crab 0.5.0
+  started with `SANDCRAB_AGENT_PROVIDER=opencode-go` and answered `initialize`; no model call.
 - The cost figures (`cost` is not read for the provider that was run).
 - Health against the real binary: `session/new` starts a sandbox in the background, which the
   check then ends with the process.

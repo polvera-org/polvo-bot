@@ -3,8 +3,8 @@
 // whether it exists, so these lists are suggestions the owner replaces with the plugin's `models`
 // setting. The Anthropic ids are the ones crabagent itself lists (`KNOWN_MODELS`); the OpenRouter
 // ids are the two crabagent's documentation reports checked live against OpenRouter; the OpenAI
-// ids are from OpenAI's pricing page, not checked against an account; the OpenCode id is an
-// example only (crabagent's `opencode` preset is built from docs and not verified).
+// ids are from OpenAI's pricing page, not checked against an account; the OpenCode Console id is
+// an example only. OpenCode Go's id is crab's own default for `opencode-go` (Sandcrab 0.5.0).
 //
 // Prices (#359): crabagent gives the cost of a run itself for Anthropic (its own list prices) and
 // OpenRouter (what OpenRouter says it billed), and only while every request of the session has
@@ -29,7 +29,7 @@ import type { HarnessModel } from "@polvo/kernel";
 
 export { modelPricesFromSetting };
 
-export const CRABAGENT_PROVIDERS = ["opencode", "subq", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
+export const CRABAGENT_PROVIDERS = ["opencode-go", "opencode", "subq", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
 export type CrabagentProvider = (typeof CRABAGENT_PROVIDERS)[number];
 
 /** The default: the provider crabagent was checked live against. */
@@ -53,6 +53,13 @@ const listPrice = (input: number, output: number, cacheRead: number, cacheWrite?
 
 // SubQ lists Savant 1.4 and its alias as free during the public preview.
 const SUBQ_PREVIEW_PRICE: Price = { ...listPrice(0, 0, 0), pricedAt: "2026-12-11" };
+
+/**
+ * OpenCode Go's list: `GET https://opencode.ai/inference/go/v1/models`, public, read 2026-12-17.
+ * Go is a plan with usage limits; its list still gives a USD price per model (`cost.text`), the
+ * base tier. polvo estimates a run at that price.
+ */
+const GO_PRICED_AT = "2026-12-17";
 
 /** SubQ Savant 1.4's context window: "4M tokens" (docs.subq.ai models page, read 2026-12-15). */
 export const SUBQ_SAVANT_WINDOW = 4_000_000;
@@ -78,6 +85,16 @@ export function windowTokens(v: unknown): number | null {
 }
 
 export const CRABAGENT_PROVIDER_MODELS: Record<CrabagentProvider, HarnessModel[]> = {
+  // Go's model list (GO_PRICED_AT): input, output, cache read, cache write; `limit.context`.
+  "opencode-go": [
+    {
+      id: "kimi-k3.1-pro",
+      name: "Kimi K3.1 Pro (OpenCode Go)",
+      tier: "balanced",
+      price: { ...listPrice(2, 10, 0.2, 2), pricedAt: GO_PRICED_AT },
+      contextWindowTokens: 1_048_576,
+    },
+  ],
   // https://opencode.ai/docs/zen (Kimi K3: input, output, cached read, cached write).
   opencode: [{ id: "kimi-k3", name: "Kimi K3", tier: "balanced", price: listPrice(3, 15, 0.3, 3) }],
   // OpenRouter passes on the vendor's price, and some of its hosts charge less
