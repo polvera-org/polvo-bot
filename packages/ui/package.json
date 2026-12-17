@@ -53,6 +53,7 @@
     "@phosphor-icons/react": "2.1.10",
     "@polvo/character": "workspace:*",
     "hast-util-to-jsx-runtime": "2.3.7",
+    "highlight.js": "11.11.2",
     "katex": "0.19.1",
     "leaflet": "1.9.4",
     "lowlight": "3.3.0",
