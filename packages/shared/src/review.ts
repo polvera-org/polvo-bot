@@ -252,3 +252,101 @@ export type GithubAnswerResult = z.infer<typeof githubAnswerResult>;
  */
 export const githubDismissResult = z.object({ dismissed: z.boolean() });
 export type GithubDismissResult = z.infer<typeof githubDismissResult>;
+
+/**
+ * The Review page's decision log (#754), kept in the space's database for good: the streak, the
+ * matrix and the average wait read it on every device. Only decisions taken on the Review page
+ * are recorded. `source`: `review`, taken on the page (with the entry's id, the button pressed
+ * and the entry as the owner saw it); `import`, read once from a browser's local log of before
+ * (no entry id, no action, no snapshot).
+ */
+export const REVIEW_DECISION_ACTIONS = [
+  "approve",
+  "deny",
+  "reject",
+  "send_back",
+  "request_changes",
+  "done",
+  "answer",
+  "dismiss",
+] as const;
+export type ReviewDecisionAction = (typeof REVIEW_DECISION_ACTIONS)[number];
+
+export const REVIEW_DECISION_SOURCES = ["review", "import"] as const;
+export type ReviewDecisionSource = (typeof REVIEW_DECISION_SOURCES)[number];
+
+/** What `GET /api/review/decisions` reads without `since`: the matrix's 16 weeks and a margin. */
+export const REVIEW_DECISIONS_WINDOW_MS = 17 * 7 * 24 * 60 * 60 * 1000;
+/** Decisions in one `POST /api/review/decisions`: a browser's whole old log fits in one. */
+export const REVIEW_DECISIONS_MAX_BATCH = 5000;
+/** The most rows one read returns: the newest of the window. */
+export const REVIEW_DECISIONS_MAX_READ = 10_000;
+
+/** 2020-01-01: no decision is older. */
+const EARLIEST_DECISION_MS = 1_577_836_800_000;
+/** A client's clock may run ahead of the server's by this much. */
+const CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+
+/** Epoch milliseconds of a decision: not before 2020, not a day ahead of the server. */
+const decidedAtMs = z
+  .number()
+  .int()
+  .min(EARLIEST_DECISION_MS)
+  .refine((v) => v <= Date.now() + CLOCK_SKEW_MS, { message: "The decision is in the future." });
+const waitedMs = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/** One decision as `GET /api/review/decisions` lists it. The snapshot stays on the server. */
+export const reviewDecisionRecordSchema = z.object({
+  id: z.uuid(),
+  decidedAt: isoDate,
+  kind: z.enum(QUEUE_KINDS),
+  entryId: z.string().nullable(),
+  action: z.enum(REVIEW_DECISION_ACTIONS).nullable(),
+  waitedMs,
+  source: z.enum(REVIEW_DECISION_SOURCES),
+});
+export type ReviewDecisionRecord = z.infer<typeof reviewDecisionRecordSchema>;
+
+/** `?since=`: epoch milliseconds. Absent: the last `REVIEW_DECISIONS_WINDOW_MS`. */
+export const reviewDecisionsQuery = z.object({
+  since: z.coerce.number().int().nonnegative().optional(),
+});
+
+/** GET /api/review/decisions: the window's decisions, oldest first (the newest `REVIEW_DECISIONS_MAX_READ`). */
+export const reviewDecisionsList = z.object({ decisions: z.array(reviewDecisionRecordSchema) });
+export type ReviewDecisionsList = z.infer<typeof reviewDecisionsList>;
+
+/**
+ * One decision to keep. `review`: `id` is the client's (a retry lands once); the entry's kind and
+ * id come from `entry`. `import`: one item of a browser's old local log.
+ */
+export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
+  z.object({
+    source: z.literal("review"),
+    id: z.uuid(),
+    decidedAt: decidedAtMs,
+    action: z.enum(REVIEW_DECISION_ACTIONS),
+    waitedMs,
+    entry: queueEntrySchema,
+  }),
+  z.object({
+    source: z.literal("import"),
+    decidedAt: decidedAtMs,
+    kind: z.enum(QUEUE_KINDS),
+    waitedMs,
+  }),
+]);
+export type ReviewDecisionRecordInput = z.input<typeof reviewDecisionRecordInput>;
+
+/** POST /api/review/decisions: one decision, or a batch (the import). All or none. */
+export const reviewDecisionsInput = z.object({
+  decisions: z.array(reviewDecisionRecordInput).min(1).max(REVIEW_DECISIONS_MAX_BATCH),
+});
+export type ReviewDecisionsInput = z.input<typeof reviewDecisionsInput>;
+
+/** `created`: rows written now; `kept`: already there (a retry, or a log imported before). */
+export const reviewDecisionsResult = z.object({
+  created: z.number().int().nonnegative(),
+  kept: z.number().int().nonnegative(),
+});
+export type ReviewDecisionsResult = z.infer<typeof reviewDecisionsResult>;
