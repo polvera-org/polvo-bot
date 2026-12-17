@@ -131,6 +131,10 @@
   max-height: min(var(--polvo-available-height, 80vh), 32rem);
   padding: 0;
 }
+/* the dropdown layer is above the modal one: under its Close confirmation, the popover steps down */
+.helpers-panel.polvo-popover.is-confirming {
+  z-index: var(--polvo-z-overlay);
+}
 /* the phone sheet takes the screen's width; its body scrolls, the rows cut their own words */
 .helpers-panel.polvo-sheet__panel {
   min-width: 0;

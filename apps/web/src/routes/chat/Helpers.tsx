@@ -1,7 +1,7 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import { Button, Icon, Popover, Sheet } from "@polvo/ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useChildren, type Child } from "../../api";
 import { childrenGroups, childrenLabel, childrenSummary, openChildren } from "../../lib/children";
@@ -37,7 +37,13 @@ export function Helpers({ threadId }: { threadId: string }) {
   const phone = useIsPhone();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const list = openChildren(useChildren(threadId).data ?? []);
+  // A closed helper's row leaves with its Close button, the confirmation's way back: focus would
+  // fall to the page, so the open popover hands it to its trigger.
+  useEffect(() => {
+    if (open && !phone && document.activeElement === document.body) triggerRef.current?.focus();
+  }, [list.length, open, phone]);
   if (list.length === 0) return null;
   // Your decision is the one thing the line prints in ink, as it does for unkept files.
   const waits = childrenGroups(list).some((g) => g.words === YOU);
@@ -87,8 +93,17 @@ export function Helpers({ threadId }: { threadId: string }) {
       }}
       placement="top-start"
       aria-label="Helpers"
-      className="helpers-panel"
-      trigger={trigger}
+      // The popover's layer is above the modal's: it steps under the confirmation (children.css).
+      className={`helpers-panel${confirming ? " is-confirming" : ""}`}
+      trigger={(props) =>
+        trigger({
+          ...props,
+          ref: (node: HTMLElement | null) => {
+            props.ref(node);
+            triggerRef.current = node;
+          },
+        })
+      }
     >
       {body}
     </Popover>

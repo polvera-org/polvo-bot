@@ -153,11 +153,20 @@ describe("a lead's chat and its children", () => {
     await u.click(within(row).getByRole("button", { name: "Close" }));
     const confirm = await screen.findByRole("dialog", { name: "Close Proofread chapter 4?" });
     expect(strip).toBeInTheDocument();
-    await u.click(within(confirm).getByRole("button", { name: "Close it" }));
+    // The popover's layer sits above the modal's: it steps down while its confirmation is open.
+    expect(strip).toHaveClass("is-confirming");
+    // By keyboard: focus starts on Cancel, Tab reaches "Close it".
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await u.tab();
+    expect(within(confirm).getByRole("button", { name: "Close it" })).toHaveFocus();
+    await u.keyboard("{Enter}");
     expect(await screen.findByText("Closed Proofread chapter 4.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Close Proofread chapter 4?" })).toBeNull());
-    expect(within(strip).queryByText("Proofread chapter 4")).toBeNull();
+    await waitFor(() => expect(within(strip).queryByText("Proofread chapter 4")).toBeNull());
     expect(within(strip).getAllByTestId("child-row")).toHaveLength(5);
+    expect(strip).not.toHaveClass("is-confirming");
+    // The row and its Close button are gone: focus goes back to the trigger, not to the page.
+    await waitFor(() => expect(screen.getByTestId("status-helpers")).toHaveFocus());
   });
 
   it("prints the lead's news about its children in the conversation", async () => {

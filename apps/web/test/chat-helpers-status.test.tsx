@@ -203,4 +203,11 @@ describe("the helpers affordance's look", () => {
     expect(block).toMatch(/\.helpers-panel\.polvo-popover \{[^}]*width: 30rem/);
     expect(block).toMatch(/\.helpers-panel\.polvo-sheet__panel \{\s*min-width: 0;/);
   });
+
+  it("puts the popover under the modal layer while its Close confirmation is open", () => {
+    // The popover layer (dropdown) is above the modal layer; the confirmation must win.
+    expect(block).toMatch(
+      /\.helpers-panel\.polvo-popover\.is-confirming \{\s*z-index: var\(--polvo-z-overlay\);/,
+    );
+  });
 });
