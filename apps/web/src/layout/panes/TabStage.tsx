@@ -18,7 +18,7 @@ export const STAGE_ROUTE = {
 
 /** What the address puts on stage: a pane's content and how to draw it, or a notice. */
 interface Staged {
-  /** The content id (the tab grammar of `layout/tabs.ts`); null for a notice. */
+  /** The content id (the grammar of `layout/panes/address.ts`); null for a notice. */
   content: string | null;
   node: ReactNode;
 }

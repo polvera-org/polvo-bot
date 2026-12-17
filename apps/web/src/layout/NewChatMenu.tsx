@@ -11,7 +11,7 @@ import {
   type Thread,
 } from "../api";
 import { agentSeed } from "../lib/agents";
-import { useOpenChats } from "./useTabThreads";
+import { useStage } from "./panes/useStage";
 
 /**
  * Who "+" offers: every agent the owner can talk to, the one on the selected tab first, then the
@@ -43,7 +43,7 @@ export function NewChatMenu() {
   const create = useCreateThread();
   const agents = useAgents().data ?? [];
   const threads = useThreads().data ?? [];
-  const { activeChat } = useOpenChats();
+  const activeChat = useStage().activeTab?.chat;
   const list = newChatAgents(agents, threads, activeChat?.agentId ?? null);
 
   const start = (agentId: string) =>

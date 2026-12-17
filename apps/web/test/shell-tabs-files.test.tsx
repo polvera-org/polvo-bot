@@ -5,10 +5,10 @@ import { fid } from "../src/mock/ids";
 import { SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { K } from "../src/mock/fixtures/ids";
-import { parseTabs } from "../src/layout/tabs";
 import { fileTabId, fileUrl } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
+import { saveV2, savedContents } from "./tabs-storage";
 
 /*
  * Files as tabs in the shell's top bar, beside chats (docs/plans/folders-tab.plan.mdx, F-10):
@@ -17,15 +17,13 @@ import { renderApp } from "./helpers";
  */
 
 const polvera = { spaceId: SPACE.polvera };
-const KEY = `polvo.tabs.v1.${SPACE.polvera}`;
 const BOOK = WORKSPACE.polBook;
 const README = fileTabId(BOOK, "README.md");
 const INDEX = fileTabId(BOOK, "src/index.ts");
 type Router = ReturnType<typeof renderApp>["router"];
 
-const saved = () => parseTabs(localStorage.getItem(KEY)).map((t) => t.id);
-const save = (ids: string[]) =>
-  localStorage.setItem(KEY, JSON.stringify({ v: 1, tabs: ids.map((id, at) => ({ id, at })) }));
+const saved = () => savedContents(SPACE.polvera);
+const save = (ids: string[]) => saveV2(SPACE.polvera, ids);
 const strip = async () =>
   within(await screen.findByRole("tablist", { name: "Open chats" }, { timeout: 3000 }));
 const selectedTab = async () =>

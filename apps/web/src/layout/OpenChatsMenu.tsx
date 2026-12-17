@@ -14,7 +14,7 @@ import type { ReactElement } from "react";
 import { useNavigate } from "react-router";
 
 import { TabMedia } from "./TabStrip";
-import { useOpenChats } from "./useTabThreads";
+import { useStage } from "./panes/useStage";
 
 /**
  * "Open chats": every open chat in strip order with its state in words, the ways to close tabs,
@@ -27,33 +27,34 @@ export function OpenChatsMenu({
   trigger: (props: PopoverTriggerProps) => ReactElement;
 }) {
   const navigate = useNavigate();
-  const { chats, active, activeChat, select, close, closeOthers, closeAll } = useOpenChats();
+  const { tabs, activeTab, selectTab, closeTab, closeOthers, closeAll } = useStage();
+  const activeChat = activeTab?.chat ?? null;
   const agentId = activeChat?.kind === "agent" ? activeChat.agentId : null;
   return (
     <Menu aria-label="Open chats" placement="bottom-end" trigger={trigger}>
-      {chats.length === 0 ? <MenuItem disabled>No open chats</MenuItem> : null}
-      {chats.map((chat) => (
+      {tabs.length === 0 ? <MenuItem disabled>No open chats</MenuItem> : null}
+      {tabs.map(({ id, chat }) => (
         <MenuItem
-          key={chat.id}
+          key={id}
           icon={<TabMedia chat={chat} />}
-          aria-current={chat.id === active || undefined}
-          onSelect={() => select(chat.id)}
+          aria-current={id === activeTab?.id || undefined}
+          onSelect={() => selectTab(id)}
         >
           {chat.status ? `${chat.title}, ${chat.status}` : chat.title}
         </MenuItem>
       ))}
-      {chats.length > 0 ? <MenuSeparator /> : null}
-      {activeChat ? (
-        <MenuItem icon={<Icon icon={XIcon} />} onSelect={() => close(activeChat.id)}>
+      {tabs.length > 0 ? <MenuSeparator /> : null}
+      {activeTab ? (
+        <MenuItem icon={<Icon icon={XIcon} />} onSelect={() => closeTab(activeTab.id)}>
           Close this tab
         </MenuItem>
       ) : null}
-      {activeChat && chats.length > 1 ? (
-        <MenuItem icon={<span />} onSelect={closeOthers}>
+      {activeTab && tabs.length > 1 ? (
+        <MenuItem icon={<span />} onSelect={() => closeOthers(activeTab.id)}>
           Close the other tabs
         </MenuItem>
       ) : null}
-      {chats.length > 0 ? (
+      {tabs.length > 0 ? (
         <MenuItem icon={<span />} onSelect={closeAll}>
           Close all tabs
         </MenuItem>
@@ -78,8 +79,7 @@ export function OpenChatsMenu({
  * beside it when there are two or more. It opens the same menu as the top bar's "⌄".
  */
 export function OpenChatsButton() {
-  const { chats } = useOpenChats();
-  const count = chats.length;
+  const count = useStage().tabs.length;
   return (
     <OpenChatsMenu
       trigger={(p) =>

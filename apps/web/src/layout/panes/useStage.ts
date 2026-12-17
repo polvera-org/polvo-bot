@@ -1,0 +1,387 @@
+import { useToast } from "@polvo/ui";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router";
+
+import { useAgents, useWorkspaces } from "../../api";
+import { useAgentStatus } from "../../api/agentProfile";
+import { useSpaceRoots } from "../../api/spaceFiles";
+import { getTabLayout, putTabLayout } from "../../api/tabLayout";
+import { useIsPhone } from "../../lib/viewport";
+import { isSpaceTabId, parseSpaceTabId } from "../../routes/folders/spaceUrls";
+import { isFileTabId, parseFileTabId } from "../../routes/folders/urls";
+import { getActiveSpaceId } from "../../state/activeSpace";
+import {
+  describeFileTab,
+  describeSpaceTab,
+  describeTab,
+  useTabThreads,
+  type OpenChat,
+} from "../useTabThreads";
+import { contentOfPath, urlOfTab } from "./address";
+import {
+  afterClose,
+  closeAllTabs,
+  closeOtherTabs,
+  closeTab,
+  openContent,
+  prune,
+  reorderTabs,
+  touch,
+} from "./ops";
+import { layoutStore, useLayoutStore, type DropNotice } from "./store";
+import { startSync } from "./sync";
+import { focusLeaf, leavesOf, whereIs, type LayoutTab, type TabLayout } from "./tree";
+
+/**
+ * The stage's tabs and the ways to move between them and close them (docs/plans/multiplexing-
+ * blueprint.md, section 2.4; docs/plans/chat-shell.design.md, rows 5 and 7 to 11). Plain tabs only
+ * for now: a tab is one pane, so what it shows is its pane's content.
+ */
+
+/** The content on screen in this window, from the URL: a chat, a folder file or a space file. */
+export function useActiveContent(): string | null {
+  return contentOfPath(useLocation().pathname);
+}
+
+/** One tab of the strip, in strip order. */
+export interface StageTab {
+  /** The tab's own id (a uuid made in the browser), not its content. */
+  id: string;
+  /** When it was last on stage (ms). */
+  at: number;
+  /** The content of the pane the tab shows (its focus pane). */
+  content: string;
+  /** That content as its tab and the "Open chats" menu say it. */
+  chat: OpenChat;
+}
+
+export interface Stage {
+  /** Strip order. A chat known to be gone is left out; an archived one too, unless on screen. */
+  tabs: readonly StageTab[];
+  /** The tab on stage, from the URL. */
+  activeTab: StageTab | null;
+  /** Its pane, from the URL. */
+  activeLeafId: string | null;
+  /** Row 5: switching pushes, so Back returns to what you were looking at (phone: replace). */
+  selectTab: (tabId: string) => void;
+  /**
+   * Rows 7 to 9. A tab off stage closes at once. The tab on stage moves first, with replace so
+   * Back skips it, and closes once the move commits (`useKeepStage`): a screen whose leave guard
+   * keeps it keeps its tab.
+   */
+  closeTab: (tabId: string) => void;
+  /** Row 10. */
+  closeOthers: (tabId: string) => void;
+  /** Row 11. */
+  closeAll: () => void;
+  /** A drag in the strip: the tabs named, in that order (hidden ones keep their places). */
+  reorder: (tabIds: readonly string[]) => void;
+}
+
+/**
+ * The navigation state that closes a tab once the move off it commits. Closing the tab on stage
+ * moves first and drops the tab after: a leave guard ("Leave without saving?") that keeps the
+ * screen keeps its tab too, and its Leave replays the move, state and all.
+ */
+interface ClosesTab {
+  closesTab: string;
+}
+
+const closesTabOf = (state: unknown): string | null =>
+  typeof state === "object" &&
+  state !== null &&
+  "closesTab" in state &&
+  typeof state.closesTab === "string"
+    ? state.closesTab
+    : null;
+
+/** History entries whose tab close was done: back onto one does not close the tab again. */
+const closesDone = new Set<string>();
+
+/** The content a plain tab shows (its focus pane's). */
+const contentOfTab = (tab: LayoutTab): string | null => focusLeaf(tab)?.c ?? null;
+
+const contentsOf = (layout: TabLayout): string[] =>
+  layout.tabs.flatMap((t) => leavesOf(t.root).flatMap((l) => (l.c === null ? [] : [l.c])));
+
+export function useStage(): Stage {
+  const store = useLayoutStore();
+  const { pathname } = useLocation();
+  const active = useActiveContent();
+  const navigate = useNavigate();
+  const phone = useIsPhone();
+  const { threads, gone } = useTabThreads(contentsOf(store.layout));
+  const agents = useAgents().data;
+  const workspaces = useWorkspaces().data;
+  const spaceRoots = useSpaceRoots().data?.roots;
+  const paused = new Set(
+    (useAgentStatus().data ?? []).filter((s) => s.paused).map((s) => s.agentId),
+  );
+  const tabs: StageTab[] = [];
+  for (const tab of store.layout.tabs) {
+    const content = contentOfTab(tab);
+    if (content === null || gone.has(content)) continue;
+    if (threads.get(content)?.archived === true && content !== active) continue;
+    let chat: OpenChat;
+    if (isFileTabId(content)) chat = describeFileTab(content, workspaces, tab.at);
+    else if (isSpaceTabId(content)) chat = describeSpaceTab(content, spaceRoots, tab.at);
+    else {
+      const thread = threads.get(content);
+      const agent = agents?.find((a) => a.id === thread?.agentId);
+      const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
+      chat = describeTab(content, thread, agent, isPaused, tab.at);
+    }
+    tabs.push({ id: tab.id, at: tab.at, content, chat });
+  }
+  const place = active === null ? null : whereIs(store.layout, active);
+  const activeTab = tabs.find((t) => t.id === place?.tab.id) ?? null;
+
+  const focusNewChat = () =>
+    // The bar's "+" (`data-shell-new-chat`), once the menu that asked has handed focus back.
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>("[data-shell-new-chat]")?.focus(),
+    );
+
+  const tabById = (tabId: string) => store.layout.tabs.find((t) => t.id === tabId) ?? null;
+
+  const selectTab = (tabId: string) => {
+    const tab = tabById(tabId);
+    if (!tab) return;
+    const url = urlOfTab(tab);
+    if (pathname !== url) void navigate(url, { replace: phone });
+  };
+
+  const close = (tabId: string) => {
+    if (tabId !== activeTab?.id) {
+      store.change((l) => closeTab(l, tabId));
+      return;
+    }
+    // The tab that takes over is the one beside it in the strip as shown (a hidden tab is skipped).
+    const shown = { v: 2 as const, tabs: tabs.flatMap((t) => tabById(t.id) ?? []) };
+    const next = afterClose(shown, tabId);
+    const nextTab = next === null ? null : tabById(next);
+    const state: ClosesTab = { closesTab: tabId };
+    if (nextTab) void navigate(urlOfTab(nextTab), { replace: true, state });
+    else {
+      const home = parseFileTabId(activeTab.content) || isSpaceTabId(activeTab.content);
+      void navigate(home ? "/folders" : "/", { replace: true, state });
+      focusNewChat();
+    }
+  };
+
+  return {
+    tabs,
+    activeTab,
+    activeLeafId: activeTab ? (place?.leaf.id ?? null) : null,
+    selectTab,
+    closeTab: close,
+    closeOthers: (tabId) => store.change((l) => closeOtherTabs(l, tabId)),
+    closeAll: () => {
+      store.change(closeAllTabs);
+      if (active) void navigate("/", { replace: true });
+      focusNewChat();
+    },
+    reorder: (tabIds) => store.change((l) => reorderTabs(l, tabIds)),
+  };
+}
+
+/** What the shell says when tabs could not be kept (a damaged cache or document). */
+export function dropNoticeWords(n: Pick<DropNotice, "lost" | "unreadable">): string {
+  if (n.lost === 0) return "Your open tabs saved in this browser couldn't be read.";
+  return n.lost === 1
+    ? "1 open tab couldn't be restored."
+    : `${n.lost} open tabs couldn't be restored.`;
+}
+
+/** What the shell says when a device that never synced took the server's tabs over its own. */
+export const notCarriedWords = (n: number): string =>
+  n === 1
+    ? "1 open tab from this browser wasn't carried over."
+    : `${n} open tabs from this browser weren't carried over.`;
+
+/** Refused hashes per space as this page knows them (kept even when session storage fails). */
+const refusedInMemory = new Map<string, readonly string[]>();
+/** One memory per space for the page: it also stands for the page (one retry per page). */
+const refusedMemories = new Map<string, ReturnType<typeof makeRefusedMemory>>();
+
+function makeRefusedMemory(spaceId: string) {
+  const key = `polvo.tabs.refused.${spaceId}`;
+  return {
+    get: (): readonly string[] => {
+      const mine = refusedInMemory.get(spaceId) ?? [];
+      try {
+        const raw = sessionStorage.getItem(key);
+        const list: unknown = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(list)) {
+          const stored = list.filter((x): x is string => typeof x === "string");
+          return [...new Set([...stored, ...mine])];
+        }
+      } catch {
+        // No session storage, or a value it cannot read: what this page kept.
+      }
+      return mine;
+    },
+    set: (hashes: readonly string[]): void => {
+      refusedInMemory.set(spaceId, hashes);
+      try {
+        if (hashes.length === 0) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, JSON.stringify(hashes));
+      } catch {
+        // Session storage full or off: the page still knows.
+      }
+    },
+  };
+}
+
+/**
+ * Hashes of documents refused for what they hold, kept for the tab's session (`sessionStorage`,
+ * merged with what this page knows, so a full or broken session storage forgets nothing on the
+ * page): a reload does not say so again, and gives a refused document one more try.
+ */
+export function refusedMemoryOf(spaceId: string): {
+  get(): readonly string[];
+  set(hashes: readonly string[]): void;
+} {
+  let memory = refusedMemories.get(spaceId);
+  if (!memory) refusedMemories.set(spaceId, (memory = makeRefusedMemory(spaceId)));
+  return memory;
+}
+
+/** What the shell says when the server refused the tabs (a 4xx): they stay on this device. */
+export const REFUSED_WORDS =
+  "Your open tabs couldn't be saved for your other devices. This browser keeps them.";
+
+/**
+ * Starts syncing the active space's layout with the server, and says what a read had to drop.
+ * `active` is the content on screen: a tab that did not come over is not counted when it is the
+ * one on screen, which comes back as a tab.
+ */
+function useSyncLayout(spaceId: string | null, active: { current: string | null }): void {
+  const { toast } = useToast();
+  // The sync starts once per space; it reaches the toasts through a ref and never restarts for them.
+  const toastRef = useRef(toast);
+  useLayoutEffect(() => {
+    toastRef.current = toast;
+  });
+  useEffect(() => {
+    if (!spaceId) return;
+    return startSync({
+      spaceId,
+      store: layoutStore,
+      get: getTabLayout,
+      put: (layout, opts) => putTabLayout({ layout }, opts),
+      isCurrent: () => getActiveSpaceId() === spaceId,
+      refusedMemory: refusedMemoryOf(spaceId),
+      onRefused: (err) => {
+        console.warn("The server refused the open tabs; they stay in this browser.", err);
+        toastRef.current({ id: "tabs-refused", title: REFUSED_WORDS, variant: "info" });
+      },
+    });
+  }, [spaceId]);
+
+  useEffect(
+    () =>
+      layoutStore.onDropNotice((n) => {
+        if (n.notCarried) {
+          const count = n.notCarried.filter((c) => c !== active.current).length;
+          if (count > 0)
+            toast({ id: "tabs-not-carried", title: notCarriedWords(count), variant: "info" });
+          return;
+        }
+        toast({ id: "tabs-dropped", title: dropNoticeWords(n), variant: "info" });
+      }),
+    [toast, active],
+  );
+}
+
+/**
+ * Keeps the invariants of the open tabs (docs/plans/chat-shell.design.md, section 4), and their
+ * sync with the server. Mounted once, by the shell, on every width: the phone has no strip but
+ * still keeps the tabs.
+ *
+ * - Arrive: the chat or file on screen has a tab (a file only in a folder that is listed, a space
+ *   file only under a root that exists).
+ * - Prune: a chat that answers 404 loses its tab, and an archived one once it is off screen; a file
+ *   tab goes when its folder is no longer listed, a space file tab when its root is gone.
+ * - Close: the tab a close moved off (`useStage().closeTab`) goes once that move commits.
+ * - Sync: see `sync.ts`. A document from the server (or another window) that does not hold the
+ *   content on screen gets it back as a tab at the end; that never navigates.
+ */
+export function useKeepStage(): void {
+  const { spaceId, layout, remoteRev, change } = useLayoutStore();
+  const location = useLocation();
+  const closing = closesTabOf(location.state);
+  const active = contentOfPath(location.pathname);
+  const activeRef = useRef(active);
+  useLayoutEffect(() => {
+    activeRef.current = active;
+  });
+  useSyncLayout(spaceId, activeRef);
+  const contents = contentsOf(layout);
+  const { threads, gone } = useTabThreads(contents);
+  const workspaces = useWorkspaces().data;
+  const listed = workspaces ? new Set(workspaces.map((w) => w.id)) : null;
+  const roots = useSpaceRoots().data?.roots;
+  const rootHandles = roots ? new Set(roots.map((r) => r.handle)) : null;
+  const rootOf = (id: string) => parseSpaceTabId(id)?.split("/")[0] ?? null;
+  const activeFile = active ? parseFileTabId(active) : null;
+  const activeRoot = active ? rootOf(active) : null;
+  // A file opens a tab once its folder is known to exist, a space file once its root is; until
+  // the list is read it waits.
+  const canOpen =
+    (!activeFile || (listed?.has(activeFile.workspaceId) ?? false)) &&
+    (activeRoot === null || (rootHandles?.has(activeRoot) ?? false));
+  /** Chats known to be gone, per space: arriving at one again does not bring its tab back. */
+  const goneSeen = useRef(new Set<string>());
+  /** The arrival last counted, so a change from elsewhere only adds a missing tab back. */
+  const arrived = useRef<string | null>(null);
+
+  // A close's move committed: its tab goes now, once per history entry.
+  useLayoutEffect(() => {
+    if (!closing || closesDone.has(location.key)) return;
+    closesDone.add(location.key);
+    change((l) => closeTab(l, closing));
+  }, [closing, location.key, change]);
+
+  // Keyed on the URL and on changes from elsewhere, never on the layout itself: closing the tab on
+  // stage changes the layout one render before the URL moves, and an effect on the layout would
+  // put the tab straight back.
+  useLayoutEffect(() => {
+    if (!spaceId || !active || !canOpen) {
+      arrived.current = null;
+      return;
+    }
+    const key = `${spaceId}/${active}`;
+    if (goneSeen.current.has(key)) return;
+    if (arrived.current !== key) {
+      // A new arrival puts its tab on stage and refreshes its `at`.
+      change((l) => {
+        const at = Date.now();
+        const found = whereIs(l, active);
+        return found
+          ? touch(l, found.tab.id, found.leaf.id, at)
+          : openContent(l, active, "tab", at).layout;
+      });
+    } else {
+      // A change from elsewhere only adds the tab back when it is missing (a write here would be
+      // echoed by the other window, or pushed against the device that wrote it).
+      change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
+    }
+    arrived.current = key;
+  }, [spaceId, active, canOpen, remoteRev, change]);
+
+  const goneKey = [...gone].join(" ");
+  const dropKey = contents
+    .filter((c) => {
+      const file = parseFileTabId(c);
+      if (file) return listed !== null && !listed.has(file.workspaceId);
+      const root = rootOf(c);
+      if (root !== null) return rootHandles !== null && !rootHandles.has(root);
+      return gone.has(c) || (c !== active && threads.get(c)?.archived === true);
+    })
+    .join(" ");
+  useEffect(() => {
+    for (const id of goneKey.split(" ")) if (id) goneSeen.current.add(`${spaceId}/${id}`);
+    if (dropKey) change((l) => prune(l, dropKey.split(" ")));
+  }, [spaceId, goneKey, dropKey, change]);
+}

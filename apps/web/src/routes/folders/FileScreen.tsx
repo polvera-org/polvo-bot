@@ -21,7 +21,7 @@ import { useFolderFile, useFolderFrame, useFolderImage } from "../../api/folders
 import { useWorkspaces } from "../../api/settings";
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
-import { useOpenTabs } from "../../layout/tabs";
+import { useLayoutStore } from "../../layout/panes/store";
 import { useIsPhone } from "../../lib/viewport";
 import { fileIconOf } from "./fileKind";
 import {
@@ -241,7 +241,7 @@ function LoadFailed({ err, onRetry }: { err: unknown; onRetry: () => void }) {
 
 /** A file that is not on the branch any more: say so, offer to close its tab. */
 function FileGone({ id, path, branch }: { id: string; path: string; branch: string | null }) {
-  const tabs = useOpenTabs();
+  const tabs = useLayoutStore();
   const navigate = useNavigate();
   return (
     <ViewerNotice
@@ -251,7 +251,7 @@ function FileGone({ id, path, branch }: { id: string; path: string; branch: stri
       action={
         <Button
           onClick={() => {
-            tabs.close(fileTabId(id, path));
+            tabs.closeContent(fileTabId(id, path));
             void navigate("/folders");
           }}
         >

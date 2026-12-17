@@ -5,10 +5,10 @@ import { seed } from "../src/mock/fixtures";
 import { AGENT, AUTOMATION, routineThread, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CHAT, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
 import { T } from "../src/mock/types";
-import { parseTabs } from "../src/layout/tabs";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 import { mountApp, renderApp, startMockServer } from "./helpers";
+import { saveV2, savedContents, storedV2, v2Key } from "./tabs-storage";
 
 /*
  * The open chats as tabs in the shell's top bar (docs/plans/chat-shell.design.md), on the mock:
@@ -16,7 +16,7 @@ import { mountApp, renderApp, startMockServer } from "./helpers";
  */
 
 const polvera = { spaceId: SPACE.polvera };
-const KEY = `polvo.tabs.v1.${SPACE.polvera}`;
+const KEY = v2Key(SPACE.polvera);
 const ZINE = AGENT.polZine;
 type Server = ReturnType<typeof startMockServer>;
 type Router = ReturnType<typeof renderApp>["router"];
@@ -28,9 +28,8 @@ function api(server: Server, path: string, init: RequestInit = {}) {
   });
 }
 
-const saved = () => parseTabs(localStorage.getItem(KEY)).map((t) => t.id);
-const save = (ids: string[]) =>
-  localStorage.setItem(KEY, JSON.stringify({ v: 1, tabs: ids.map((id, at) => ({ id, at })) }));
+const saved = () => savedContents(SPACE.polvera);
+const save = (ids: string[]) => saveV2(SPACE.polvera, ids);
 const strip = async () =>
   within(await screen.findByRole("tablist", { name: "Open chats" }, { timeout: 3000 }));
 const names = async () =>
@@ -362,8 +361,8 @@ describe("reordering the tabs", () => {
     expect(tabs.getByRole("tab", { name: COVER })).toHaveFocus();
     // Space on a tab lifts it; it did not open it.
     expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`);
-    // The stored shape is the same: polvo.tabs.v1.<space>, order = array order.
-    expect(JSON.parse(localStorage.getItem(KEY)!).v).toBe(1);
+    // The stored shape: polvo.tabs.v2.<space>, order = array order.
+    expect(storedV2(SPACE.polvera)?.v).toBe(2);
   });
 
   it("Escape puts a lifted tab back; Enter still opens a tab", async () => {
@@ -410,7 +409,7 @@ describe("the keys for the tabs", () => {
     save([CHAT.zineCover, CHAT.zineGlossary]);
     const { router } = renderApp(`/chat/${CHAT.zineCover}`, polvera);
     await (await strip()).findByRole("tab", { name: COVER });
-    await waitFor(() => expect(parseTabs(localStorage.getItem(KEY))[0]!.at).toBeGreaterThan(1));
+    await waitFor(() => expect(storedV2(SPACE.polvera)!.tabs[0]!.at).toBeGreaterThan(1));
     void router.navigate("/review");
     await screen.findByRole("heading", { level: 1, name: "Review" });
     alt("Period", ".");

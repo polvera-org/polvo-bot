@@ -610,6 +610,17 @@ that returns the second with `rev` 2; a second user and a second space are not t
 writes focus, closes and tab opens like any device; it never rewrites a tree's shape or sizes
 because of its width.
 
+The protocol itself (identities, the answer table, batches of saves, refusals, the cases no client can tell apart) is in `docs/plans/tab-sync-protocol.md`.
+
+**How the sync is tested.** Every test run (CI, `pnpm test`) covers it in about 2 s: the behaviour
+and named regression tests in `apps/web/test/panes-sync.test.ts` (with two tabs of one browser on a
+slow network, and 20 fixed fuzz seeds), the store's rules in `panes-store.test.ts`, and the model
+check in `panes-sync-model.test.ts` at small depths (3 for one window, 2 for two). Two opt-in
+scripts go further; run both after any change to `layout/panes/sync.ts` or `store.ts`:
+`pnpm --filter @polvo/web test:sync-model` (the model at its full depths, 7 and 6 for one window,
+5 for two, and 3 000 fuzz seeds; several minutes) and `pnpm --filter @polvo/web test:sync-mutants`
+(breaks each rule of the sync in turn; every mutant must be caught; add one for a new rule).
+
 ### 2.10 Keyboard map
 
 Handled once at the shell (`layout/useTabKeys.ts`, extended), on `event.code`, with Alt alone (or

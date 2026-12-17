@@ -10,6 +10,7 @@ afterEach(() => {
   vi.useRealTimers();
   try {
     localStorage.clear();
+    sessionStorage.clear();
   } catch {
     /* storage unavailable */
   }

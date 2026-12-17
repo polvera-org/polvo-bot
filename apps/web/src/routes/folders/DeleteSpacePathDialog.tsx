@@ -3,7 +3,7 @@ import { Banner, ConfirmDialog } from "@polvo/ui";
 
 import { errorMessage } from "../../api/client";
 import { useDeleteSpacePath } from "../../api/spaceFiles";
-import { useOpenTabs } from "../../layout/tabs";
+import { useLayoutStore } from "../../layout/panes/store";
 import { parseSpaceTabId } from "./spaceUrls";
 
 import "./space-root.css";
@@ -31,7 +31,7 @@ export function DeleteSpacePathDialog({
   onDeleted?: (gone: SpaceFilesDeleteDto) => void;
 }) {
   const del = useDeleteSpacePath();
-  const tabs = useOpenTabs();
+  const tabs = useLayoutStore();
   const path = target?.path ?? "";
   const inside = path.slice(path.indexOf("/") + 1);
   const name = inside.slice(inside.lastIndexOf("/") + 1);
@@ -67,7 +67,7 @@ export function DeleteSpacePathDialog({
           onSuccess: (gone) => {
             const under = (p: string | null) =>
               p !== null && (p === gone.path || p.startsWith(`${gone.path}/`));
-            tabs.prune(tabs.tabs.filter((t) => under(parseSpaceTabId(t.id))).map((t) => t.id));
+            tabs.closeContents((c) => under(parseSpaceTabId(c)));
             onDeleted?.(gone);
             del.reset();
             onClose();

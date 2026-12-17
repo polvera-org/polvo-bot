@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { useOpenChats } from "./useTabThreads";
+import { useStage } from "./panes/useStage";
 
 /** Something modal is open: a dialog, a sheet, a menu or a list of choices takes the keys. */
 const somethingOpen = () =>
@@ -22,12 +22,13 @@ const somethingOpen = () =>
  * `preventDefault()` on keydown stops.
  */
 export function useTabKeys(): void {
-  const { chats, active, select, close } = useOpenChats();
-  const latest = useRef({ chats, active, select, close });
+  const { tabs, activeTab, selectTab, closeTab } = useStage();
+  const active = activeTab?.id ?? null;
+  const latest = useRef({ tabs, active, selectTab, closeTab });
   // Updated in the commit, not after paint: a key pressed as soon as a new screen shows must see
   // that screen's chat (or none), not the one before, or Alt+. steps from a chat no longer shown.
   useLayoutEffect(() => {
-    latest.current = { chats, active, select, close };
+    latest.current = { tabs, active, selectTab, closeTab };
   });
 
   useEffect(() => {
@@ -35,21 +36,21 @@ export function useTabKeys(): void {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
       if (e.code !== "Period" && e.code !== "Comma" && e.code !== "KeyW") return;
       if (somethingOpen()) return;
-      const { chats, active, select, close } = latest.current;
-      const at = chats.findIndex((c) => c.id === active);
+      const { tabs, active, selectTab, closeTab } = latest.current;
+      const at = tabs.findIndex((t) => t.id === active);
       if (e.code === "KeyW") {
         if (at < 0) return;
         e.preventDefault();
-        close(chats[at]!.id);
+        closeTab(tabs[at]!.id);
         return;
       }
-      if (chats.length === 0) return;
+      if (tabs.length === 0) return;
       e.preventDefault();
       const next =
         at < 0
-          ? chats.reduce((a, b) => (b.at > a.at ? b : a))
-          : chats[(at + (e.code === "Period" ? 1 : -1) + chats.length) % chats.length]!;
-      select(next.id);
+          ? tabs.reduce((a, b) => (b.at > a.at ? b : a))
+          : tabs[(at + (e.code === "Period" ? 1 : -1) + tabs.length) % tabs.length]!;
+      selectTab(next.id);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

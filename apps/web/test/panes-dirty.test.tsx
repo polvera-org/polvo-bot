@@ -9,12 +9,11 @@ import { CHAT } from "../src/mock/fixtures/orchestration";
 import { spaceFileUrl } from "../src/routes/folders/spaceUrls";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
+import { saveV2 } from "./tabs-storage";
 
 const polvera = { spaceId: SPACE.polvera };
-const KEY = `polvo.tabs.v1.${SPACE.polvera}`;
 const FILE = spaceFileUrl("shared/INDEX.md");
-const save = (ids: string[]) =>
-  localStorage.setItem(KEY, JSON.stringify({ v: 1, tabs: ids.map((id, at) => ({ id, at })) }));
+const save = (ids: string[]) => saveV2(SPACE.polvera, ids);
 const strip = async () =>
   within(await screen.findByRole("tablist", { name: "Open chats" }, { timeout: 3000 }));
 const path = (r: ReturnType<typeof renderApp>["router"]) => r.state.location.pathname;

@@ -5,7 +5,7 @@ section 9 there covers what follows.
 
 | List | Component | Order lives in | Pure ordering |
 | --- | --- | --- | --- |
-| Chat tabs | `TabStrip.tsx` | `localStorage`, `polvo.tabs.v1.<spaceId>` (`tabs.ts`) | `moveTab` in `tabs.ts` |
+| Chat tabs | `TabStrip.tsx` | the server (`/api/me/tab-layout`), cached in `localStorage` `polvo.tabs.v2.<spaceId>` (`panes/store.ts`, `panes/sync.ts`) | `reorderTabs` in `panes/ops.ts` |
 | App sections | `MainDock.tsx` (strip and phone dock) | `nav_prefs.section_order` | `orderPlaces`, `storedAfterMove` in `places.ts` |
 | Sidebar agents | `Roster.tsx` | `nav_prefs.agent_order` | `orderRows` in `roster-order.ts` |
 | Agent dropdown open or closed | `AgentChatsFold.tsx` | `nav_prefs.agent_open` | none: an entry wins, else open for the active agent |

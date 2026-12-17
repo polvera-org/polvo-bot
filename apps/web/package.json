@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:sync-model": "MODEL_FULL=1 FUZZ_SEEDS=3000 vitest run test/panes-sync-model.test.ts test/panes-sync.test.ts",
+    "test:sync-mutants": "node scripts/sync-mutants.mjs"
   },
   "dependencies": {
     "@elevenlabs/client": "1.38.0",

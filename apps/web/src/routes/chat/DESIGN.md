@@ -84,9 +84,10 @@ The full design, with every transition, is `docs/plans/chat-shell.design.md`. Wh
 - **`+`** is a menu of the agents you can talk to (the selected tab's first) and starts a chat in a
   new tab. **`⌄`** lists the open chats with their state in words, "Close this tab", "Close the
   other tabs", "Close all tabs", and the agent's "All chats" page.
-- **Per browser, per space:** the set and its order are kept in `localStorage`
-  (`polvo.tabs.v1.<spaceId>`, `layout/tabs.ts`), shared by the browser's windows. The tab on
-  screen is the URL. A chat's scroll place is kept for the visit (`scrollMemory.ts`), unless
+- **Per owner, per space:** the set and its order are kept on the server (`/api/me/tab-layout`,
+  last write wins) and cached in `localStorage` (`polvo.tabs.v2.<spaceId>`, `layout/panes/store.ts`
+  and `sync.ts`), shared by the browser's windows and followed by the owner's other devices. The
+  tab on screen is the URL. A chat's scroll place is kept for the visit (`scrollMemory.ts`), unless
   something new arrived.
 - **Keys:** the strip is one tab stop; arrows move, Enter opens, Delete closes. Alt+. and Alt+,
   go to the next and previous tab (from a screen that is not a chat, to the chat looked at last);
