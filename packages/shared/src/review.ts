@@ -283,6 +283,8 @@ export const REVIEW_DECISIONS_MAX_BATCH = 5000;
 export const REVIEW_DECISIONS_MAX_READ = 10_000;
 /** The longest note kept with a decision (send back allows 4,000, a GitHub answer 2,000). */
 export const REVIEW_DECISION_NOTE_MAX = 20_000;
+/** The longest option kept with an answer: the same as `githubAnswerInput`'s `choice`. */
+export const REVIEW_DECISION_CHOICE_MAX = 200;
 
 /** 2020-01-01: no decision is older. */
 const EARLIEST_DECISION_MS = 1_577_836_800_000;
@@ -297,7 +299,7 @@ const decidedAtMs = z
   .refine((v) => v <= Date.now() + CLOCK_SKEW_MS, { message: "The decision is in the future." });
 const waitedMs = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
-/** One decision as `GET /api/review/decisions` lists it. The snapshot and the note stay on the server. */
+/** One decision as `GET /api/review/decisions` lists it. Snapshot, note and choice stay on the server. */
 export const reviewDecisionRecordSchema = z.object({
   id: z.uuid(),
   decidedAt: isoDate,
@@ -320,8 +322,9 @@ export type ReviewDecisionsList = z.infer<typeof reviewDecisionsList>;
 
 /**
  * One decision to keep. `review`: `id` is the client's (a retry lands once); the entry's kind and
- * id come from `entry`; `note` is the owner's free text, if the action carried one. `import`: one
- * item of a browser's old local log, never with a note.
+ * id come from `entry`; `note` is the owner's free text, if the action carried one; `choice` the
+ * option picked in a GitHub answer (an option's text is its value), on `answer` only. `import`: one
+ * item of a browser's old local log, never with a note or a choice.
  */
 export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
   z.object({
@@ -332,6 +335,10 @@ export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
     waitedMs,
     entry: queueEntrySchema,
     note: z.string().max(REVIEW_DECISION_NOTE_MAX).nullable().optional(),
+    choice: z.string().max(REVIEW_DECISION_CHOICE_MAX).nullable().optional(),
+  }).refine((d) => d.choice == null || d.action === "answer", {
+    message: "Only an answer has a choice.",
+    path: ["choice"],
   }),
   z.object({
     source: z.literal("import"),
@@ -339,6 +346,7 @@ export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
     kind: z.enum(QUEUE_KINDS),
     waitedMs,
     note: z.null().optional(),
+    choice: z.null().optional(),
   }),
 ]);
 export type ReviewDecisionRecordInput = z.input<typeof reviewDecisionRecordInput>;

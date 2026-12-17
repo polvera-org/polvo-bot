@@ -6,7 +6,8 @@
 // `POST` takes one decision taken on the page, or a batch: a browser's old local log, imported
 // once. Both are idempotent: a decision carries the client's id, an imported one its (when, kind,
 // wait), so a retry, another tab or another device adds nothing twice. A decision may carry the
-// owner's note (up to `REVIEW_DECISION_NOTE_MAX`); the read leaves notes and snapshots out.
+// owner's note (up to `REVIEW_DECISION_NOTE_MAX`), and an answer the option picked; the read
+// leaves snapshots, notes and choices out.
 import { listReviewDecisions, recordReviewDecisions } from "@polvo/db";
 import type { ReviewDecisionInput } from "@polvo/db";
 import {
@@ -43,6 +44,7 @@ export function toReviewDecisionInput(d: ReviewDecisionRecordInput, decidedBy: s
     waitedMs: d.waitedMs,
     entrySnapshot: d.entry,
     note: d.note ?? null,
+    choice: d.choice ?? null,
     decidedBy,
   };
 }

@@ -146,6 +146,20 @@ describe.skipIf(!reachable)("review decisions contract", () => {
     expect((await list()).every((x) => !("note" in x))).toBe(true);
   });
 
+  it("takes the option picked in a GitHub answer, on an answer only, up to 200 characters", async () => {
+    const ok = async (d: Record<string, unknown>) =>
+      (await m.c.call("POST", URL_, { decisions: [d] })).status;
+    const github = entry({ id: "github:q1", kind: "github", actions: ["answer"] });
+    expect(await ok(taken({ action: "answer", entry: github, choice: "Per account" }))).toBe(200);
+    expect(await ok(taken({ action: "answer", entry: github, choice: null, note: "Neither." }))).toBe(200);
+    expect(await ok(taken({ action: "answer", entry: github, choice: "x".repeat(200) }))).toBe(200);
+    expect(await ok(taken({ action: "answer", entry: github, choice: "x".repeat(201) }))).toBe(400);
+    expect(await ok(taken({ action: "approve", choice: "Per account" }))).toBe(400);
+    const imp = { source: "import", decidedAt: Date.now() - 10 * DAY, kind: "github", waitedMs: 4 };
+    expect(await ok({ ...imp, choice: "Per account" })).toBe(400);
+    expect((await list()).every((x) => !("choice" in x))).toBe(true);
+  });
+
   it("a batch with one bad decision keeps none", async () => {
     const good = taken();
     const r = await m.c.call("POST", URL_, { decisions: [good, taken({ waitedMs: -5 })] });

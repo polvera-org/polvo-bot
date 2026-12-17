@@ -300,7 +300,7 @@ How the page reads:
   use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). These count
   the decisions taken on this page, kept in the space's database (`review_decisions`, #754) and
   the same on every device: the page reads the last 17 weeks, and no decision is ever removed.
-  Each row keeps the button pressed, the entry as you saw it and any note you wrote with it. A decision the server could not
+  Each row keeps the button pressed, the entry as you saw it, any note you wrote with it and the option you picked in a GitHub answer. A decision the server could not
   take waits in the browser (`polvo.review.outbox.v1:<spaceId>`) and is sent again on the next
   visit; a browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
   once as an import, then removes it. Decisions in a chat's card or a notification are not
@@ -652,8 +652,8 @@ a deleted agent are never listed as an asker.
 | `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
 | `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
-| `GET /api/review/decisions?since=<ms>` | The Review page's decision log (#754, `review_decisions`), oldest first: `since` defaults to 17 weeks ago, at most the newest 10,000. Without the entry snapshots and notes. Owner only |
-| `POST /api/review/decisions` | `{ decisions }`: one decision taken on the Review page (`source: "review"`, the client's `id`, `action`, `waitedMs`, the `entry` as shown, the owner's `note?` up to 20,000 characters) or a batch of up to 5,000 (`source: "import"`, a browser's old local log: `decidedAt`, `kind`, `waitedMs`; no note). All or none; a retry or a re-import adds nothing (`{ created, kept }`). Rows are never removed. Owner only |
+| `GET /api/review/decisions?since=<ms>` | The Review page's decision log (#754, `review_decisions`), oldest first: `since` defaults to 17 weeks ago, at most the newest 10,000. Without the entry snapshots, notes and choices. Owner only |
+| `POST /api/review/decisions` | `{ decisions }`: one decision taken on the Review page (`source: "review"`, the client's `id`, `action`, `waitedMs`, the `entry` as shown, the owner's `note?` up to 20,000 characters, and on an `answer` the option picked, `choice?`, up to 200) or a batch of up to 5,000 (`source: "import"`, a browser's old local log: `decidedAt`, `kind`, `waitedMs`; no note or choice). All or none; a retry or a re-import adds nothing (`{ created, kept }`). Rows are never removed. Owner only |
 | `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
 | `POST /api/agents/:id/threads` | New chat |
 | `PATCH /api/threads/:id` | Also `title` and `archived` |
