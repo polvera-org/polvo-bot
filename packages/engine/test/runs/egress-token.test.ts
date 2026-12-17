@@ -18,6 +18,7 @@ import { bindLauncher } from "@polvo/kernel/harness";
 
 import { createEgressProxy } from "../../src/index.js";
 import { createRunEnvGuard } from "../../src/runs/autonomy.js";
+import { trustedHostsLine } from "../../src/runs/instructions.js";
 import type { EgressPolicy, EgressProxy, TrustedHost } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -149,6 +150,8 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
     for (const [k, v] of Object.entries(req.env)) expect(v.includes(mcpToken!), k).toBe(false);
     // The configured trusted hosts ride on the run's own policy (#761).
     expect(policies.find((p) => p.runId === started.runId)?.trusted).toEqual(TRUSTED);
+    // And the run's notes name them, with the ssh line through the proxy.
+    expect(req.instructions).toContain(trustedHostsLine(TRUSTED));
   });
 
   /** The egress token in a run's env, and what the engine asked of the proxy for it. */

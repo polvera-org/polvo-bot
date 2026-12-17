@@ -729,6 +729,8 @@ export function createRequestOps(
             agentDir,
             tools,
             ...(computer ? { computer: true } : {}),
+            // Only a run the egress proxy serves can reach them (#761).
+            ...(proxyUrl ? { trustedHosts: config.egressTrusted } : {}),
           }),
           ...guides,
         ].join("\n\n");
