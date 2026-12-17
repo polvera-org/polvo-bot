@@ -358,7 +358,7 @@ steps:
     phase: implement
     agent: ayan
     size: L
-    title: "T7 Machines host SSH executor, safe machine_copy, isolated ssh_key, host-only egress and API routes"
+    title: "T7 Machines host SSH executor, single machine (exec|copy) tool, isolated ssh_key, host-only egress and API routes"
     depends_on: [t2, t6]
     files:
       - apps/api/src/machines/
@@ -371,6 +371,7 @@ steps:
       - packages/engine/src/extension/index.ts
       - packages/engine/src/runs/credential-proxy.ts
       - packages/engine/src/runs/instructions.ts
+      - packages/engine/src/tools/proxy.ts
       - apps/api/src/compose.ts
       - apps/api/src/app.ts
       - apps/api/test/fixtures/route-table.txt
@@ -379,7 +380,7 @@ steps:
     done_when:
       - "POST/PATCH /api/machines validate host:port via parseTrustedHost and validate known_hosts via ssh-keygen -lf (requiring [host]:port for non-22, rejecting @cert-authority/@revoked/wildcards); POST /api/machines/keygen creates isolated ssh_key credentials filtered out of GET /api/credentials and refused by agent_credentials and grantRunCredentials"
       - "apps/api/src/compose.ts passes its EgressProxy directly to createMachinesService; each host SSH call mints a host-only grant via egress.grant(token, egressPolicy({ runId, network: \"off\", trusted: [{ host, port }] })) revoked in finally, fails closed when egress is null (including POLVO_ISOLATION=none), re-checks agent_machines in DB on every call, wraps remote POSIX commands with timeout -k 5 <timeoutSec>, logs to run_egress and run_events, and revokes/aborts in-flight sessions immediately on cancel, machine edit/delete, or agent unassignment"
-      - "machine_copy runs both \"to\" (read-run-file.mjs) and \"from\" (write-run-file.mjs) via currentLauncher().exec({ as: runIdentity(runAs) }) with O_NOFOLLOW + /proc/self/fd confinement (O_EXCL + mode 0600 on writes, streaming 50 MB cap, unlink on error)"
+      - "Single machine HostTool (discriminated union on action: \"exec\" | \"copy\", with jsonSchemaOf emitting a top-level type=\"object\" schema in tools/list alongside list_machines) runs action=\"exec\" inside Holds and runs action=\"copy\" for both \"to\" (read-run-file.mjs) and \"from\" (write-run-file.mjs) via currentLauncher().exec({ as: runIdentity(runAs) }) with O_NOFOLLOW + /proc/self/fd confinement (O_EXCL + mode 0600 on writes, streaming 50 MB cap, unlink on error)"
       - "Symlink-swap race test proves both \"to\" and \"from\" refuse mid-operation symlink swaps and existing-file overwrites, \"to\" reads 0600 run-owned files under users isolation, and >50 MB aborts mid-stream; runContext appends machinesBlock on originTrusted work runs only; repo-wide pnpm typecheck and pnpm lint:root pass"
     status: todo
 
@@ -943,7 +944,7 @@ steps:
     done_when:
       - "Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)"
       - "Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569) while accepting new branches on repos with historical .key files, !originTrusted isolation (scratch-only checkout Q3 A, no open 443, RunNetwork.network()===\"off\", no memory Q1 A, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), verified Slack owner trusted under Q4 A, GitHub trusted-author PR run (numeric user id matching, login-mismatch refused, stranger comment omitted from host-built prompt, fork refused, /git/ allowedBranch guards accidental git push off PR head branch while rulesets bound gh, Polvo bot PR trusted by userId), blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate"
-      - "Live Machines check proves: adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart via host-only egress grant (Q2 A), unassigned agents and proxy-off runs (incl. POLVO_ISOLATION=none) fail closed, unassigning mid-run aborts active SSH, machine_copy reads 0600 run-owned files and resists symlink swaps, connections log in run_egress, and grepping sandbox fs, child env dump and run_events for the generated ssh_key private key's first base64 body line returns zero matches"
+      - "Live Machines check proves: adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart via host-only egress grant (Q2 A), unassigned agents and proxy-off runs (incl. POLVO_ISOLATION=none) fail closed, unassigning mid-run aborts active SSH, machine (action: \"copy\") reads 0600 run-owned files and resists symlink swaps, connections log in run_egress, and grepping sandbox fs, child env dump and run_events for the generated ssh_key private key's first base64 body line returns zero matches"
       - "Upgrade test from v0.5.5 DB with in-flight core.wait_approval/core.call_tool/channelSendNode waits and removed POLVO_* env vars resumes all automations cleanly (including from the run page), warns on retired vars and null-authored outward routines without crashing, opens zero private hosts from .env, and shows the non-blocking ruleset warning banner on an unprotected repo"
     status: todo
 
