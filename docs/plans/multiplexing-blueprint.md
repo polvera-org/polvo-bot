@@ -610,6 +610,8 @@ that returns the second with `rev` 2; a second user and a second space are not t
 writes focus, closes and tab opens like any device; it never rewrites a tree's shape or sizes
 because of its width.
 
+The protocol itself (identities, the answer table, batches of saves, refusals, the cases no client can tell apart) is in `docs/plans/tab-sync-protocol.md`.
+
 **How the sync is tested.** Every test run (CI, `pnpm test`) covers it in about 2 s: the behaviour
 and named regression tests in `apps/web/test/panes-sync.test.ts` (with two tabs of one browser on a
 slow network, and 20 fixed fuzz seeds), the store's rules in `panes-store.test.ts`, and the model
