@@ -726,10 +726,10 @@ export const CONNECTIONS = {
       state: "available",
     },
   ] satisfies { seed: string; name: string; text: string; note: string; state: MarketState }[],
-  /* eight of the catalog's twenty skills (packages/bundles/content/skills) */
+  /* eight of the catalog's twenty-one skills (packages/bundles/content/skills) */
   skillNote: "Used by",
   skillsMore:
-    "Twelve more are in the app, including Find the root cause, Test it live and Catch me up.",
+    "Thirteen more are in the app, including Find the root cause, Test it live and Catch me up.",
   skills: [
     {
       icon: "research",

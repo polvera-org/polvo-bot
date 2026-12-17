@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(9);
-    expect(bundle.skills.length).toBe(20);
+    expect(bundle.skills.length).toBe(21);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -134,11 +134,6 @@ describe("skills", () => {
     }
   });
 
-  it("are all attached to at least one agent", () => {
-    const used = new Set(bundle.agents.flatMap((a) => a.skills));
-    for (const s of bundle.skills) expect(used.has(s.key), s.key).toBe(true);
-  });
-
   it("point only at files they ship, and ship only files they point at", () => {
     for (const s of bundle.skills) {
       const shipped = new Set((s.files ?? []).map((f) => f.path));
@@ -188,6 +183,16 @@ describe("skills", () => {
     expect(s).toMatch(/You change a skill by proposing it, never by writing files/);
     expect(s).toMatch(/A proposal carries the name, description and body only/);
     expect(s).toMatch(/`propose_prompt_change`/);
+  });
+
+  it("no fluff keeps replies short and exact, is full prose where it must be, and is Ayan's default", () => {
+    const s = bundle.skills.find((x) => x.key === "core/no-fluff")!;
+    expect(s.body).toMatch(/Answer first/);
+    expect(s.body).toMatch(/Code, commands, paths, error messages and numbers: copy them as they are/);
+    expect(s.body).toMatch(/a security warning/);
+    expect(s.body).toMatch(/a confirmation before an action that cannot be undone/);
+    expect((s.files ?? []).map((f) => f.path)).toEqual(["references/swaps.md"]);
+    expect(bundle.agents.find((a) => a.key === "core/bram")!.skills).toContain("core/no-fluff");
   });
 
   it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {

@@ -161,9 +161,9 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(added.statusCode).toBe(201);
     const r = marketInstallResult.parse(added.json());
     expect(r.kind).toBe("agent");
-    expect(r.added.map((a) => a.entryId)).toEqual(expect.arrayContaining(["core/bram", "core/make-a-code-change", "core/keep-memory-tidy"]));
+    expect(r.added.map((a) => a.entryId)).toEqual(expect.arrayContaining(["core/bram", "core/make-a-code-change", "core/keep-memory-tidy", "core/no-fluff"]));
     const row = (await getAgent(await w.spaceRef(space), r.id))!;
-    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "5" });
+    expect(row).toMatchObject({ sourcePlugin: "bundles", sourceKey: "core/bram", sourceVersion: "6" });
     expect(row.sourceHash).toBe(row.contentHash);
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/install`)).statusCode).toBe(409);
 
@@ -187,7 +187,7 @@ describe.skipIf(!reachable)("space resources", () => {
     expect(upd.statusCode).toBe(200);
     const u = marketUpdateResult.parse(upd.json());
     expect(u.copyId).not.toBeNull();
-    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "5" });
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "6" });
     const copy = agentSchema.parse((await call("GET", `/api/agents/${u.copyId}`)).json());
     expect(copy).toMatchObject({ instructions: "My own words.", isBundled: false });
     expect((await call("POST", `/api/market/${encodeURIComponent("core/bram")}/update`, { keepCopy: false })).statusCode).toBe(409);
