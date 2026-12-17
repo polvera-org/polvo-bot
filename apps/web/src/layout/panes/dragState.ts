@@ -81,12 +81,23 @@ const emit = () => listeners.forEach((l) => l());
 const sameHover = (a: Hover | null, b: Hover | null) =>
   a === b || (a !== null && b !== null && a.leafId === b.leafId && a.zone === b.zone);
 
-/** The pointer moved with `source` outside its own strip or header; `null`: back inside. */
-export function dragOver(source: DragSource, point: { x: number; y: number } | null) {
+/** The pointer moved with `source` outside its own strip or header; `null`: back inside. The drop is
+ * still read from the pointer, so a refused one still says why. */
+export function dragOver(
+  source: DragSource,
+  point: { x: number; y: number } | null,
+  /** False for a source whose drop on a pane is always refused: it shows no preview. */
+  previews = true,
+) {
   if (point === null) return dragEnd();
-  const hover = hoverFor(source, point.x, point.y);
+  const hover = previews ? hoverFor(source, point.x, point.y) : null;
   const was = now?.source;
-  if (now && was?.tabId === source.tabId && was.leafId === source.leafId && sameHover(now.hover, hover)) {
+  if (
+    now &&
+    was?.tabId === source.tabId &&
+    was.leafId === source.leafId &&
+    sameHover(now.hover, hover)
+  ) {
     return;
   }
   now = { source, hover };

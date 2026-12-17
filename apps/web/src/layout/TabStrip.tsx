@@ -11,6 +11,7 @@ import {
   WindowTab,
   WindowTabs,
 } from "@polvo/ui";
+import { MAX_PANES } from "@polvo/shared";
 import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
@@ -130,6 +131,17 @@ export function GroupMedia({ tab }: { tab: StageTab }) {
 }
 
 /**
+ * Whether a tab carried over a pane can ever drop there: a group's tab never (a group cannot go
+ * into a group), and no plain tab into a group that already has the most panes. Then the drop
+ * still refuses with its sentence, but no preview promises it. Room to split is not counted here:
+ * `roomToSplit` guards the drop and its toast says so.
+ */
+function canPreview(id: string, tabs: readonly StageTab[], onStage: StageTab | null): boolean {
+  if (tabs.find((t) => t.id === id)?.group) return false;
+  return !(onStage?.group && onStage.id !== id && onStage.panes.length >= MAX_PANES);
+}
+
+/**
  * The open chats as window tabs: one per chat, file or group of panes, in the order the owner left
  * them (a new tab opens at the end). A group shows its layout drawn small, its name, its pane count
  * and the worst state inside. Dragging a tab, or Space then the arrows on it, changes the place.
@@ -166,7 +178,11 @@ export function TabStrip() {
         items={tabs.map((t) => ({ id: t.id, label: t.group ? t.name : t.chat.title }))}
         itemClassName="shell-tabs__item"
         onReorder={reorder}
-        onDragMove={carryOut ? (id, point) => dragOver({ tabId: id }, point) : undefined}
+        onDragMove={
+          carryOut
+            ? (id, point) => dragOver({ tabId: id }, point, canPreview(id, tabs, activeTab))
+            : undefined
+        }
         onDropOutside={
           carryOut
             ? (id, point) => {

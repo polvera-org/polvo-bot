@@ -181,9 +181,32 @@ describe("dragging a plain tab onto a pane", () => {
     await stageReady();
     layOut();
     const before = JSON.stringify(layout());
-    drag(await tabNamed(/^Other/), { x: 790, y: 250 });
+    // over a pane's edge it shows no preview (the drop can only be refused), and the drop says why
+    drag(await tabNamed(/^Other/), { x: 790, y: 250 }, true);
+    expect(preview()).toBeNull();
+    fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
     expect(await screen.findByText(refusalWords("group-in-group"))).toBeInTheDocument();
     expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("shows no preview into a group of 8 panes, but the drop still says why", async () => {
+    const eight = row(Array.from({ length: 8 }, (_, i) => leaf(`e${i}`, null)));
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, eight, { name: "Full" }), tabOf(2, leaf("review", REVIEW))),
+    );
+    renderApp(`/chat/${REVIEW}`, polvera);
+    fireEvent.click(await tabNamed(/^Full/));
+    await waitFor(() =>
+      expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
+    );
+    BOXES[paneId("e7")] = { left: 400, top: 100, width: 400, height: 300 };
+    layOut();
+    drag(await tabNamed(/^Review/), { x: 790, y: 250 }, true);
+    expect(preview()).toBeNull();
+    fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
+    expect(await screen.findByText(refusalWords("cap"))).toBeInTheDocument();
+    delete BOXES[paneId("e7")];
   });
 
   it("a drop that would pass 8 panes is refused with its sentence", async () => {
@@ -269,6 +292,29 @@ describe("dragging a pane header onto a pane", () => {
     const before = JSON.stringify(layout());
     drag(headOf(paneId("zine")), { x: 900, y: 900 });
     await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("Space on a header lifts nothing: the keyboard has no drag of a pane", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    const title = headOf(paneId("zine"));
+    title.focus();
+    const before = JSON.stringify(layout());
+    fireEvent.keyDown(title, { key: " ", code: "Space" });
+    fireEvent.keyDown(title, { key: "ArrowRight" });
+    fireEvent.keyDown(title, { key: " ", code: "Space" });
+    expect(document.querySelector(".polvo-reorderable__item--lifted")).toBeNull();
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((n) => n.textContent)
+        .join(""),
+    ).not.toMatch(/Lifted|Dropped/);
     expect(JSON.stringify(layout())).toBe(before);
   });
 
