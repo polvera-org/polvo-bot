@@ -131,8 +131,9 @@ describe("the chat header's status line", () => {
 
 /*
  * #730: at 360px the bar's avatar and five or six buttons left the agent's name about 36px ("Re…").
- * Under 400px the chat's bar drops the avatar. Measured in the mock browser (title clientWidth):
- * Researcher, with the open-chats badge, 36 → 88px at 360 and 66 → 118px at 390, light and dark.
+ * Under 400px the chat's bar drops the avatar, so the name shows several letters with an ellipsis,
+ * not always in full: in review, Researcher with the open-chats badge read "Researc…" at 360px
+ * (65 of its 88px), light and dark.
  */
 describe("the chat header's name on a narrow phone (#730)", () => {
   it("drops the avatar from the chat's bar under 400px only", () => {
