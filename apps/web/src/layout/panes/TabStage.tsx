@@ -10,6 +10,7 @@ import { FilePane, NotAFolderFile } from "../../routes/folders/FileScreen";
 import { NotASpaceFile, SpaceFilePane } from "../../routes/folders/SpaceFileScreen";
 import { parseSpaceFileUrl, parseSpaceTabId, spaceTabId } from "../../routes/folders/spaceUrls";
 import { fileTabId, parseFileTabId, parseFileUrl } from "../../routes/folders/urls";
+import { paneAddress } from "./address";
 import { EmptyPane } from "./EmptyPane";
 import { answer, describeDirty, isPassing, reportDirty, useGuard } from "./guard";
 import { PaneSlot, usePaneHosts, usePaneKeys } from "./hosts";
@@ -284,8 +285,9 @@ function StageGuard({
     ({ currentLocation, nextLocation }) =>
       asking !== null &&
       !isPassing() &&
-      currentLocation.pathname !== nextLocation.pathname &&
-      !staysOnTab(layout, nextLocation.pathname, stageTabId),
+      paneAddress(currentLocation.pathname, currentLocation.search) !==
+        paneAddress(nextLocation.pathname, nextLocation.search) &&
+      !staysOnTab(layout, paneAddress(nextLocation.pathname, nextLocation.search), stageTabId),
   );
   return (
     <LeaveDialog

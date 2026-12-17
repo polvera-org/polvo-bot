@@ -795,3 +795,75 @@ describe("leaves stay unique", () => {
     expect(new Set(contents).size).toBe(contents.length);
   });
 });
+
+describe("a content open in several groups, once in each (#799)", () => {
+  // c-a is open in both groups.
+  const twice = () =>
+    doc(
+      T(1, S("row", [L("a"), L("b")])),
+      T(2, S("row", [L("c"), L("a2", "c-a")])),
+      plain(3, "solo"),
+    );
+
+  it("the fixture is a valid document", () => expectValid(twice()));
+
+  it("prune closes every place of a gone content", () => {
+    const out = prune(twice(), ["c-a"]);
+    expect(out.tabs.map((t) => shape(t.root))).toEqual(["b", "c", "solo"]);
+    expectValid(out);
+  });
+
+  it("a pane dropped into a group that already shows its content is refused", () => {
+    const layout = twice();
+    const edge = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("b") },
+      "right",
+    );
+    expect(edge).toEqual({ layout, refused: "already-in-group" });
+    // The centre trades: either side would end with the content twice.
+    const swap = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("c") },
+      { tabId: tid(1), leafId: pid("b") },
+      "center",
+    );
+    expect(swap.refused).toBeNull();
+    expectValid(swap.layout);
+    const into = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("c") },
+      { tabId: tid(1), leafId: pid("a") },
+      "center",
+    );
+    expect(into).toEqual({ layout, refused: "already-in-group" });
+    const twin = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("b") },
+      "center",
+    );
+    expect(twin).toEqual({ layout, refused: "already-in-group" });
+    const back = dropLeaf(
+      layout,
+      { tabId: tid(1), leafId: pid("b") },
+      { tabId: tid(2), leafId: pid("a2") },
+      "center",
+    );
+    expect(back).toEqual({ layout, refused: "already-in-group" });
+  });
+
+  it("ungroup does not make a second plain tab of a content that has one", () => {
+    const layout = doc(T(1, S("row", [L("a"), L("b")])), plain(2, "b2", 5));
+    const withB = {
+      ...layout,
+      tabs: [layout.tabs[0]!, { ...layout.tabs[1]!, root: L("b2", "c-b") }],
+    };
+    expectValid(withB);
+    const r = ungroup(withB, tid(1), counterIds());
+    expect(r.refused).toBeNull();
+    expect(r.layout.tabs.map((t) => shape(t.root))).toEqual(["a", "b2"]);
+    expectValid(r.layout);
+  });
+});

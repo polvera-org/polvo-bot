@@ -10,6 +10,7 @@ import {
   leavesOf,
   nodeAt,
   pathOf,
+  placesOf,
   randomIds,
   sameTab,
   sharesOf,
@@ -46,9 +47,11 @@ export type OpenMode = "tab" | "right" | "below" | "here";
  * Why an op changed nothing. `cap`: 8 panes in the tab. `no-room`: a half would be too small to
  * read (`roomFor`). `group-in-group`: a group's tab dropped into a group. `nothing-to-evict`: over
  * 12 tabs with no plain tab that may close. `bad-content`: a content id the document cannot hold
- * (empty, over 1 024 characters, or with control characters).
+ * (empty, over 1 024 characters, or with control characters). `already-in-group`: a pane moved
+ * into a group that shows its content already (a content is open once per tab, #799).
  */
-export type Refusal = "cap" | "no-room" | "group-in-group" | "nothing-to-evict" | "bad-content";
+export type Refusal =
+  "cap" | "no-room" | "group-in-group" | "nothing-to-evict" | "bad-content" | "already-in-group";
 
 export interface OpResult {
   layout: TabLayout;
@@ -303,15 +306,34 @@ export function closeLeaf(layout: TabLayout, tabId: string, leafId: string): Tab
   return withTab(layout, tabId, () => next);
 }
 
-/** Closes the pane of each gone content (a chat that answers 404, a folder no longer listed). */
+/**
+ * Closes every pane of each gone content (a chat that answers 404, a folder no longer listed), in
+ * each tab that holds it.
+ */
 export function prune(layout: TabLayout, goneContents: Iterable<string>): TabLayout {
   let out = layout;
   for (const content of new Set(goneContents)) {
-    const at = whereIs(out, content);
-    if (at) out = closeLeaf(out, at.tab.id, at.leaf.id);
+    for (const at of placesOf(out, content)) out = closeLeaf(out, at.tabId, at.leafId);
   }
   return out;
 }
+
+/** Whether `tab` shows `content` in a pane other than `exceptLeafId`. */
+const shows = (tab: LayoutTab, content: string | null, exceptLeafId: string): boolean =>
+  content !== null && leavesOf(tab.root).some((l) => l.c === content && l.id !== exceptLeafId);
+
+/**
+ * Whether moving pane `sl` of `st` onto pane `tl` of another tab `tt` would leave a tab showing
+ * one content twice: the moved content already in `tt`, or (a centre trade) `tl`'s in `st`.
+ */
+const twiceAfterMove = (
+  st: LayoutTab,
+  tt: LayoutTab,
+  sl: PaneLeaf,
+  tl: PaneLeaf,
+  zone: DropZone,
+): boolean =>
+  st !== tt && (shows(tt, sl.c, tl.id) || (zone === "center" && shows(st, tl.c, sl.id)));
 
 /**
  * Over 12 tabs: closes the plain tab seen longest ago, again until 12. Never a group, never a tab
@@ -496,6 +518,7 @@ export function dropLeaf(
   const sl = source.leafId === undefined ? leavesOf(st.root)[0]! : findLeaf(st.root, source.leafId);
   const tl = findLeaf(tt.root, target.leafId);
   if (!sl || !tl || sl.id === tl.id) return ok(layout);
+  if (twiceAfterMove(st, tt, sl, tl, zone)) return refuse(layout, "already-in-group");
   if (zone === "center") return ok(swapAcross(layout, { tabId: st.id, leafId: sl.id }, target));
   const dir = dirOf(zone);
   if (st === tt) {
@@ -525,7 +548,10 @@ export function ungroup(layout: TabLayout, tabId: string, ids: IdSource = random
   const at = layout.tabs.findIndex((t) => t.id === tabId);
   const group = layout.tabs[at];
   if (!group || !isGroup(group)) return ok(layout);
-  const filled = leavesOf(group.root).filter((l) => l.c !== null);
+  // A content that has a plain tab already keeps that one: no second plain tab of it (#799).
+  const hasPlain = (c: string) =>
+    layout.tabs.some((t) => t.id !== tabId && !isGroup(t) && focusLeaf(t)?.c === c);
+  const filled = leavesOf(group.root).filter((l) => l.c !== null && !hasPlain(l.c));
   if (filled.length === 0) return ok(closeTab(layout, tabId));
   const keeper = filled.find((l) => l.id === group.focus) ?? filled[0]!;
   const tabs: LayoutTab[] = [];

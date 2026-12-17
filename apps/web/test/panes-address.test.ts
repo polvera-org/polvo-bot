@@ -7,6 +7,7 @@ import {
   tabAddressOf,
   tabsUrl,
   urlOfContent,
+  urlOfPlace,
   urlOfTab,
 } from "../src/layout/panes/address";
 import {
@@ -153,6 +154,70 @@ describe("tab addresses", () => {
     expect(placeOfPath(layout, `/tabs/${tid(9)}`)).toBeNull();
     expect(placeOfPath(layout, `/chat/${chat(9)}`)).toBeNull();
     expect(placeOfPath(layout, "/")).toBeNull();
+  });
+});
+
+describe("a chat open in several groups (#799)", () => {
+  // chat 1 is open in two groups, chat 2 in one; each group has its own pane for chat 1.
+  const twice = () =>
+    doc(
+      T(1, S("row", [L("a", chat(1)), L("b", chat(2))]), { focus: "b", at: 10 }),
+      T(2, S("row", [L("c", chat(3)), L("d", chat(1))]), { focus: "c", at: 20 }),
+    );
+  const at = (leafId: string) => `/chat/${chat(1)}?pane=${pid(leafId)}`;
+
+  it("a repeated content's URL names its pane; a content open once keeps its plain URL", () => {
+    const layout = twice();
+    expectValid(layout);
+    expect(urlOfPlace(layout, { tabId: tid(2), leafId: pid("d") })).toBe(at("d"));
+    expect(urlOfPlace(layout, { tabId: tid(1), leafId: pid("a") })).toBe(at("a"));
+    expect(urlOfPlace(layout, { tabId: tid(1), leafId: pid("b") })).toBe(`/chat/${chat(2)}`);
+    expect(urlOfTab({ ...tabOf(layout, tid(2))!, focus: pid("d") }, layout)).toBe(at("d"));
+    // Without the layout, the plain URL (old callers).
+    expect(urlOfTab({ ...tabOf(layout, tid(2))!, focus: pid("d") })).toBe(`/chat/${chat(1)}`);
+    // An empty pane, or a pane that is gone: the tab's address.
+    expect(urlOfPlace(layout, { tabId: tid(1), leafId: pid("zz") })).toBe(`/tabs/${tid(1)}`);
+  });
+
+  it("placeOfPath takes the pane the address names, else the first place", () => {
+    const layout = twice();
+    expect(placeOfPath(layout, at("d"))).toEqual({ tabId: tid(2), leafId: pid("d") });
+    expect(placeOfPath(layout, at("a"))).toEqual({ tabId: tid(1), leafId: pid("a") });
+    // A plain (old) link, or a pane that does not hold this chat: the first place.
+    expect(placeOfPath(layout, `/chat/${chat(1)}`)).toEqual({ tabId: tid(1), leafId: pid("a") });
+    expect(placeOfPath(layout, at("c"))).toEqual({ tabId: tid(1), leafId: pid("a") });
+    expect(placeOfPath(layout, `/chat/${chat(1)}?pane=`)).toEqual({
+      tabId: tid(1),
+      leafId: pid("a"),
+    });
+    expect(placeOfPath(layout, `/chat/${chat(1)}?x=1&pane=${pid("d")}#h`)).toEqual({
+      tabId: tid(2),
+      leafId: pid("d"),
+    });
+  });
+
+  it("arriving: the named pane, else the tab on stage's own, else the first; nothing moves", () => {
+    const named = resolveArrival(twice(), at("d"), tid(1), 99);
+    expect(named).toMatchObject({ kind: "stage", place: { tabId: tid(2), leafId: pid("d") } });
+    if (named.kind !== "stage") throw new Error();
+    expect(tabOf(named.layout, tid(2))).toMatchObject({ focus: pid("d"), at: 99 });
+    expect(findLeaf(tabOf(named.layout, tid(1))!.root, pid("a"))?.c).toBe(chat(1));
+
+    const onStage = resolveArrival(twice(), `/chat/${chat(1)}`, tid(2), 99);
+    expect(onStage).toMatchObject({ kind: "stage", place: { tabId: tid(2), leafId: pid("d") } });
+    const first = resolveArrival(twice(), `/chat/${chat(1)}`, null, 99);
+    expect(first).toMatchObject({ kind: "stage", place: { tabId: tid(1), leafId: pid("a") } });
+  });
+
+  it("/tabs/<id> whose focus pane holds a repeated content goes to that pane's own URL", () => {
+    const layout = doc(
+      T(1, S("row", [L("a", chat(1)), L("b", chat(2))]), { focus: "b" }),
+      T(2, S("row", [L("c", chat(3)), L("d", chat(1))]), { focus: "d" }),
+    );
+    expect(resolveArrival(layout, `/tabs/${tid(2)}`, null, 99)).toEqual({
+      kind: "replace",
+      to: at("d"),
+    });
   });
 });
 

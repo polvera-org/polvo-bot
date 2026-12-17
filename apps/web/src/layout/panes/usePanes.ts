@@ -1,7 +1,14 @@
 import { useToast } from "@polvo/ui";
 import { useLocation, useNavigate } from "react-router";
 
-import { resolveArrival, tabAddressOf, tabsUrl, urlOfContent, urlOfTab } from "./address";
+import {
+  paneAddress,
+  resolveArrival,
+  tabAddressOf,
+  urlOfContent,
+  urlOfPlace,
+  urlOfTab,
+} from "./address";
 import { layoutRects, neighbour, roomOn, type Dir } from "./geometry";
 import { ask } from "./guard";
 import {
@@ -29,6 +36,7 @@ import {
   isGroup,
   leavesOf,
   tabOf,
+  whereIs,
   withTab,
   type LayoutTab,
   type PaneDir,
@@ -49,7 +57,7 @@ export function useStageLayout(): TabLayout {
 }
 
 /**
- * Whether going to `pathname` keeps the tab `stageTabId` on stage (a move between its panes, or a
+ * Whether going to `pathname` (with its `?pane=`, `paneAddress`) keeps the tab `stageTabId` on stage (a move between its panes, or a
  * content that fills its empty active pane): then no pane of it unmounts, and nothing is asked.
  */
 export function staysOnTab(
@@ -119,6 +127,7 @@ export interface PaneDeps {
   read: () => TabLayout;
   change: (fn: (layout: TabLayout) => TabLayout) => void;
   navigate: (url: string, replace: boolean) => void;
+  /** The address now: the path, with `?pane=` when it names one (`paneAddress`). */
   pathname: string;
   /** The tab on stage and its active pane, from the address. */
   stageTabId: string | null;
@@ -163,7 +172,7 @@ export function paneActions(deps: PaneDeps): PaneActions {
   /** After a change, the address follows the stage tab's focus pane. */
   const follow = (layout: TabLayout | null) => {
     const tab = layout && stageTabId !== null ? tabOf(layout, stageTabId) : null;
-    if (tab) go(urlOfTab(tab), true);
+    if (tab && layout) go(urlOfTab(tab, layout), true);
   };
   /** A zoom that no longer holds (its pane gone, the tab plain again) ends. */
   const settleZoom = (tabId: string) => {
@@ -177,7 +186,7 @@ export function paneActions(deps: PaneDeps): PaneActions {
     const zoomed = zoomOf(tab.id);
     if (zoomed !== null && zoomed !== leafId) setZoom(tab.id, null);
     change((l) => touch(l, tab.id, leaf.id, Date.now()));
-    go(leaf.c === null ? tabsUrl(tab.id) : urlOfContent(leaf.c), true);
+    go(urlOfPlace(read(), { tabId: tab.id, leafId: leaf.id }), true);
   };
 
   const closePane = (leafId?: string) => {
@@ -218,7 +227,15 @@ export function paneActions(deps: PaneDeps): PaneActions {
       );
       if (!next) return;
       if (stageTabId !== null) settleZoom(stageTabId);
-      go(urlOfContent(content), mode !== "tab" && target !== null);
+      // The pane it landed in: the target's tab focuses it; a tab of its own is its first place.
+      const tab = mode !== "tab" && target !== null ? tabOf(next, target.tabId) : null;
+      const found = tab ? null : whereIs(next, content);
+      const url = tab
+        ? urlOfTab(tab, next)
+        : found
+          ? urlOfPlace(next, { tabId: found.tab.id, leafId: found.leaf.id })
+          : urlOfContent(content);
+      go(url, mode !== "tab" && target !== null);
     },
     split: (dir, leafId) => {
       const from = leafId ?? activeLeafId;
@@ -301,13 +318,13 @@ export function usePaneActions(
 ): PaneActions {
   const { spaceId, layout, change } = useLayoutStore();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { toast } = useToast();
   return paneActions({
     read: () => (spaceId ? layoutStore.read(spaceId).layout : layout),
     change,
     navigate: (url, replace) => void navigate(url, { replace }),
-    pathname,
+    pathname: paneAddress(pathname, search),
     stageTabId: spaceId === null ? null : stageTabId,
     activeLeafId,
     closeTab,
