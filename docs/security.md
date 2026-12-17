@@ -642,8 +642,9 @@ host on your LAN or tailnet, list its address (a listed name alone reaches only 
 answers). Loopback and link-local are refused even when listed: the API, its proxies and the
 database listen on loopback, and link-local holds cloud metadata. An entry naming them, or with no
 port, is a start-up warning and is ignored. Unlisted targets keep every rule above; with the
-setting unset nothing changes. Trusted hosts go to every run of every space, not to sandbox steps
-or the harness sign-in. **What it gives up:** a run tricked by what it reads can reach every listed
+setting unset nothing changes. Trusted hosts go to the trusted working runs of every space only:
+not to a run in untrusted mode (it works on outside content), a short ask or summary, sandbox
+steps, or the harness sign-in. **What it gives up:** a run tricked by what it reads can reach every listed
 host on its listed port, with whatever that service lets an unauthenticated or key-holding client
 do, so list only services you would let any of your agents use. The proxy opens TCP tunnels only:
 tools that ignore `HTTPS_PROXY`, such as `ssh`, need a `ProxyCommand` that sends `CONNECT

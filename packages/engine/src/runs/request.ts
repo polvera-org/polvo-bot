@@ -607,6 +607,9 @@ export function createRequestOps(
       }
       const network: "on" | "off" = computer ? "on" : folderNetwork;
 
+      // Trusted hosts (#761) reach the owner's private machines: trusted working runs only, never
+      // a run on outside content (untrusted profile) or a short ask (a summary).
+      const trustedHosts = untrusted || x.summary ? [] : config.egressTrusted;
       let proxyUrl: string | undefined;
       if (deps.egress && config.isolation !== "none") {
         const egress = deps.egress;
@@ -623,7 +626,7 @@ export function createRequestOps(
             // agent's own then has no route out.
             modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
             extraAllow: config.egressAllow,
-            trusted: config.egressTrusted,
+            trusted: trustedHosts,
           }),
         );
         proxyUrl = egress.proxyUrl(token);
@@ -730,7 +733,7 @@ export function createRequestOps(
             tools,
             ...(computer ? { computer: true } : {}),
             // Only a run the egress proxy serves can reach them (#761).
-            ...(proxyUrl ? { trustedHosts: config.egressTrusted } : {}),
+            ...(proxyUrl ? { trustedHosts } : {}),
           }),
           ...guides,
         ].join("\n\n");

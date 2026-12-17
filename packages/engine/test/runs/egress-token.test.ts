@@ -8,6 +8,7 @@
 // The engine runs as POLVO_ISOLATION=sandcrab (or users) makes it: isolation "users", the space's
 // run user and a real egress proxy. The launcher runs what is meant for the run user as this
 // test's own user (`createFakeLauncher`): no second uid here.
+import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { updateSpace } from "@polvo/db";
@@ -74,6 +75,8 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
   /** The policy of each grant. */
   const policies: EgressPolicy[] = [];
   let harness: FakeHarness;
+  /** A harness with the untrusted profile, for a run on outside content. */
+  let reviewer: FakeHarness;
   let unbind = () => {};
 
   beforeAll(async () => {
@@ -98,11 +101,12 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
       },
     };
     harness = createFakeHarness({ id: "egress-token", capabilities: { tools: true } });
+    reviewer = createFakeHarness({ id: "egress-untrusted", capabilities: { untrusted: true } });
     const launcher = createFakeLauncher();
     unbind = bindLauncher(launcher);
     t = await startEngine({
       space,
-      harnesses: [harness],
+      harnesses: [harness, reviewer],
       egress,
       launcher,
       runEnvGuard: createRunEnvGuard({
@@ -200,5 +204,56 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
     expect((await t.done(started.runId)).state).toBe("cancelled");
     expect(grantOf(req).asked).toEqual([`grant ${token}`, `revoke ${token}`]);
     expect(await connectStatus(req.env.HTTPS_PROXY!)).toBe(407);
+  });
+
+  // #761: the trusted hosts reach the owner's private machines, so only trusted working runs get
+  // them. A run on outside content (untrusted profile) and a short ask (a summary) do not.
+  it("an untrusted run's grant carries no trusted host, and its notes name none", async () => {
+    const agent = await t.agent({ harness: reviewer.id });
+    const ws = await t.workspace();
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: ws.sourcePath!,
+      encoding: "utf8",
+    }).trim();
+    reviewer.script(fakeScripts.reply("ok"));
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Review the change.",
+      origin: owner(t.ownerId),
+      harness: reviewer.id,
+      profile: "untrusted",
+      checkout: { workspaceId: ws.id, fetchRef: "refs/heads/main", sha, mode: "read" },
+    });
+    const outcome = await t.done(started.runId);
+    expect(outcome.state, JSON.stringify((await t.events(started.runId)).slice(-3))).toBe(
+      "succeeded",
+    );
+    const policy = policies.find((p) => p.runId === started.runId);
+    expect(policy).toBeDefined();
+    expect(policy!.trusted ?? []).toEqual([]);
+    const req = reviewer.calls.find((c) => c.req.runId === started.runId)!.req;
+    expect(req.instructions).not.toContain("ProxyCommand");
+  });
+
+  it("a short ask's grant carries no trusted host, and its notes name none", async () => {
+    const agent = await t.agent({ harness: harness.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    harness.script(fakeScripts.reply("hi"));
+    const sent = await t.engine.threads.send(t.space, ref.threadId, {
+      text: "hello",
+      origin: owner(t.ownerId),
+    });
+    if (sent.kind !== "started") throw new Error("expected a run");
+    await t.done(sent.runId);
+    // The working run before it has them.
+    expect(policies.find((p) => p.runId === sent.runId)?.trusted).toEqual(TRUSTED);
+    harness.script(fakeScripts.reply("a summary"));
+    await t.engine.runs.ask(t.space, sent.sessionId, { prompt: "sum up", ref: "test:ask" });
+    const asked = harness.calls.at(-1)!.req;
+    expect(asked.runId).not.toBe(sent.runId);
+    const policy = policies.find((p) => p.runId === asked.runId);
+    expect(policy).toBeDefined();
+    expect(policy!.trusted ?? []).toEqual([]);
+    expect(asked.instructions).not.toContain("ProxyCommand");
   });
 });
