@@ -9,5 +9,10 @@ import { request } from "./client";
  */
 
 export const getTabLayout = () => request<TabLayoutDto>("/me/tab-layout");
-export const putTabLayout = (body: TabLayoutPut) =>
-  request<TabLayoutDto>("/me/tab-layout", { method: "PUT", body });
+/** `keepalive`: sent as the page goes (`pagehide`), the request outlives it. */
+export const putTabLayout = (body: TabLayoutPut, opts: { keepalive?: boolean } = {}) =>
+  request<TabLayoutDto>("/me/tab-layout", {
+    method: "PUT",
+    body,
+    ...(opts.keepalive ? { keepalive: true } : {}),
+  });
