@@ -14,6 +14,7 @@ import { JumpSheet } from "./JumpSheet";
 import { LiveCallProvider } from "./LiveCall";
 import { PlaceStrip } from "./MainDock";
 import { MenuButton } from "./MenuButton";
+import { useKeepStage } from "./panes/useStage";
 import { NavDrawer, NavDrawerProvider, useNavDrawerControl } from "./NavDrawer";
 import { Roster } from "./Roster";
 import { ScreenReport } from "./ScreenReport";
@@ -23,7 +24,6 @@ import { sidebarOf } from "./sidebars";
 import { useSidebarWidth } from "./sidebarWidth";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { TopBar } from "./TopBar";
-import { useKeepTabs } from "./useTabThreads";
 
 /**
  * A route can ask for the whole width on a tablet by setting `handle: { focus: true }` in its
@@ -128,7 +128,7 @@ function Frame() {
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
-  useKeepTabs();
+  useKeepStage();
 
   // Ctrl/Cmd+K anywhere opens the jump sheet.
   useEffect(() => {

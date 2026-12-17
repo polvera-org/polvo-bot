@@ -57,6 +57,9 @@ vi.mock("../src/api/transport", async (orig) => {
   };
 });
 
+/** The file's saves (the shell also PUTs its open tabs, `/api/me/tab-layout`). */
+const saves = () => sent.filter((r) => r.method === "PUT" && /space-files/.test(r.url));
+
 afterEach(() => {
   cleanup();
   override.big = false;
@@ -211,7 +214,7 @@ describe("space file screen, edit", () => {
     await user.type(editor(), "More.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("glossary.md saved")).toBeInTheDocument();
-    const put = sent.find((r) => r.method === "PUT");
+    const put = saves()[0];
     expect(put?.url).toContain("/space-files/file");
     expect(put?.body).toEqual({
       path: GLOSSARY,
@@ -228,7 +231,7 @@ describe("space file screen, edit", () => {
     await user.type(editor(), "X");
     await user.keyboard("{Meta>}s{/Meta}");
     expect(await screen.findByText("glossary.md saved")).toBeInTheDocument();
-    expect(sent.some((r) => r.method === "PUT")).toBe(true);
+    expect(saves().length > 0).toBe(true);
   });
 
   it("Cancel with no change goes straight back; with a change it asks first", async () => {
@@ -249,7 +252,7 @@ describe("space file screen, edit", () => {
       ),
     );
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
-    expect(sent.some((r) => r.method === "PUT")).toBe(false);
+    expect(saves()).toEqual([]);
   });
 
   it("leaving the screen with unsaved text asks first", async () => {

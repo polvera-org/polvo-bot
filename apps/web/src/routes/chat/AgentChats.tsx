@@ -75,7 +75,7 @@ export function AgentChats() {
       { id: t.id, archived: on },
       {
         onSuccess: () => {
-          // An archived chat's tab closes at the next read of the list (layout/tabs.ts).
+          // An archived chat's tab closes at the next read of the list (layout/panes/useStage.ts).
           toast({
             title: on ? `Archived "${t.title}"` : `"${t.title}" is back`,
             variant: "success",

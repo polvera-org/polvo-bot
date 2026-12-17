@@ -697,7 +697,7 @@ function ThreadFrame({
       { id: threadId, archived: on },
       {
         onSuccess: () => {
-          // Its tab stays while it is on screen and closes once you leave it (layout/tabs.ts).
+          // Its tab stays while it is on screen and closes once you leave it (layout/panes/useStage.ts).
           toast({ title: on ? "Chat archived" : "Chat back in your list", variant: "success" });
           void refresh().catch(() => undefined);
         },

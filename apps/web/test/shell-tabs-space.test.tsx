@@ -1,13 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { parseTabs } from "../src/layout/tabs";
 import { SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { spaceFileUrl, spaceTabId } from "../src/routes/folders/spaceUrls";
 import { fileTabId } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
+import { saveV2, savedContents } from "./tabs-storage";
 
 /*
  * Space files as tabs (docs/plans/folders-tab.plan.mdx, F-32): named by the agent, never by a
@@ -15,14 +15,12 @@ import { renderApp } from "./helpers";
  */
 
 const polvera = { spaceId: SPACE.polvera };
-const KEY = `polvo.tabs.v1.${SPACE.polvera}`;
 const ZINE_MEMORY = spaceTabId("zine-editor/MEMORY.md");
 const SHARED = spaceTabId("shared/INDEX.md");
 const README = fileTabId(WORKSPACE.polBook, "README.md");
 
-const saved = () => parseTabs(localStorage.getItem(KEY)).map((t) => t.id);
-const save = (ids: string[]) =>
-  localStorage.setItem(KEY, JSON.stringify({ v: 1, tabs: ids.map((id, at) => ({ id, at })) }));
+const saved = () => savedContents(SPACE.polvera);
+const save = (ids: string[]) => saveV2(SPACE.polvera, ids);
 const strip = async () =>
   within(await screen.findByRole("tablist", { name: "Open chats" }, { timeout: 3000 }));
 const path = (r: ReturnType<typeof renderApp>["router"]) => r.state.location.pathname;

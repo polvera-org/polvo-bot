@@ -2,7 +2,7 @@ import { ConfirmDialog, useToast } from "@polvo/ui";
 import { useNavigate } from "react-router";
 
 import { errorMessage, openAgentChat, useDeleteThread } from "../../api";
-import { useOpenTabs } from "../../layout/tabs";
+import { useLayoutStore } from "../../layout/panes/store";
 
 /**
  * "Delete this chat?": deletes it for good, then goes to the agent's main chat (made if it is
@@ -28,13 +28,13 @@ export function DeleteChat({
   const navigate = useNavigate();
   const { toast } = useToast();
   const remove = useDeleteThread();
-  const tabs = useOpenTabs();
+  const tabs = useLayoutStore();
 
   const confirm = () =>
     remove.mutate(threadId, {
       onSuccess: async () => {
         onClose();
-        tabs.close(threadId);
+        tabs.closeContent(threadId);
         toast({ title: "Chat deleted", variant: "success" });
         // ignore: a main chat that cannot be opened (paused, no direct chat) sends us home instead
         const main =
