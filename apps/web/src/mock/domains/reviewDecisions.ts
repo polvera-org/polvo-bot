@@ -18,7 +18,8 @@ import { parse, route } from "../http";
 
 export const REVIEW_DECISIONS_TABLE = "reviewDecisions";
 
-type Row = ReviewDecisionRecord & { spaceId: string; at: number };
+/** The note is kept, as on the server, and not listed. */
+type Row = ReviewDecisionRecord & { spaceId: string; at: number; note: string | null };
 
 export const routes = [
   route("GET", "/review/decisions", (ctx): ReviewDecisionsList => {
@@ -31,7 +32,7 @@ export const routes = [
       .filter((r) => r.spaceId === space && r.at >= since)
       .sort((a, b) => a.at - b.at)
       .slice(-REVIEW_DECISIONS_MAX_READ);
-    return { decisions: rows.map(({ spaceId: _s, at: _a, ...dto }) => dto) };
+    return { decisions: rows.map(({ spaceId: _s, at: _a, note: _n, ...dto }) => dto) };
   }),
 
   route("POST", "/review/decisions", (ctx): ReviewDecisionsResult => {
@@ -53,6 +54,7 @@ export const routes = [
               action: d.action,
               waitedMs: d.waitedMs,
               source: "review",
+              note: d.note ?? null,
             }
           : {
               id: ctx.uuid(),
@@ -64,6 +66,7 @@ export const routes = [
               action: null,
               waitedMs: d.waitedMs,
               source: "import",
+              note: null,
             };
       const dup =
         row.source === "review"

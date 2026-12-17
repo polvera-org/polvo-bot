@@ -923,6 +923,11 @@ describe("the review queue on the real API", () => {
       (c.body as { decisions: { action: string }[] }).decisions.map((d) => d.action),
     );
     expect(actions).toEqual(["approve", "deny", "approve", "reject", "done"]);
+    // None of these buttons carries a note.
+    const notes = logged.flatMap((c) =>
+      (c.body as { decisions: { note?: string | null }[] }).decisions.map((d) => d.note ?? null),
+    );
+    expect(notes).toEqual([null, null, null, null, null]);
   });
 
   it("send back asks for a note first and posts it", async () => {
@@ -948,6 +953,12 @@ describe("the review queue on the real API", () => {
       path: `/api/review/${id(203)}/decision`,
       body: { decision: "send_back", note: "Split it in two." },
     });
+    // The decision log keeps the note as it was sent (#754).
+    await waitFor(() =>
+      expect(posts(calls).find((c) => c.path === "/api/review/decisions")?.body).toMatchObject({
+        decisions: [{ action: "send_back", note: "Split it in two." }],
+      }),
+    );
   });
 
   it("one by one: deciding an entry shows the next one still waiting", async () => {

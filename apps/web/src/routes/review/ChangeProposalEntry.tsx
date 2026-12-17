@@ -64,7 +64,7 @@ export function ChangeProposalEntry({
   fallback,
 }: {
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction) => void;
+  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
   fallback: ReactNode;
 }) {
   const query = useChangeProposal(entry.sourceId);
@@ -85,7 +85,7 @@ export function ChangeProposalEntry({
           setAsking(false);
           if (body.decision === "request_changes") setNote("");
           toast({ title: DONE[body.decision], variant: "success" });
-          onDecided?.(body.decision);
+          onDecided?.(body.decision, body.note);
         },
         onError: (err) =>
           toast({

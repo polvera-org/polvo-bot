@@ -122,7 +122,7 @@ export function QueueItem({
   onSkip,
 }: {
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction) => void;
+  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
   focused?: boolean;
   /** One by one: move on without deciding. Absent when nothing else waits. */
   onSkip?: () => void;

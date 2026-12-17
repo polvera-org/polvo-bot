@@ -42,7 +42,7 @@ export function HireProposalCard({
 }: {
   proposal: Hire;
   entry: QueueEntry;
-  onDecided?: (action: ReviewDecisionAction) => void;
+  onDecided?: (action: ReviewDecisionAction, note?: string) => void;
 }) {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -102,7 +102,7 @@ export function HireProposalCard({
               ? { action: { label: `Open ${h.name}`, onClick: () => navigate(`/agents/${id}`) } }
               : {}),
           });
-          onDecided?.(body.decision);
+          onDecided?.(body.decision, body.note);
         },
         onError: (err) => {
           if (refusalReason(err) === "stale") {

@@ -126,9 +126,9 @@ function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart
       playTone("zero");
   }, [waiting]);
 
-  const decided = (entry: QueueEntry, action: ReviewDecisionAction) => {
+  const decided = (entry: QueueEntry, action: ReviewDecisionAction, note?: string) => {
     decidedAt.current = Date.now();
-    record(entry, action);
+    record(entry, action, note);
     setPulse((p) => p + 1);
     // The last one gets the chime instead, once the queue is read again.
     if (waiting > 1) playTone("decided");
@@ -213,7 +213,7 @@ function Queue({
   onDecided,
 }: {
   entries: QueueEntry[];
-  onDecided: (entry: QueueEntry, action: ReviewDecisionAction) => void;
+  onDecided: (entry: QueueEntry, action: ReviewDecisionAction, note?: string) => void;
 }) {
   const [params, setParams] = useSearchParams();
   const focus = params.get("focus");
@@ -343,15 +343,15 @@ function Queue({
           onPick={setFocus}
           onStep={step}
           onSkip={entries.length > 1 ? skip : undefined}
-          onDecided={(action) => {
-            onDecided(current, action);
+          onDecided={(action, note) => {
+            onDecided(current, action, note);
             advance(current.id);
           }}
         />
       ) : (
         <ol className="review-list" aria-label="Waiting for your decision">
           {entries.map((e) => (
-            <QueueItem key={e.id} entry={e} onDecided={(action) => onDecided(e, action)} />
+            <QueueItem key={e.id} entry={e} onDecided={(action, note) => onDecided(e, action, note)} />
           ))}
         </ol>
       )}
@@ -373,7 +373,7 @@ function OneByOne({
   onPick: (id: string) => void;
   onStep: (by: 1 | -1) => void;
   onSkip?: () => void;
-  onDecided: (action: ReviewDecisionAction) => void;
+  onDecided: (action: ReviewDecisionAction, note?: string) => void;
 }) {
   const current = entries[at]!;
   return (
