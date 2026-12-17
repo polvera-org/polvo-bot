@@ -17,7 +17,14 @@ import {
   useTabThreads,
   type OpenChat,
 } from "../useTabThreads";
-import { contentOfPath, urlOfTab } from "./address";
+import {
+  contentOfPath,
+  placeOfPath,
+  resolveArrival,
+  tabAddressOf,
+  urlOfTab,
+  type Arrival,
+} from "./address";
 import {
   afterClose,
   closeAllTabs,
@@ -26,11 +33,23 @@ import {
   openContent,
   prune,
   reorderTabs,
-  touch,
 } from "./ops";
 import { layoutStore, useLayoutStore, type DropNotice } from "./store";
+import { ask } from "./guard";
 import { startSync } from "./sync";
-import { focusLeaf, leavesOf, whereIs, type LayoutTab, type TabLayout } from "./tree";
+import { usePaneActions, type PaneActions } from "./usePanes";
+import {
+  findLeaf,
+  focusLeaf,
+  isGroup,
+  leavesOf,
+  tabOf,
+  whereIs,
+  type LayoutTab,
+  type PaneNode,
+  type TabLayout,
+} from "./tree";
+import { autoName, emptyPaneWords, refusalWords } from "./words";
 
 /**
  * The stage's tabs and the ways to move between them and close them (docs/plans/multiplexing-
@@ -43,19 +62,40 @@ export function useActiveContent(): string | null {
   return contentOfPath(useLocation().pathname);
 }
 
+/** One pane of a tab, in reading order. */
+export interface StagePane {
+  leafId: string;
+  /** Its content id, or null for an empty pane. */
+  content: string | null;
+  /** That content as its pane header and tab say it; null for an empty pane. */
+  chat: OpenChat | null;
+}
+
 /** One tab of the strip, in strip order. */
 export interface StageTab {
   /** The tab's own id (a uuid made in the browser), not its content. */
   id: string;
   /** When it was last on stage (ms). */
   at: number;
-  /** The content of the pane the tab shows (its focus pane). */
-  content: string;
-  /** That content as its tab and the "Open chats" menu say it. */
+  /** The content of the pane the tab shows (its focus pane); null when that pane is empty. */
+  content: string | null;
+  /**
+   * That content as its tab and the "Open chats" menu say it. In a group whose focus pane is
+   * empty: the first pane with a content, else an empty pane's words.
+   */
   chat: OpenChat;
+  /** More than one pane. */
+  group: boolean;
+  /** A group's name: the one typed, else the automatic one ("Ayan + tabs.ts"). A plain tab's label. */
+  name: string;
+  /** Its panes, in reading order (one for a plain tab). */
+  panes: readonly StagePane[];
+  /** The tree of panes and the pane shown active when the tab is selected. */
+  root: PaneNode;
+  focus: string;
 }
 
-export interface Stage {
+export interface Stage extends PaneActions {
   /** Strip order. A chat known to be gone is left out; an archived one too, unless on screen. */
   tabs: readonly StageTab[];
   /** The tab on stage, from the URL. */
@@ -95,6 +135,25 @@ const closesTabOf = (state: unknown): string | null =>
     ? state.closesTab
     : null;
 
+/** An empty pane, said as a tab: what a group shows when none of its panes has a content. */
+const emptyPaneChat = (leafId: string, at: number): OpenChat => ({
+  id: leafId,
+  at,
+  thread: undefined,
+  kind: "loading",
+  file: null,
+  spaceRoot: null,
+  agentId: null,
+  seed: "",
+  face: "idle",
+  label: emptyPaneWords.label,
+  detail: null,
+  status: null,
+  unread: 0,
+  title: emptyPaneWords.label,
+  spoken: emptyPaneWords.spoken,
+});
+
 /** History entries whose tab close was done: back onto one does not close the tab again. */
 const closesDone = new Set<string>();
 
@@ -103,6 +162,30 @@ const contentOfTab = (tab: LayoutTab): string | null => focusLeaf(tab)?.c ?? nul
 
 const contentsOf = (layout: TabLayout): string[] =>
   layout.tabs.flatMap((t) => leavesOf(t.root).flatMap((l) => (l.c === null ? [] : [l.c])));
+
+/** A tab of the layout as the strip and the stage show it. */
+function stageTabOf(tab: LayoutTab, describe: (content: string, at: number) => OpenChat): StageTab {
+  const group = isGroup(tab);
+  const panes: StagePane[] = leavesOf(tab.root).map((l) => ({
+    leafId: l.id,
+    content: l.c,
+    chat: l.c === null ? null : describe(l.c, tab.at),
+  }));
+  const shown = panes.find((p) => p.leafId === tab.focus)?.chat ?? panes.find((p) => p.chat)?.chat;
+  const chat = shown ?? emptyPaneChat(tab.focus, tab.at);
+  const labels = panes.flatMap((p) => (p.chat ? [p.chat.label] : []));
+  return {
+    id: tab.id,
+    at: tab.at,
+    content: contentOfTab(tab),
+    chat,
+    group,
+    name: group ? (tab.name ?? autoName(labels)) : chat.label,
+    panes,
+    root: tab.root,
+    focus: tab.focus,
+  };
+}
 
 export function useStage(): Stage {
   const store = useLayoutStore();
@@ -117,24 +200,28 @@ export function useStage(): Stage {
   const paused = new Set(
     (useAgentStatus().data ?? []).filter((s) => s.paused).map((s) => s.agentId),
   );
+  const describe = (content: string, at: number): OpenChat => {
+    if (isFileTabId(content)) return describeFileTab(content, workspaces, at);
+    if (isSpaceTabId(content)) return describeSpaceTab(content, spaceRoots, at);
+    const thread = threads.get(content);
+    const agent = agents?.find((a) => a.id === thread?.agentId);
+    const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
+    return describeTab(content, thread, agent, isPaused, at);
+  };
   const tabs: StageTab[] = [];
   for (const tab of store.layout.tabs) {
     const content = contentOfTab(tab);
-    if (content === null || gone.has(content)) continue;
-    if (threads.get(content)?.archived === true && content !== active) continue;
-    let chat: OpenChat;
-    if (isFileTabId(content)) chat = describeFileTab(content, workspaces, tab.at);
-    else if (isSpaceTabId(content)) chat = describeSpaceTab(content, spaceRoots, tab.at);
-    else {
-      const thread = threads.get(content);
-      const agent = agents?.find((a) => a.id === thread?.agentId);
-      const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
-      chat = describeTab(content, thread, agent, isPaused, tab.at);
+    // A plain tab of a chat known to be gone is left out, an archived one unless on screen. A
+    // group always shows; a gone pane in it closes by `prune`.
+    if (!isGroup(tab)) {
+      if (content === null || gone.has(content)) continue;
+      if (threads.get(content)?.archived === true && content !== active) continue;
     }
-    tabs.push({ id: tab.id, at: tab.at, content, chat });
+    tabs.push(stageTabOf(tab, describe));
   }
-  const place = active === null ? null : whereIs(store.layout, active);
-  const activeTab = tabs.find((t) => t.id === place?.tab.id) ?? null;
+  // The address names the active pane: its content, or `/tabs/<id>` for an empty one.
+  const place = placeOfPath(store.layout, pathname);
+  const activeTab = tabs.find((t) => t.id === place?.tabId) ?? null;
 
   const focusNewChat = () =>
     // The bar's "+" (`data-shell-new-chat`), once the menu that asked has handed focus back.
@@ -163,24 +250,30 @@ export function useStage(): Stage {
     const state: ClosesTab = { closesTab: tabId };
     if (nextTab) void navigate(urlOfTab(nextTab), { replace: true, state });
     else {
-      const home = parseFileTabId(activeTab.content) || isSpaceTabId(activeTab.content);
+      const home = active !== null && (parseFileTabId(active) !== null || isSpaceTabId(active));
       void navigate(home ? "/folders" : "/", { replace: true, state });
       focusNewChat();
     }
   };
 
+  const activeLeafId = activeTab ? (place?.leafId ?? null) : null;
+  const panes = usePaneActions(activeTab?.id ?? null, activeLeafId, close);
+
   return {
+    ...panes,
     tabs,
     activeTab,
-    activeLeafId: activeTab ? (place?.leaf.id ?? null) : null,
+    activeLeafId,
     selectTab,
     closeTab: close,
     closeOthers: (tabId) => store.change((l) => closeOtherTabs(l, tabId)),
-    closeAll: () => {
-      store.change(closeAllTabs);
-      if (active) void navigate("/", { replace: true });
-      focusNewChat();
-    },
+    closeAll: () =>
+      // The panes on stage go too: their unsaved text is asked about first, once.
+      ask(activeTab?.panes.map((p) => p.leafId) ?? [], activeLeafId, () => {
+        store.change(closeAllTabs);
+        if (activeTab) void navigate("/", { replace: true });
+        focusNewChat();
+      }),
     reorder: (tabIds) => store.change((l) => reorderTabs(l, tabIds)),
   };
 }
@@ -310,13 +403,18 @@ function useSyncLayout(spaceId: string | null, active: { current: string | null 
 export function useKeepStage(): void {
   const { spaceId, layout, remoteRev, change } = useLayoutStore();
   const location = useLocation();
+  const { pathname } = location;
+  const navigate = useNavigate();
+  const { toast } = useToast();
   const closing = closesTabOf(location.state);
-  const active = contentOfPath(location.pathname);
+  const active = contentOfPath(pathname);
   const activeRef = useRef(active);
   useLayoutEffect(() => {
     activeRef.current = active;
   });
   useSyncLayout(spaceId, activeRef);
+  // An empty pane's address, `/tabs/<id>`: the tab it names, as a string the effect can key on.
+  const tabAddress = tabAddressOf(pathname)?.tabId ?? null;
   const contents = contentsOf(layout);
   const { threads, gone } = useTabThreads(contents);
   const workspaces = useWorkspaces().data;
@@ -335,6 +433,11 @@ export function useKeepStage(): void {
   const goneSeen = useRef(new Set<string>());
   /** The arrival last counted, so a change from elsewhere only adds a missing tab back. */
   const arrived = useRef<string | null>(null);
+  /**
+   * The tab on stage before this navigation (not the one used most recently): a content arriving
+   * fills its active pane when that is empty, so an empty pane left in another tab is never filled.
+   */
+  const onStage = useRef<string | null>(null);
 
   // A close's move committed: its tab goes now, once per history entry.
   useLayoutEffect(() => {
@@ -347,41 +450,73 @@ export function useKeepStage(): void {
   // stage changes the layout one render before the URL moves, and an effect on the layout would
   // put the tab straight back.
   useLayoutEffect(() => {
-    if (!spaceId || !active || !canOpen) {
+    if (!spaceId || (!active && !tabAddress)) {
+      arrived.current = null;
+      onStage.current = null;
+      return;
+    }
+    if (!canOpen) {
       arrived.current = null;
       return;
     }
-    const key = `${spaceId}/${active}`;
-    if (goneSeen.current.has(key)) return;
-    if (arrived.current !== key) {
-      // A new arrival puts its tab on stage and refreshes its `at`.
-      change((l) => {
-        const at = Date.now();
-        const found = whereIs(l, active);
-        return found
-          ? touch(l, found.tab.id, found.leaf.id, at)
-          : openContent(l, active, "tab", at).layout;
-      });
-    } else {
+    const key = `${spaceId}/${active ?? pathname}`;
+    if (active && goneSeen.current.has(key)) return;
+    if (arrived.current === key) {
       // A change from elsewhere only adds the tab back when it is missing (a write here would be
-      // echoed by the other window, or pushed against the device that wrote it).
-      change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
+      // echoed by the other window, or pushed against the device that wrote it). An empty pane's
+      // address whose tab or pane went elsewhere follows it, without a write.
+      if (active) {
+        change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
+      } else {
+        const now = resolveArrival(layoutStore.read(spaceId).layout, pathname, onStage.current, 0);
+        if (now.kind === "replace") void navigate(now.to, { replace: true });
+      }
+      return;
     }
     arrived.current = key;
-  }, [spaceId, active, canOpen, remoteRev, change]);
+    // A new arrival (multiplexing blueprint 2.5): its tab on stage with its pane active, filling
+    // the empty active pane of the tab on stage before it, or a new tab.
+    let arrival = null as Arrival | null;
+    change((l) => {
+      arrival = resolveArrival(l, pathname, onStage.current, Date.now());
+      return arrival.kind === "stage" ? arrival.layout : l;
+    });
+    if (!arrival) return;
+    if (arrival.kind === "stage") onStage.current = arrival.place.tabId;
+    else if (arrival.kind === "replace") void navigate(arrival.to, { replace: true });
+    else if (arrival.kind === "refused") {
+      toast({ id: "panes-refused", title: refusalWords(arrival.refused), variant: "info" });
+    }
+  }, [spaceId, active, tabAddress, pathname, canOpen, remoteRev, change, navigate, toast]);
 
   const goneKey = [...gone].join(" ");
+  // On screen: every pane of the tab on stage, a pane hidden by zoom too (it is mounted, and the
+  // zoom ends at a click), never only the focused one. An archived chat on screen keeps its pane.
+  const stagePlace = placeOfPath(layout, pathname);
+  const stageTab = stagePlace ? tabOf(layout, stagePlace.tabId) : null;
+  const onScreen = new Set(
+    stageTab ? leavesOf(stageTab.root).flatMap((l) => (l.c ? [l.c] : [])) : [],
+  );
+  if (active) onScreen.add(active);
   const dropKey = contents
     .filter((c) => {
       const file = parseFileTabId(c);
       if (file) return listed !== null && !listed.has(file.workspaceId);
       const root = rootOf(c);
       if (root !== null) return rootHandles !== null && !rootHandles.has(root);
-      return gone.has(c) || (c !== active && threads.get(c)?.archived === true);
+      return gone.has(c) || (!onScreen.has(c) && threads.get(c)?.archived === true);
     })
     .join(" ");
   useEffect(() => {
     for (const id of goneKey.split(" ")) if (id) goneSeen.current.add(`${spaceId}/${id}`);
-    if (dropKey) change((l) => prune(l, dropKey.split(" ")));
-  }, [spaceId, goneKey, dropKey, change]);
+    if (!dropKey || !spaceId) return;
+    const before = layoutStore.read(spaceId).layout;
+    const place = placeOfPath(before, pathname);
+    change((l) => prune(l, dropKey.split(" ")));
+    // The pane the address names went (a deleted chat in a group): the address follows the tab's
+    // new focus pane, replaced, so a reload never lands on the dead chat.
+    const after = layoutStore.read(spaceId).layout;
+    const tab = place ? tabOf(after, place.tabId) : null;
+    if (tab && !findLeaf(tab.root, place!.leafId)) void navigate(urlOfTab(tab), { replace: true });
+  }, [spaceId, goneKey, dropKey, change, pathname, navigate]);
 }

@@ -32,7 +32,10 @@ describe("the stage reads the address", () => {
     router.navigate(-2).catch(() => undefined);
     expect(await screen.findByPlaceholderText("Message Zine Editor")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(ZINE_CHAT);
-  });
+    // Four screens mounted cold in one test (the chat, the code viewer's lazy highlighter, the
+    // Markdown of a space file, the chat again): 1.5 to 2 s alone here, both on step 9 and with the
+    // pane host (measured, no step that grew), up to 5 s on a loaded box.
+  }, 15_000);
 
   it("a folder address that names no file says so", async () => {
     renderApp(`/folders/${BOOK}/bad%E0name`, polvera);

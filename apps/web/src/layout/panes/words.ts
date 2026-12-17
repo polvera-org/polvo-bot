@@ -12,7 +12,7 @@ import type { PaneDir } from "./tree";
 export function refusalWords(refused: Refusal, dir: PaneDir = "row"): string {
   switch (refused) {
     case "cap":
-      return `${MAX_PANES} panes is the limit for one group. Close one first, or zoom the one you need (Alt+F).`;
+      return `${MAX_PANES} panes is the limit for one group. Close one first, or zoom the one you need.`;
     case "no-room":
       return `No room to split this pane ${dir === "row" ? "sideways" : "downwards"} and keep both readable. Try the other direction or another pane.`;
     case "group-in-group":
@@ -45,3 +45,6 @@ export function autoName(labels: readonly string[]): string {
   if (labels.length <= 2) return labels.join(" + ");
   return `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`;
 }
+
+/** An empty pane, as its pane header and the strip say it (the mockup's "New pane"). */
+export const emptyPaneWords = { label: "New pane", spoken: "An empty pane" } as const;

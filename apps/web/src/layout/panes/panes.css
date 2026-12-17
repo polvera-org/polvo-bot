@@ -1,0 +1,162 @@
+/* The stage's panes (docs/plans/multiplexing-blueprint.md, 2.6; the mockup's `.pane`). Tokens only.
+   Every box from the stage down to a pane's screen is a flex column that fills its place, so a
+   screen's `height: 100%` reads the pane's height, as it read the stage's before. */
+
+.panes,
+.pane-slot,
+.pane-host,
+.pane,
+.pane__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panes {
+  height: 100%;
+}
+.panes--group {
+  position: relative;
+}
+
+/* a pane of a group: the box its container queries read (a compact composer under 420 px wide).
+   Only in a group: size containment would make a plain tab's pane a containing block, and a plain
+   tab must lay out as it always did. */
+.pane--group {
+  position: relative;
+  container-type: inline-size;
+  background-color: var(--polvo-bg);
+}
+
+/* ---- a pane's header, in a group: 34 px, the band's sunken tone; the active pane's is paper with
+   ink words and a 2 px ink rule on top (the mockup's `.pane__head`) ---- */
+.pane__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  height: 34px;
+  padding: 0 var(--polvo-space-1) 0 var(--polvo-space-3);
+  overflow: hidden;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+  user-select: none;
+}
+.pane--active > .pane__head {
+  color: var(--polvo-text);
+  background-color: var(--polvo-bg);
+  box-shadow: inset 0 2px 0 var(--polvo-text);
+}
+.pane__media {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.pane__title {
+  min-width: 3ch;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pane__detail {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pane__gap {
+  flex: 1 1 0;
+}
+.pane__tools {
+  display: flex;
+  flex: none;
+  visibility: hidden;
+}
+.pane--active .pane__tools,
+.pane__head:hover .pane__tools,
+.pane__head:focus-within .pane__tools {
+  visibility: visible;
+}
+.pane__head .polvo-icon-button {
+  color: inherit;
+}
+
+/* over a zoomed pane, under its header's right end: which pane it is, and the way back */
+.pane-zoomed {
+  position: absolute;
+  top: calc(34px + var(--polvo-space-2));
+  right: var(--polvo-space-3);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: 3px 4px 3px var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  background-color: var(--polvo-surface);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-md);
+}
+
+/* A narrow pane (380 to 419 px): the composer is one line, "+", the words, then the controls (the
+   mockup's rule; container queries, no JavaScript), the words never under 12 characters wide.
+   Narrower than that, one line would leave the words a sliver: the composer keeps its two rows
+   (the words the whole width, "+" and the controls under them). Only a group's pane is a
+   container. */
+@container (min-width: 380px) and (max-width: 419px) {
+  .pane--group .composer__field {
+    grid-template-areas:
+      "slash slash slash"
+      "pictures pictures pictures"
+      "plus box actions";
+  }
+  .pane--group .composer__box-wrap {
+    min-width: 12ch;
+  }
+}
+
+/* the empty pane: Home's team, smaller; its faces are buttons (Home's are links) */
+.pane-empty {
+  gap: var(--polvo-space-4);
+  padding: var(--polvo-space-5) var(--polvo-space-3);
+}
+.pane-empty__title {
+  font-size: var(--polvo-text-xl);
+}
+.pane-empty__agent {
+  font: inherit;
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+/* A pane under 330 px (a narrow group pane): the conversation keeps narrower margins, its cards
+   stack their facts (label over value) and take less padding, and their buttons may wrap their
+   words, so nothing runs past a card's edge. Only a group's pane is a container: a plain tab is
+   untouched. */
+@container (max-width: 329px) {
+  .pane--group .chat {
+    padding-inline: var(--polvo-space-2);
+  }
+  .pane--group .turn {
+    padding-right: 0;
+  }
+  .pane--group .chat-card--consent {
+    padding: var(--polvo-space-2);
+  }
+  .pane--group .chat-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .pane--group .chat-card__actions > .polvo-button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+}

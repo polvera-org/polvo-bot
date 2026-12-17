@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { MenuButton } from "../layout/MenuButton";
 import { useNavDrawer } from "../layout/navDrawerContext";
+import { BarContext } from "../layout/barSlot";
 import { usePane } from "../layout/panes/paneContext";
 import { isRoot, placeOf } from "../layout/places";
 import { useSidebarRoot } from "../layout/sidebarRoot";
@@ -76,9 +77,20 @@ function useScreenNames(title: ReactNode, documentTitle: string | undefined, spe
  * In a pane, only the active one names the browser tab and the live call's screen (`speaks`); the
  * bar is the pane host's header once the tab holds more than one pane.
  */
-function usePaneChrome(bar: boolean | undefined): { speaks: boolean; bar: boolean | undefined } {
+function usePaneChrome(bar: boolean | undefined): {
+  speaks: boolean;
+  bar: boolean | undefined;
+  /** In a group: the bar's controls go to the top bar instead (while the pane is active). */
+  lifted: boolean;
+} {
   const pane = usePane();
-  return { speaks: pane === null || pane.active, bar: pane?.grouped ? false : bar };
+  const grouped = pane?.grouped === true;
+  // A screen that draws no bar of its own here (a chat on a wide screen) has nothing to lift.
+  return {
+    speaks: pane === null || pane.active,
+    bar: grouped ? false : bar,
+    lifted: grouped && bar !== false,
+  };
 }
 
 /**
@@ -94,6 +106,35 @@ function barStart(menu: ReactNode, back: ReactNode, extra: ReactNode): ReactNode
       {extra}
     </>
   );
+}
+
+/** The bar's controls: the screen's own, then its primary action as a button (wide screens). */
+function barActionsOf(
+  actions: ReactNode,
+  primaryAction: PrimaryAction | undefined,
+  phone: boolean,
+  runPrimary: (() => void) | undefined,
+): ReactNode {
+  return actions != null || (primaryAction && !phone) ? (
+    <>
+      {actions}
+      {primaryAction && !phone ? (
+        <Button
+          variant="primary"
+          size="sm"
+          className="page-primary"
+          // The label may be cut short with an ellipsis (page-scaffold.css): the full text
+          // shows on hover.
+          title={primaryAction.label}
+          leadingIcon={primaryAction.icon ?? <Icon icon={PlusIcon} />}
+          disabled={primaryAction.disabled}
+          onClick={runPrimary}
+        >
+          <span className="page-primary__label">{primaryAction.label}</span>
+        </Button>
+      ) : null}
+    </>
+  ) : null;
 }
 
 /**
@@ -141,6 +182,8 @@ export function PageScaffold({
   // (`page-settings` in page-scaffold.css) while its lists and grids use the room.
   const settingsColumn = width === undefined && placeOf(pathname) === "settings";
 
+  const barActions = barActionsOf(actions, primaryAction, phone, runPrimary);
+
   return (
     <Screen
       {...screen}
@@ -155,28 +198,7 @@ export function PageScaffold({
         showBack ? <BackButton onClick={goBack} /> : null,
         leading,
       )}
-      actions={
-        actions != null || (primaryAction && !phone) ? (
-          <>
-            {actions}
-            {primaryAction && !phone ? (
-              <Button
-                variant="primary"
-                size="sm"
-                className="page-primary"
-                // The label may be cut short with an ellipsis (page-scaffold.css): the full text
-                // shows on hover.
-                title={primaryAction.label}
-                leadingIcon={primaryAction.icon ?? <Icon icon={PlusIcon} />}
-                disabled={primaryAction.disabled}
-                onClick={runPrimary}
-              >
-                <span className="page-primary__label">{primaryAction.label}</span>
-              </Button>
-            ) : null}
-          </>
-        ) : null
-      }
+      actions={pane.lifted ? null : barActions}
       fab={
         primaryAction && phone ? (
           <Fab
@@ -188,6 +210,9 @@ export function PageScaffold({
         ) : null
       }
     >
+      {/* In a group the pane header stands for the bar: the screen's own controls go to the top
+          bar's end while its pane is the active one (multiplexing blueprint Q16 a). */}
+      {pane.lifted && barActions ? <BarContext>{barActions}</BarContext> : null}
       {children}
     </Screen>
   );

@@ -63,7 +63,7 @@ import {
 import { isPausedRefusal, useAgentSkills, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
-import { usePaneShown } from "../../layout/panes/paneContext";
+import { usePaneActive, usePaneShown } from "../../layout/panes/paneContext";
 import { CallButton } from "../call/CallButton";
 import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
@@ -389,6 +389,8 @@ function ThreadFrame({
   // window waits until they come back to the end. A pane hidden by zoom is not looked at.
   const unread = thread?.unreadCount ?? 0;
   const shown = usePaneShown();
+  // Only the active pane takes the keyboard when it opens: a pane beside it never steals it.
+  const paneActive = usePaneActive();
   const inFront = usePageVisible() && shown;
   const endSeen = thread !== undefined && inFront && !scroll.away;
   const lastRowId = ids.at(-1) ?? "";
@@ -1002,7 +1004,7 @@ function ThreadFrame({
                   its pull requests stands here: the status line under the box says it. */}
               {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
-                autoFocus
+                autoFocus={paneActive}
                 threadId={threadId}
                 agentName={look.name}
                 running={running}

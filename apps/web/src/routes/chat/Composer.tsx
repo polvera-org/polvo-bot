@@ -238,6 +238,9 @@ export function Composer({
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
   const skillsHeadingId = useId();
+  // One toast per composer: two chats side by side each say their own (a pane's error never
+  // replaces the other's).
+  const voiceToast = `voice-input:${useId()}`;
   const { toast } = useToast();
   /** When the last message was sent (see STOP_GUARD_MS). */
   const sentAt = useRef(Number.NEGATIVE_INFINITY);
@@ -305,7 +308,7 @@ export function Composer({
 
   const unavailable = (reason: DictationUnavailable) =>
     toast({
-      id: "voice-input",
+      id: voiceToast,
       ...VOICE_UNAVAILABLE[reason],
       action: { label: "Open settings", onClick: voice.openSettings },
     });
@@ -347,7 +350,7 @@ export function Composer({
       if (!stillIn(from)) return;
       setMic("idle");
       const message = err instanceof MicError ? err.message : MIC_PROBLEMS.failed;
-      toast({ id: "voice-input", title: message, variant: "danger" });
+      toast({ id: voiceToast, title: message, variant: "danger" });
     }
   };
 
@@ -362,7 +365,7 @@ export function Composer({
       const audio = await r.stop();
       const words = audio.size > 0 ? (await voice.transcribe(audio)).trim() : "";
       if (!stillIn(from)) return;
-      if (words === "") toast({ id: "voice-input", title: NOTHING_HEARD });
+      if (words === "") toast({ id: voiceToast, title: NOTHING_HEARD });
       else insert(words);
     } catch (err) {
       if (!stillIn(from)) return;
@@ -370,7 +373,7 @@ export function Composer({
       if (reason) unavailable(reason);
       else
         toast({
-          id: "voice-input",
+          id: voiceToast,
           title: errorMessage(err, "The recording could not be written out. Try again."),
           variant: "danger",
         });
@@ -391,7 +394,7 @@ export function Composer({
 
   const pressMic = () => {
     if (mic === "idle" && voice.busy) {
-      toast({ id: "voice-input", title: voice.busy });
+      toast({ id: voiceToast, title: voice.busy });
       return;
     }
     if (mic === "idle") void startMic();

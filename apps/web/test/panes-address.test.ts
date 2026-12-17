@@ -264,7 +264,7 @@ describe("resolveArrival", () => {
 describe("words", () => {
   it("has the mockup's sentences for each refusal", () => {
     expect(refusalWords("cap")).toBe(
-      "8 panes is the limit for one group. Close one first, or zoom the one you need (Alt+F).",
+      "8 panes is the limit for one group. Close one first, or zoom the one you need.",
     );
     expect(refusalWords("no-room", "row")).toBe(
       "No room to split this pane sideways and keep both readable. Try the other direction or another pane.",
