@@ -312,6 +312,8 @@ describe("egress proxy, trusted hosts", () => {
     { host: "mixed.test", port: 22 },
     { host: "loopy.test", port: 22 },
     { host: "fd7a:115c:a1e0::1", port: 22 },
+    // A tailnet machine by its CGNAT address: tailnet names may not resolve where the proxy runs.
+    { host: "100.101.102.103", port: 22 },
   ];
 
   const start = async () => {
@@ -344,7 +346,12 @@ describe("egress proxy, trusted hosts", () => {
     const addr = await start();
     for (const network of ["off", "on"] as const) {
       const t = grant(network);
-      for (const target of ["10.0.0.5:22", "listed.test:22", "[fd7a:115c:a1e0::1]:22"]) {
+      for (const target of [
+        "10.0.0.5:22",
+        "listed.test:22",
+        "[fd7a:115c:a1e0::1]:22",
+        "100.101.102.103:22",
+      ]) {
         const res = await connectThrough(addr, target, basic(t));
         expect(res.status, `${network} ${target}`).toBe(200);
         expect(await roundTrip(res.socket, "ssh-2.0")).toBe("ssh-2.0");
@@ -355,9 +362,11 @@ describe("egress proxy, trusted hosts", () => {
       "10.0.0.5:22",
       "10.0.0.5:22",
       "fd7a:115c:a1e0::1:22",
+      "100.101.102.103:22",
       "10.0.0.5:22",
       "10.0.0.5:22",
       "fd7a:115c:a1e0::1:22",
+      "100.101.102.103:22",
     ]);
     expect(decisions.filter((d) => d.allowed)).toContainEqual({
       runId: "r",
@@ -403,6 +412,13 @@ describe("egress proxy, trusted hosts", () => {
       "X-Polvo-Egress: port",
     );
     expect((await connectThrough(addr, "10.0.0.6:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: private_address",
+    );
+    // Another tailnet machine, not listed: refused as today, on 22 and on 443.
+    expect((await connectThrough(addr, "100.101.102.104:22", basic(t))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    expect((await connectThrough(addr, "100.101.102.104:443", basic(t))).head).toContain(
       "X-Polvo-Egress: private_address",
     );
     // A name not listed does not ride on its listed address.
