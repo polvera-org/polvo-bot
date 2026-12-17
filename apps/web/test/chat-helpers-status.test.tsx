@@ -2,6 +2,8 @@ import type { ChildDto } from "@polvo/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@polvo/ui";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -166,5 +168,39 @@ describe("the helpers affordance in the status line", () => {
     await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
     expect(screen.queryByRole("dialog", { name: "Changes" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Thinks with, works in" })).toBeNull();
+  });
+});
+
+describe("the helpers affordance's look", () => {
+  const css = readFileSync(join(import.meta.dirname, "../src/routes/chat/children.css"), "utf8");
+  const block = css
+    .slice(css.indexOf("/* ---- a lead's helpers"), css.indexOf(".child-row {"))
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+
+  it("uses the theme's tokens only, so it is right in light and in dark", () => {
+    expect(block).toContain(".status-line__helpers");
+    expect(block).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
+    const colours = [...block.matchAll(/--_fg:\s*([^;]+);/g)].map((m) => m[1]);
+    expect(new Set(colours)).toEqual(new Set(["var(--polvo-text)"]));
+    expect(block).not.toMatch(/danger|flame|lime|warning/);
+  });
+
+  it("keeps only the icon and the number on a phone and in a narrow pane", () => {
+    const hides = (rule: string) =>
+      new RegExp(
+        `${rule} \\{\\s*\\.status-line__helpers-word,\\s*\\.status-line__helpers-state,\\s*` +
+          `\\.status-line__helpers > \\.polvo-button__icon:last-child \\{\\s*display: none;`,
+      );
+    expect(block).toMatch(hides("@media \\(max-width: 767px\\)"));
+    expect(block).toMatch(hides("@container \\(max-width: 419px\\)"));
+    // The number is never hidden; the trigger never wraps or scrolls sideways.
+    expect(block).not.toMatch(/\.status-line__helpers-number[^{]*\{[^}]*display: none/);
+    expect(block).toMatch(/\.status-line__helpers \{\s*flex: none;\s*white-space: nowrap;/);
+    expect(block).not.toMatch(/overflow-x/);
+  });
+
+  it("fits the desktop popover to a row and the screen", () => {
+    expect(block).toMatch(/\.helpers-panel\.polvo-popover \{[^}]*width: 30rem/);
+    expect(block).toMatch(/\.helpers-panel\.polvo-sheet__panel \{\s*min-width: 0;/);
   });
 });
