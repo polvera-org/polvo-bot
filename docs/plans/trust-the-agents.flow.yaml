@@ -1,6 +1,7 @@
 # Execution flow for polvo-bot v0.5.6 "Trust the agents" (epic #762).
 # RULE: parallelism is the ABSENCE of a dependency edge.
 # Each step is sized for one builder (S / M / L) with disjoint file ownership across parallel waves.
+# All owner decisions are settled (2026-12-17); Wave 1 (t1-t5) is completely unblocked.
 
 slug: trust-the-agents
 name: "v0.5.6 Trust the agents"
@@ -8,9 +9,10 @@ epic: 762
 base_branch: v0.5.5
 summary: >-
   Remove interactive approval gates and opt-in switches so every work run operates prompt-free on
-  the agent's computer; delegate merge and branch policy to repository host rulesets; add a
+  the agent's computer; delegate merge and branch policy to repository host rulesets while moving
+  the secret-filename push check into the host broker's receive-pack (#569); retire Cursor; add a
   non-blocking multiple-choice Decision tool logged to agent scorecards; and add generic Machines
-  assigned per agent with host-side SSH keys routed through configured egress hosts (#761).
+  assigned per agent with host-side SSH keys routed through POLVO_EGRESS_TRUSTED_HOSTS (#761, PR #765).
 phases: [plan, implement, verify, document]
 
 steps:
@@ -25,7 +27,7 @@ steps:
       - docs/plans/trust-the-agents.flow.yaml
     status: done
 
-  # --- Wave 1: independent foundations (all 5 can run in parallel) ---
+  # --- Wave 1: independent foundations (all 5 unblocked and runnable in parallel) ---
 
   - id: t1
     phase: implement
@@ -84,10 +86,10 @@ steps:
       - deploy/agent/hooks/pre-push
       - packages/plugins/github/src/tools.ts
     done_when:
-      - push-policy.ts, /broker/push-check, protectProduction checks, tag/branch/merge/workflow refusals and ChildGrant locks are removed
-      - gh pr merge, merge API/GraphQL, releases and CI reruns pass through host gh; token, host file paths, extensions, secrets and ADMIN ruleset-edit perimeter stay refused
+      - push-policy.ts, /broker/push-check, protectProduction checks, tag/branch/merge/workflow refusals and ChildGrant locks are deleted
+      - gh pr merge, merge API/GraphQL, releases and CI reruns pass through host gh; token, host file paths, extensions, SECRETS and ADMIN ruleset-edit perimeter stay refused
       - Redundant github_list_prs, github_comment, github_label tools and COMPUTER_HIDDEN_TOOLS are deleted
-      - pre-push retains only accidental secret-file refusal (or per owner decision Q3); engine and plugin tests pass
+      - Branch/tag/workflow/child rules are removed from pre-push (t3b moves the remaining secret-filename check to receive-pack and deletes pre-push); engine and plugin tests pass
     status: todo
 
   - id: t4
@@ -109,7 +111,7 @@ steps:
     done_when:
       - Plugin Approvals setting, POLVO_PERMISSION_TOOL, Claude --permission-prompt-tool and ACP RunPermissions.ask fallback are deleted
       - All remaining harnesses (Claude, Codex, Antigravity, pi, crabagent) run prompt-free on work runs while keeping untrusted/read-only/runDir hard guards
-      - Cursor plugin is retired per owner decision Q1 and existing Cursor agents report clear blocked readiness
+      - packages/plugins/cursor/ is deleted and unregistered; existing Cursor agents remain readable and report blocked readiness prompting the owner to pick another harness
       - Harness plugin and ACP unit tests pass
     status: todo
 
@@ -131,10 +133,28 @@ steps:
       - Orchestration and session-action tests pass
     status: todo
 
-  # --- Wave 2: core services and engine unification (t6 and t7 run in parallel; t8 runs once t2..t5 land) ---
+  # --- Wave 2: core services, receive-pack guard and engine unification (t3b, t6, t7, t8 parallel where deps allow) ---
   # Shared-file note: t6 and t7 both append 2 lines of route/extension registration in apps/api/src/compose.ts
-  # and apps/api/src/app.ts; t6 adds decisions.queueSource and t8 removes approvalSource in review.routes.ts.
+  # and apps/api/src/app.ts; t6 adds decisions.queueSource and t8 removes approvalSource in review.routes.ts;
+  # t3b adds the receive-pack check call in packages/engine/src/computer/broker.ts after t3 lands.
   # Merge order across those wiring lines is trivial and conflict-isolated.
+
+  - id: t3b
+    phase: implement
+    agent: ayan
+    size: M
+    title: "T3b Host broker receive-pack secret-filename check (#569) and delete pre-push hook"
+    depends_on: [t3]
+    files:
+      - packages/engine/src/computer/receive-pack-check.ts
+      - packages/engine/src/computer/broker.ts
+      - deploy/agent/hooks/pre-push
+      - deploy/workspace/Dockerfile
+    done_when:
+      - Host broker inspects git-receive-pack packfile safely in a throwaway bare dir (no hooks/filters, bounded size and timeout, fail-closed on unreadable pack) and refuses added secret-looking files (.env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, id_ecdsa*, id_dsa*, .netrc, _netrc) even with --no-verify
+      - deploy/agent/hooks/pre-push and its container/git hook installation are deleted
+      - Unit tests cover added vs deleted secret files, nested paths, delta packs, malformed packs and size/timeout caps; closes #569
+    status: todo
 
   - id: t6
     phase: implement
@@ -161,7 +181,7 @@ steps:
     phase: implement
     agent: ayan
     size: L
-    title: "T7 Machines host SSH executor over egress proxy, MCP host tools and API routes"
+    title: "T7 Machines host SSH executor over POLVO_EGRESS_TRUSTED_HOSTS, MCP host tools and API routes"
     depends_on: [t2]
     files:
       - apps/api/src/machines/
@@ -171,17 +191,18 @@ steps:
       - apps/api/src/compose.ts
       - packages/engine/src/runs/instructions.ts
     done_when:
-      - Host SSH executor decrypts ssh_key inside withSecret into 0700 temp dir, connects via ProxyCommand through 127.0.0.1:4422 egress proxy (enforcing #761 and logging to run_egress), and cleans up in finally
+      - Host SSH executor decrypts ssh_key inside withSecret into 0700 temp dir, connects via ProxyCommand through 127.0.0.1:4422 egress proxy (enforcing exact POLVO_EGRESS_TRUSTED_HOSTS host:port, IP literal for private/tailnet hosts, and logging to run_egress), and cleans up in finally
+      - GET /api/machines computes trustedHostMatch and egressNote against POLVO_EGRESS_TRUSTED_HOSTS; POST /api/machines/:id/test, machine_exec and machine_copy refuse unlisted entries with actionable guidance (including IP-literal guidance when a DNS name resolves privately)
       - list_machines, machine_exec (via Holds) and machine_copy (symlink-confined, <=50 MB) are offered only on originTrusted work runs with assigned machines
       - CRUD, host Ed25519 keygen and test/host-key-fetch routes enforce requireSpaceOwner and audit writes
-      - runContext appends machinesBlock for assigned machines; unit and contract tests prove no secret leakage and loopback/unlisted refusal
+      - runContext appends machinesBlock for assigned machines; unit and contract tests prove no secret leakage and loopback/unlisted/private-DNS refusal
     status: todo
 
   - id: t8
     phase: implement
     agent: ayan
     size: L
-    title: "T8 One run kind (decideRunCapabilities), persist origin_trusted and delete approvals/switches"
+    title: "T8 One run kind (decideRunCapabilities), persist origin_trusted and delete approvals/switches/workspaces.network"
     depends_on: [t2, t3, t4, t5]
     files:
       - packages/engine/src/runs/capabilities.ts
@@ -207,8 +228,8 @@ steps:
       - packages/shared/src/workspaces.ts
     done_when:
       - decideRunCapabilities replaces decideRunAutonomy and decideComputer; failed container isolation self-test refuses runs
-      - runs.origin_trusted is persisted and inherited across engine restarts (#537); unlisted channel senders and external-trigger routines get no broker/machines/proxied keys
-      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirmation step, POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked and protectProduction are deleted (retired env vars log deprecation warning without crashing boot)
+      - runs.origin_trusted is persisted and inherited across engine restarts (#537); unlisted channel senders and external-trigger routines get no broker, no POLVO_EGRESS_TRUSTED_HOSTS, no machines and no proxied keys
+      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirmation step, POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked, workspaces.network and protectProduction are deleted (retired env vars log deprecation warning without crashing boot)
       - Engine and API contract tests pass
     status: todo
 
@@ -246,7 +267,8 @@ steps:
       - apps/web/src/routes/settings/index.tsx
       - apps/web/src/routes/agents/editor/
     done_when:
-      - Owner can add/edit/delete machines, generate host Ed25519 key (showing public key only), test connection and pin host key, and see egress reachability status
+      - Owner can add/edit/delete machines (with quick-pick from GET /api/space/trusted-hosts), generate host Ed25519 key (showing public key only), and test connection and pin host key
+      - Unlisted machines show a "Not in trusted hosts" pill and inline copyable POLVO_EGRESS_TRUSTED_HOSTS instruction (noting IP literals for LAN/Tailscale hosts)
       - Agent editor assigns/unassigns machines per agent
       - Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
     status: todo
@@ -265,8 +287,8 @@ steps:
       - apps/web/src/api/chat.ts
       - apps/web/src/mock/domains/
     done_when:
-      - ApprovalCard, Work without asking, openPrsUnasked, protectProduction, merge-limit sliders and plugin Approvals controls are deleted
-      - Settings > Security reflects unified isolation and #761 extra hosts cleanly
+      - ApprovalCard, Work without asking, openPrsUnasked, workspaces.network, protectProduction, merge-limit sliders and plugin Approvals controls are deleted
+      - Settings > Security reflects unified isolation and POLVO_EGRESS_TRUSTED_HOSTS cleanly
       - Web tests and agent-browser screenshots pass in light and dark at desktop and mobile widths
     status: todo
 
@@ -302,7 +324,7 @@ steps:
       - packages/db/src/repos/approvals.ts
       - packages/db/src/index.ts
     done_when:
-      - Both PG 0056 and SQLite 0032 cleanly drop permission_rules, approvals, agents.autonomy, workspaces.open_prs_unasked, space_settings.protect_production/chat_approval_minutes/merge_max_lines/merge_max_files and close open child_merge review items
+      - Both PG 0056 and SQLite 0032 cleanly drop permission_rules, approvals, agents.autonomy, workspaces.open_prs_unasked, workspaces.network, space_settings.protect_production/chat_approval_minutes/merge_max_lines/merge_max_files and close open child_merge review items
       - Migration tests pass on both Postgres and SQLite starting from a populated v0.5.5 schema
     status: todo
 
@@ -313,10 +335,10 @@ steps:
     agent: vero
     size: M
     title: "T14 End-to-end verification and security audit on Sandcrab install"
-    depends_on: [t9, t10, t11, t12, t13]
+    depends_on: [t3b, t9, t10, t11, t12, t13]
     done_when:
       - Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)
-      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset, untrusted/unlisted-origin isolation, blocking & non-blocking decisions + restart survival + scorecard agreement rate, machine_exec & machine_copy over #761 Tailscale host with private key unreachable from sandbox and logged in run_egress
+      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset, broker receive-pack refusal of added secret files under --no-verify (#569), untrusted/unlisted-origin isolation, blocking & non-blocking decisions + restart survival + scorecard agreement rate, machine_exec & machine_copy over POLVO_EGRESS_TRUSTED_HOSTS Tailscale IP literal with private key unreachable from sandbox and logged in run_egress
       - Upgrade test from v0.5.5 DB with retired env vars succeeds cleanly
     status: todo
 
@@ -335,5 +357,5 @@ steps:
     done_when:
       - docs/security.md documents the new bounded-not-gated threat model, operator ruleset upgrade checklist and Codex/Antigravity own-login boundary
       - Retired env vars removed from env.example and README; changelog fragment passes node scripts/changelog.mjs check
-      - v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closed or commented with updated scope)
+      - v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closing #230, #455, #537, #569 and updating remaining scope)
     status: todo
