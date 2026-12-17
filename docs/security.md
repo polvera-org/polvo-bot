@@ -635,13 +635,16 @@ rebinding). The proxy sees host names, never a path or body.
 `host:port` entries (`10.0.0.5:22`, `build.example.com:2222`, `[fd7a:115c:a1e0::1]:22`; one port
 each, no wildcard, no `*.domain`). A CONNECT whose host and port match an entry exactly may use
 that port, skips the local-name check and the network-off allowlist, and so works whether the
-run's network is on or off. The name is still resolved once, and every answer must be public or a
-private-network address (RFC 1918, CGNAT/tailnet `100.64.0.0/10`, unique-local IPv6) that is
-itself listed on that port; one answer outside that refuses the whole CONNECT, as before. So for a
-host on your LAN or tailnet, list its address (a listed name alone reaches only its public
-answers). Loopback and link-local are refused even when listed: the API, its proxies and the
-database listen on loopback, and link-local holds cloud metadata. An entry naming them, or with no
-port, is a start-up warning and is ignored. Unlisted targets keep every rule above; with the
+run's network is on or off. The name is still resolved once, and every answer must be public; one
+answer that is not refuses the whole CONNECT, as before. A private-network address (RFC 1918,
+CGNAT/tailnet `100.64.0.0/10`, unique-local IPv6) is reached only when the CONNECT names that
+listed IP literal itself. So for a host on your LAN or tailnet, list its address and connect to the
+address: a listed name reaches only its public answers, even when its private answer is listed
+too. Loopback and link-local are refused even when listed: the API, its proxies and the database
+listen on loopback, and link-local holds cloud metadata. An entry naming them, with no port, or
+with a name that reads as a number (`2130706433`, `0x7f.1`), is a start-up warning and is ignored.
+List only addresses you know: `172.16.0.0/12` holds Docker's bridge and the other containers on
+it, and some clouds put their metadata service inside `100.64.0.0/10`. Unlisted targets keep every rule above; with the
 setting unset nothing changes. Trusted hosts go to the trusted working runs of every space only:
 not to a run in untrusted mode (it works on outside content), a short ask or summary, sandbox
 steps, or the harness sign-in. **What it gives up:** a run tricked by what it reads can reach every listed
