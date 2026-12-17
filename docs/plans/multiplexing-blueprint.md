@@ -183,8 +183,9 @@ uniqueness rule. Zoom is not in the document (per device, per visit).
 1. At most `MAX_TABS` tabs; tab ids unique.
 2. Each tree has 1 to `MAX_PANES` leaves; leaf ids unique in the whole document.
 3. A split has at least 2 children and as many sizes; a child split has the other direction.
-4. A content id is in at most one leaf of each tab (#799; it was one leaf of the document). A
-   content has at most one plain tab; the web client drops a later one when it reads a document.
+4. A content id is in at most one leaf of each tab (#799; it was one leaf of the document). Two
+   plain tabs of one chat are allowed too; like any repeated content, each is addressed by its
+   pane, `/chat/<id>?pane=<leafId>`.
 5. `focus` is a leaf of its tab.
 6. A tab of one leaf has `name: null` and a content (an empty plain tab does not exist).
 7. Sizes are finite and greater than 0; names are trimmed, 1 to 40 characters.
