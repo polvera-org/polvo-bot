@@ -35,6 +35,8 @@
   display: grid;
   gap: var(--polvo-space-2);
   min-width: 0;
+  /* held to the form fields' width, so your bubble stays near Polvo's line on a wide column */
+  max-width: var(--polvo-reading-max);
 }
 .set-preview__bubble {
   margin: 0;
