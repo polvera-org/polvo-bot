@@ -300,9 +300,11 @@ How the page reads:
   use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). These count
   the decisions taken on this page, kept in the space's database (`review_decisions`, #754) and
   the same on every device: the page reads the last 17 weeks, and no decision is ever removed.
-  Each row keeps the button pressed, the entry as you saw it, any note you wrote with it and the option you picked in a GitHub answer. A decision the server could not
-  take waits in the browser (`polvo.review.outbox.v1:<spaceId>`) and is sent again on the next
-  visit; a browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
+  Each row keeps the button pressed, the entry as you saw it, any note you wrote with it and the
+  option you picked in a GitHub answer. A decision the server could not take waits in the browser
+  (`polvo.review.outbox.v1:<spaceId>`) and is sent again on the next visit, in requests of at most
+  50 decisions and 256 KB; a request refused for its content or size (400, 413) is sent again one
+  decision at a time, so only a decision refused on its own is dropped. A browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
   once as an import, then removes it. Decisions in a chat's card or a notification are not
   counted yet.
 - **Sound.** A short tone when you decide, a tick on Skip, and a chime when nothing is left. On by

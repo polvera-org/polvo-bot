@@ -44,6 +44,8 @@ const LEGACY = "polvo.review.decided.v1:";
 const OUTBOX = "polvo.review.outbox.v1:";
 /** Decisions per request when the outbox is sent again: each carries its entry. */
 const OUTBOX_BATCH = 50;
+/** And at most this much JSON per request: well under the API's 1 MB body limit. */
+const OUTBOX_BATCH_CHARS = 256 * 1024;
 /** An old log in one request at most this long (the old log kept 5000). */
 const IMPORT_BATCH = 5000;
 const EMPTY: readonly Taken[] = Object.freeze([]);
@@ -99,8 +101,64 @@ async function readAgain(spaceId: string, qc: QueryClient): Promise<void> {
   await qc.invalidateQueries({ queryKey });
 }
 
-/** A refusal that will never pass (a decision that is not one, or not the owner's to record). */
-const hopeless = (err: unknown) => err instanceof ApiError && (err.status === 400 || err.status === 403);
+/**
+ * A refusal that will never pass as it is: a decision that is not one (400), a body too large
+ * (413), or not the owner's to record (403). Anything else may pass later.
+ */
+const refusedFor = (err: unknown): number | null =>
+  err instanceof ApiError && (err.status === 400 || err.status === 403 || err.status === 413)
+    ? err.status
+    : null;
+
+/** The head of the outbox: at most `OUTBOX_BATCH` decisions and `OUTBOX_BATCH_CHARS` of JSON. */
+function headOf(box: readonly Taken[]): Taken[] {
+  const batch: Taken[] = [];
+  let chars = 0;
+  for (const d of box) {
+    const size = JSON.stringify(d).length;
+    if (batch.length === OUTBOX_BATCH || (batch.length > 0 && chars + size > OUTBOX_BATCH_CHARS)) break;
+    batch.push(d);
+    chars += size;
+  }
+  return batch;
+}
+
+interface Sent {
+  /** Out of the outbox: kept by the server, or refused for good. */
+  settled: Taken[];
+  /** Kept by the server. */
+  kept: Taken[];
+  /** A failure worth trying again, or the space no longer the active one: stop for this visit. */
+  stop: boolean;
+}
+
+/**
+ * Sends one batch. A batch refused as a whole for its content or its size (400, 413) is sent again
+ * one decision at a time, so one bad decision (an old outbox the schema has moved past, a clock a
+ * day ahead) or one too large drops alone and the others are kept.
+ */
+async function sendBatch(spaceId: string, batch: readonly Taken[]): Promise<Sent> {
+  try {
+    await postReviewDecisions([...batch]);
+    return { settled: [...batch], kept: [...batch], stop: false };
+  } catch (err) {
+    const status = refusedFor(err);
+    if (status === null) return { settled: [], kept: [], stop: true };
+    if (status === 403 || batch.length === 1) return { settled: [...batch], kept: [], stop: false };
+  }
+  const out: Sent = { settled: [], kept: [], stop: false };
+  for (const d of batch) {
+    if (getActiveSpaceId() !== spaceId) return { ...out, stop: true };
+    try {
+      await postReviewDecisions([d]);
+      out.kept.push(d);
+    } catch (err) {
+      if (refusedFor(err) === null) return { ...out, stop: true };
+    }
+    out.settled.push(d);
+  }
+  return out;
+}
 
 /** What the server now keeps, as the log lists it. */
 const asRecord = (d: Taken): ReviewDecisionRecord => ({
@@ -115,8 +173,8 @@ const asRecord = (d: Taken): ReviewDecisionRecord => ({
 
 /**
  * Sends the space's outbox, a batch at a time, while the space is the active one (a request goes
- * to the active space). A batch the server kept, or refused for good, leaves the outbox; any other
- * failure leaves it for the next visit.
+ * to the active space). What the server kept, or refused for good, leaves the outbox; any other
+ * failure leaves the rest for the next visit.
  */
 async function flush(spaceId: string, qc: QueryClient): Promise<void> {
   if (sending.has(spaceId)) {
@@ -126,10 +184,10 @@ async function flush(spaceId: string, qc: QueryClient): Promise<void> {
   sending.add(spaceId);
   try {
     for (;;) {
-      const batch = readOutbox(spaceId).slice(0, OUTBOX_BATCH);
+      const batch = headOf(readOutbox(spaceId));
       if (batch.length === 0 || getActiveSpaceId() !== spaceId) break;
-      try {
-        await postReviewDecisions([...batch]);
+      const { settled, kept, stop } = await sendBatch(spaceId, batch);
+      if (kept.length > 0) {
         const key = decisionsKey(spaceId);
         // A read under way may have missed them: read again. Otherwise add them to what was read.
         if (qc.isFetching({ queryKey: key }) > 0) void readAgain(spaceId, qc);
@@ -138,17 +196,18 @@ async function flush(spaceId: string, qc: QueryClient): Promise<void> {
             if (!old) return old;
             const have = new Set(old.decisions.map((d) => d.id));
             return {
-              decisions: [...old.decisions, ...batch.filter((d) => !have.has(d.id)).map(asRecord)],
+              decisions: [...old.decisions, ...kept.filter((d) => !have.has(d.id)).map(asRecord)],
             };
           });
-      } catch (err) {
-        if (!hopeless(err)) break;
       }
-      const sent = new Set(batch.map((d) => d.id));
-      writeOutbox(
-        spaceId,
-        readOutbox(spaceId).filter((d) => !sent.has(d.id)),
-      );
+      if (settled.length > 0) {
+        const done = new Set(settled.map((d) => d.id));
+        writeOutbox(
+          spaceId,
+          readOutbox(spaceId).filter((d) => !done.has(d.id)),
+        );
+      }
+      if (stop) break;
     }
   } finally {
     sending.delete(spaceId);

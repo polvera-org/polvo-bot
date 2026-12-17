@@ -235,6 +235,79 @@ describe("the decision log on the server", () => {
     await waitFor(() => expect(outbox()).toHaveLength(0));
   });
 
+  /** A decision as the outbox keeps it, decided a minute ago on entry `n`. */
+  const pending = (n: number, over: Record<string, unknown> = {}) => ({
+    source: "review",
+    id: crypto.randomUUID(),
+    decidedAt: Date.now() - 60_000 + n,
+    action: "approve",
+    waitedMs: 1000,
+    entry: approval(n, `Entry ${n}`),
+    ...over,
+  });
+  const status = (code: number) =>
+    new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: code });
+  const ids = (state: { posts: Posted[] }) => state.posts.map((p) => p.decisions.map((d) => d.id));
+
+  it("a batch refused for one bad decision is sent one by one: the good ones are kept, the bad one dropped", async () => {
+    const [a, bad, c] = [pending(1), pending(2), pending(3)];
+    localStorage.setItem(OUTBOX, JSON.stringify([a, bad, c]));
+    const state = mount([approval(9, "Keep it")], {
+      post: (body) => (body.decisions.some((d) => d.id === bad.id) ? status(400) : new Response(
+        JSON.stringify({ created: body.decisions.length, kept: 0 }), { status: 200 })),
+    });
+    await waitFor(() => expect(outbox()).toHaveLength(0));
+    expect(ids(state)).toEqual([[a.id, bad.id, c.id], [a.id], [bad.id], [c.id]]);
+    // What the server took is counted; the refused one is gone.
+    expect(state.saved).toHaveLength(2);
+  });
+
+  it("a batch too large for the server (413) is split, and a single decision still too large is dropped", async () => {
+    const [a, big, c] = [pending(1), pending(2), pending(3)];
+    localStorage.setItem(OUTBOX, JSON.stringify([a, big, c]));
+    const state = mount([approval(9, "Keep it")], {
+      post: (body) =>
+        body.decisions.length > 1 || body.decisions[0]!.id === big.id
+          ? status(413)
+          : new Response(JSON.stringify({ created: 1, kept: 0 }), { status: 200 }),
+    });
+    await waitFor(() => expect(outbox()).toHaveLength(0));
+    expect(ids(state)).toEqual([[a.id, big.id, c.id], [a.id], [big.id], [c.id]]);
+    expect(state.saved).toHaveLength(2);
+  });
+
+  it("a split that meets a failure worth retrying keeps what is left for the next visit", async () => {
+    const [a, b, c] = [pending(1), pending(2), pending(3)];
+    localStorage.setItem(OUTBOX, JSON.stringify([a, b, c]));
+    const state = mount([approval(9, "Keep it")], {
+      post: (body) =>
+        body.decisions.length > 1
+          ? status(400)
+          : body.decisions[0]!.id === b.id
+            ? status(503)
+            : new Response(JSON.stringify({ created: 1, kept: 0 }), { status: 200 }),
+    });
+    await waitFor(() => expect(outbox().map((d) => d.id)).toEqual([b.id, c.id]));
+    expect(ids(state)).toEqual([[a.id, b.id, c.id], [a.id], [b.id]]);
+  });
+
+  it("keeps each request well under the server's 1 MB body limit", async () => {
+    const note = "x".repeat(20_000);
+    const box = Array.from({ length: 40 }, (_, i) => pending(i + 1, { note }));
+    localStorage.setItem(OUTBOX, JSON.stringify(box));
+    const sizes: number[] = [];
+    const state = mount([approval(99, "Keep it")], {
+      post: (body) => {
+        sizes.push(JSON.stringify(body).length);
+        return new Response(JSON.stringify({ created: body.decisions.length, kept: 0 }), { status: 200 });
+      },
+    });
+    await waitFor(() => expect(outbox()).toHaveLength(0));
+    expect(state.posts.length).toBeGreaterThan(1);
+    expect(Math.max(...sizes)).toBeLessThan(512 * 1024);
+    expect(state.posts.flatMap((p) => p.decisions.map((d) => d.id))).toEqual(box.map((d) => d.id));
+  });
+
   it("a decision kept for another space is not sent to this one", async () => {
     const other = `polvo.review.outbox.v1:${OTHER_SPACE}`;
     localStorage.setItem(
