@@ -58,11 +58,11 @@ GET /api/market/extras private space -
 GET /api/me private no-space -
 GET /api/me/nav-prefs private space -
 GET /api/me/tab-layout private space -
-GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/plugins private space -
 GET /api/plugins/:id private space -
 GET /api/plugins/:id/install private space -
+GET /api/plugins/:id/model-catalog/:provider private space -
 GET /api/plugins/:id/sign-in private space -
 GET /api/plugins/github/connection private space -
 GET /api/plugins/github/limits private space -

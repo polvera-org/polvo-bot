@@ -381,6 +381,13 @@ export type HarnessSignInCodeInput = z.infer<typeof harnessSignInCodeInput>;
 export const harnessSignInCancelInput = z.object({ sessionId: z.string().uuid() });
 export type HarnessSignInCancelInput = z.infer<typeof harnessSignInCancelInput>;
 
+/**
+ * The model providers with a model list: `GET /plugins/:id/model-catalog/:provider`. Others
+ * (Anthropic, an OpenAI-compatible server the owner names) have none.
+ */
+export const MODEL_CATALOG_PROVIDERS = ["openrouter", "opencode-go", "opencode", "subq", "openai"] as const;
+export type ModelCatalogProvider = (typeof MODEL_CATALOG_PROVIDERS)[number];
+
 export const modelCatalogSchema = z.object({
   available: z.boolean(),
   items: z.array(
