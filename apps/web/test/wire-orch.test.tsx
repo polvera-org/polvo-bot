@@ -208,6 +208,10 @@ function mount(element: React.ReactNode, path = "/") {
 }
 
 const posts = (calls: Call[]) => calls.filter((c) => c.method !== "GET");
+const partition = <T,>(xs: T[], pick: (x: T) => boolean): [T[], T[]] => [
+  xs.filter(pick),
+  xs.filter((x) => !pick(x)),
+];
 
 beforeEach(() => setActiveSpaceId(SPACE_ID));
 afterEach(() => {
@@ -790,6 +794,11 @@ describe("the review queue on the real API", () => {
   ];
   function reviewApi(extra: Handler = () => undefined, list = entries()) {
     return stubApi((c) => {
+      // The page's decision log (#754) is its own route, apart from the decisions themselves.
+      if (c.path.startsWith("/api/review/decisions"))
+        return c.method === "GET"
+          ? { body: { decisions: [] } }
+          : { body: { created: (c.body as { decisions: unknown[] }).decisions.length, kept: 0 } };
       const own = extra(c);
       if (own) return own;
       // `open` is the old count: the web reads `count`.
@@ -901,13 +910,19 @@ describe("the review queue on the real API", () => {
     expect(await screen.findByText("Rejected. The branch is kept.")).toBeInTheDocument();
     await u.click(within(entry("Task 8")).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Marked as done.")).toBeInTheDocument();
-    expect(posts(calls).map((c) => [c.path, c.body])).toEqual([
+    const [logged, decided] = partition(posts(calls), (c) => c.path === "/api/review/decisions");
+    expect(decided.map((c) => [c.path, c.body])).toEqual([
       [`/api/approvals/${id(301)}/decision`, { decision: "approve" }],
       [`/api/approvals/${id(301)}/decision`, { decision: "deny" }],
       [`/api/review/${id(203)}/decision`, { decision: "approve" }],
       [`/api/review/${id(207)}/decision`, { decision: "reject" }],
       [`/api/review/${id(208)}/decision`, { decision: "done" }],
     ]);
+    // Each decision is also written to the page's log, with the button pressed.
+    const actions = logged.flatMap((c) =>
+      (c.body as { decisions: { action: string }[] }).decisions.map((d) => d.action),
+    );
+    expect(actions).toEqual(["approve", "deny", "approve", "reject", "done"]);
   });
 
   it("send back asks for a note first and posts it", async () => {
