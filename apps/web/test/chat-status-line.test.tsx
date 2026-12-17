@@ -964,6 +964,12 @@ describe("the status line's look", () => {
     expect(block).toMatch(/\.status-line__part--folders \{\s*flex: 0 1 auto/);
   });
 
+  it("on a phone, the pull request's words give way (ellipsis) so the controls before it keep their room (#62)", () => {
+    const phone = block.slice(block.indexOf("@media (max-width: 767px)"));
+    expect(phone).toMatch(/\.status-line > \.status-line__pr \{\s*flex: 0 1 auto;\s*\}/);
+    expect(phone).toMatch(/\.status-line__pr-text \{\s*min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/);
+  });
+
   it("never reads as an error or as a question: no flame and no lime", () => {
     expect(block).not.toMatch(/danger|flame|lime|warning/);
   });

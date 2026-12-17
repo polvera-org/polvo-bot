@@ -333,12 +333,12 @@ export function StatusLine({
             target="_blank"
             rel="noreferrer"
           >
-            {changes.pr.text}
+            <span className="status-line__pr-text">{changes.pr.text}</span>
             <Icon icon={ArrowSquareOutIcon} size={12} label="(opens GitHub)" />
           </a>
         ) : (
           <span className="status-line__pr" data-testid="status-pr">
-            {changes.pr.text}
+            <span className="status-line__pr-text">{changes.pr.text}</span>
           </span>
         )
       ) : null}
