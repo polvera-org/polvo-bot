@@ -8,6 +8,7 @@ import type { ReactNode, SyntheticEvent } from "react";
 
 import { TabMark, TabMedia } from "../TabStrip";
 import type { PaneInfo } from "./paneContext";
+import { usePaneMenu } from "./PaneMenu";
 import { useStage, type StagePane, type StageTab } from "./useStage";
 import { emptyPaneWords } from "./words";
 import { useZoom } from "./zoom";
@@ -98,6 +99,7 @@ export function PaneFrame({
   children: ReactNode;
 }) {
   const { focusPane } = useStage();
+  const menu = usePaneMenu(info);
   // In a group, a pane alone on the stage while the others are hidden is the zoomed one.
   const zoom = useZoom(info.tabId);
   const zoomed = info.grouped && info.shown && zoom === info.leafId;
@@ -122,7 +124,10 @@ export function PaneFrame({
       onFocusCapture={take}
     >
       {info.grouped ? <PaneHeader pane={pane} leafId={info.leafId} zoomed={zoomed} /> : null}
-      <div className="pane__body">{children}</div>
+      <div className="pane__body" onContextMenu={menu.onContextMenu}>
+        {children}
+      </div>
+      {menu.menu}
     </section>
   );
 }

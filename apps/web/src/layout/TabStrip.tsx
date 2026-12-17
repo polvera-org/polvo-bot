@@ -18,6 +18,7 @@ import { SpaceRootMedia } from "../routes/folders/SpaceRootLabel";
 import { fileIconOf } from "../routes/folders/fileKind";
 import { parseSpaceTabId } from "../routes/folders/spaceUrls";
 import { layoutRects } from "./panes/geometry";
+import { requestRename, useRenaming, useTabMenu } from "./panes/PaneMenu";
 import { useStage, type StagePane, type StageTab } from "./panes/useStage";
 import type { OpenChat } from "./useTabThreads";
 
@@ -132,7 +133,9 @@ export function GroupMedia({ tab }: { tab: StageTab }) {
  * and the worst state inside. Dragging a tab, or Space then the arrows on it, changes the place.
  */
 export function TabStrip() {
-  const { tabs, activeTab, selectTab, closeTab, reorder } = useStage();
+  const { tabs, activeTab, selectTab, closeTab, reorder, rename } = useStage();
+  const renaming = useRenaming();
+  const tabMenu = useTabMenu();
   const active = activeTab?.id ?? null;
   const anySelected = active !== null;
   const strip = useRef<HTMLDivElement>(null);
@@ -166,7 +169,7 @@ export function TabStrip() {
           if (tab.group) {
             return (
               <Tooltip
-                content={`${tab.name} · group of ${tab.panes.length}`}
+                content={`${tab.name} · group of ${tab.panes.length} · double-click to rename · right-click for more`}
                 trigger={(tip) => (
                   <WindowTab
                     {...tip}
@@ -181,6 +184,17 @@ export function TabStrip() {
                     controls="shell-stage"
                     onSelect={() => selectTab(tab.id)}
                     onClose={() => closeTab(tab.id)}
+                    editing={renaming === tab.id}
+                    onRename={(name) => {
+                      requestRename(null);
+                      // Unchanged (the automatic name too) stays as it is; empty is automatic again.
+                      if (name !== null && name !== tab.name) rename(tab.id, name);
+                    }}
+                    onDoubleClick={() => requestRename(tab.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "F2") requestRename(tab.id);
+                    }}
+                    onContextMenu={tabMenu.onContextMenu(tab.id)}
                     closeLabel={`Close the group "${tab.name}"`}
                     closeTitle={selected ? "Close group (Alt+W)" : "Close group"}
                   />
@@ -207,6 +221,7 @@ export function TabStrip() {
                   controls="shell-stage"
                   onSelect={() => selectTab(tab.id)}
                   onClose={() => closeTab(tab.id)}
+                  onContextMenu={tabMenu.onContextMenu(tab.id)}
                   closeLabel={`Close the tab "${chat.title}"`}
                   closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
                 />
@@ -215,6 +230,7 @@ export function TabStrip() {
           );
         }}
       />
+      {tabMenu.menu}
     </WindowTabs>
   );
 }
