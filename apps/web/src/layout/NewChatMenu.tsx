@@ -54,6 +54,16 @@ interface Level {
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
+/** A folder row's label: its name, and a caret at the end saying it opens. */
+function Drill({ name }: { name: string }) {
+  return (
+    <span className="new-menu__drill">
+      <span className="new-menu__name">{name}</span>
+      <Icon icon={CaretRightIcon} className="new-menu__more" />
+    </span>
+  );
+}
+
 /** One file of the drill-down: a click opens it in a tab; two small buttons split beside. */
 function FileRow({
   level,
@@ -130,8 +140,7 @@ function FolderLevel({
               onEnter({ ...level, path: e.path });
             }}
           >
-            {e.name}
-            <Icon icon={CaretRightIcon} className="new-menu__more" />
+            <Drill name={e.name} />
           </MenuItem>
         ) : (
           <FileRow key={e.path} level={level} entry={e} choices={choices} />
@@ -216,8 +225,7 @@ function NewChatBody({ agents, start }: { agents: Agent[]; start: (agentId: stri
                     setLevel({ id: w.id, name: w.name, path: "" });
                   }}
                 >
-                  {w.name}
-                  <Icon icon={CaretRightIcon} className="new-menu__more" />
+                  <Drill name={w.name} />
                 </MenuItem>
               ))}
             </>

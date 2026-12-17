@@ -127,9 +127,19 @@
 .new-menu__title {
   padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
 }
+.new-menu__drill {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.new-menu__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .new-menu__more {
   flex: none;
-  margin-left: auto;
   color: var(--polvo-text-subtle);
 }
 .new-menu__file {
