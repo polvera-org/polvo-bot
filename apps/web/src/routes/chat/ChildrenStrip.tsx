@@ -125,18 +125,17 @@ function ChildRow({ child, onConfirmChange }: RowProps) {
     setClosing(open);
     onConfirmChange?.(open);
   };
+  // Not `mutate`'s own callbacks: the refreshed list drops this row before they run, and React
+  // Query skips them once it is gone, leaving the Helpers popover held open with no toast.
   const close = () =>
-    stop.mutate(
-      { id: child.id, discard: true },
-      {
-        onSuccess: () => {
-          confirm(false);
-          toast({ title: `Closed ${child.title}.`, variant: "info" });
-        },
-        onError: (err) => {
-          confirm(false);
-          fail(err, "Couldn't close it. Try again.");
-        },
+    stop.mutateAsync({ id: child.id, discard: true }).then(
+      () => {
+        confirm(false);
+        toast({ title: `Closed ${child.title}.`, variant: "info" });
+      },
+      (err: unknown) => {
+        confirm(false);
+        fail(err, "Couldn't close it. Try again.");
       },
     );
 
