@@ -473,7 +473,41 @@ steps:
       - "Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800; repo-wide pnpm typecheck and pnpm lint:root pass"
     status: todo
 
-  # --- Wave 5: Decouple ALL web UI BEFORE contracting shared schemas (zero red web typecheck!) ---
+  # --- Wave 5: Decouple ALL web UI (t11) and GitHub trusted authors (t8d) in parallel ---
+
+  - id: t8d
+    phase: implement
+    agent: ayan
+    size: L
+    title: "T8d GitHub trusted authors: owner-only setting, verified origin trust, stranger-comment filtering and PR head-branch push lock"
+    depends_on: [t8a]
+    files:
+      - packages/kernel/src/services.ts
+      - packages/plugins/github/src/trusted.ts
+      - packages/plugins/github/src/plugin.ts
+      - packages/plugins/github/src/context.ts
+      - packages/plugins/github/src/questions.ts
+      - packages/plugins/github/src/review.ts
+      - packages/plugins/github/src/trigger.ts
+      - packages/plugins/github/src/index.ts
+      - apps/api/src/modules/plugins/plugins.routes.ts
+      - packages/engine/src/runs/capabilities.ts
+      - packages/engine/src/runs/start.ts
+      - packages/engine/src/runs/ctx.ts
+      - packages/engine/src/runs/types.ts
+      - packages/engine/src/runs/remote-setup.ts
+      - packages/engine/src/computer/broker.ts
+      - packages/engine/src/compose/index.ts
+      - packages/plugins/github/test/trusted-authors.test.ts
+      - packages/engine/test/runs/github-trusted-origin.test.ts
+      - apps/api/test/github-trusted-authors.test.ts
+    done_when:
+      - "Owner-only GitHub plugin setting trustedAuthors (GITHUB_TRUSTED_AUTHORS_KEY in packages/plugins/github/src/trusted.ts, listed in plugin.ts manifest.settings.fields) is validated against GitHub login syntax (400 on invalid login) and audit-logged ({ added, removed }) in plugins.routes.ts behind requireSpaceOwner; Polvo's connected gh_identity.login is always implicitly trusted and never listed"
+      - "GithubTriggerTrust kernel service (packages/kernel/src/services.ts, provided by github plugin, read in engine/src/compose/index.ts) verifies payload with githubPullRequestPayload, refuses fromFork=true, checks verified GitHub pull.user.login (never git commit author/committer metadata) and answered resolver/comment logins against trustedAuthors union { ghIdentity.login }, and fails closed on any missing data or error"
+      - "isTrustedGithubRoutineRun (capabilities.ts + start.ts) accepts active owner-authored/enabled github.pull_request routines (isOwnerAuthoredRun; sourcePlugin may be null, bundles or github; non-GitHub plugin triggers remain excluded) fired by trigger or owner when GithubTriggerTrust passes; discussionOf, contextOf/issueOf and answerOf strip non-trusted comments and linked issues on trusted PRs (ignoring isInsider and unlisted answerers)"
+      - "For trusted GitHub PR runs (and delegated children re-derived across restarts via rootSession.originRef), issueBrokerToken narrows BrokerGrant.repos to [payload.repo] and sets BrokerGrant.allowedBranch = payload.headRef; broker.ts:handleGit enforces refs/heads/<headRef> and refuses other branches, tags and branch deletes with 403"
+      - "Named tests (trusted-authors.test.ts, github-trusted-origin.test.ts, github-trusted-authors.test.ts) prove: stranger comment on owner PR is omitted from a trusted run prompt, stranger comment in owner-resolved thread is stripped, stranger-resolved answered thread downgrades to !originTrusted, fork PR from trusted author is never trusted, spoofed git commit author metadata never grants trust, Polvo bot PR and HMAC-marked own commit are trusted by default, and /git/ allowedBranch blocks main/tags/deletes; repo-wide pnpm typecheck and pnpm lint:root pass alone"
+    status: todo
 
   - id: t11
     phase: implement
@@ -576,7 +610,7 @@ steps:
     agent: ayan
     size: L
     title: "T8b1 Delete autonomy, computer, workspace/settings switches, bundle autonomy trait and their shared/mock fields"
-    depends_on: [t11]
+    depends_on: [t11, t8d]
     files:
       - packages/engine/src/runs/autonomy.ts
       - packages/engine/src/runs/computer.ts
@@ -645,7 +679,7 @@ steps:
       - packages/shared/test/change-proposals.test.ts
       - packages/shared/test/schemas.test.ts
     done_when:
-      - "POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, runs/autonomy.ts, runs/computer.ts, agent-autonomy.ts, kernel Harness autonomy/computer fields, bundle autonomy frontmatter, agents.autonomy, agent-hire autonomy=false (copy updated), openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines, mergeMaxFiles and chatApprovalMinutes are deleted across engine, db repos, bundles, shared, api and web mocks (POLVO_EGRESS_ALLOW kept)"
+      - "POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, runs/autonomy.ts, runs/computer.ts, agent-autonomy.ts, kernel Harness autonomy/computer fields, bundle autonomy frontmatter, agents.autonomy, agent-hire autonomy=false (copy updated), openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines, mergeMaxFiles and chatApprovalMinutes are deleted across engine, db repos, bundles, shared, api and web mocks (POLVO_EGRESS_ALLOW kept; mock/fixtures/plugins.ts adds trustedAuthors field on the GitHub plugin)"
       - "All listed tests pass; repo-wide pnpm typecheck and pnpm lint:root pass alone"
     status: todo
 
@@ -899,7 +933,7 @@ steps:
     depends_on: [t11b, t13]
     done_when:
       - "Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)"
-      - "Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569) while accepting new branches on repos with historical .key files, !originTrusted isolation (scratch-only checkout Q3 A, no open 443, RunNetwork.network()===\"off\", no memory Q1 A, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), verified Slack owner trusted under Q4 A, blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate"
+      - "Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569) while accepting new branches on repos with historical .key files, !originTrusted isolation (scratch-only checkout Q3 A, no open 443, RunNetwork.network()===\"off\", no memory Q1 A, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), verified Slack owner trusted under Q4 A, GitHub trusted-author PR run (stranger comment omitted, fork refused, /git/ allowedBranch locked to PR head branch, Polvo bot PR trusted by default), blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate"
       - "Live Machines check proves: adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart via host-only egress grant (Q2 A), unassigned agents and proxy-off runs (incl. POLVO_ISOLATION=none) fail closed, unassigning mid-run aborts active SSH, machine_copy reads 0600 run-owned files and resists symlink swaps, connections log in run_egress, and grepping sandbox fs, child env dump and run_events for the generated ssh_key private key's first base64 body line returns zero matches"
       - "Upgrade test from v0.5.5 DB with in-flight core.wait_approval/core.call_tool/channelSendNode waits and removed POLVO_* env vars resumes all automations cleanly (including from the run page), warns on retired vars and null-authored outward routines without crashing, opens zero private hosts from .env, and shows the non-blocking ruleset warning banner on an unprotected repo"
     status: todo
@@ -943,7 +977,7 @@ steps:
       - apps/web/src/routes/settings/DESIGN.md
       - changes/762-trust-the-agents.md
     done_when:
-      - "docs/security.md documents the new bounded-not-gated threat model, Origin x Resource table, operator ruleset upgrade checklist, Machines host-only egress model, receive-pack accidents-only scope, owner-authored automation outward-node rule + residuals, hired-agent prompt-free note, and Codex/Antigravity own-login boundary"
+      - "docs/security.md documents the new bounded-not-gated threat model, Origin Classification & Origin x Resource table, GitHub trustedAuthors (incl. polling pusher residual and stranger-comment omission), operator ruleset upgrade checklist, Machines host-only egress model, receive-pack accidents-only scope, owner-authored automation outward-node rule + residuals, hired-agent prompt-free note, and Codex/Antigravity own-login boundary"
       - "Remaining Cursor mentions in apps/www landing page, README.md, CONTRIBUTING.md, SECURITY.md, bug_report.md and package READMEs are cleaned up (no workflow files touched); apps/www tests pass"
       - "docs/orchestration.md removes retired child_merge/mergeMaxLines/mergeMaxFiles prose; retired env vars removed from env.example and README; changelog fragments pass node scripts/changelog.mjs check"
       - "v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closing #230, #455, #537, #569 and updating remaining scope); repo-wide pnpm typecheck and pnpm lint:root pass"
