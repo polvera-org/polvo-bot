@@ -131,6 +131,21 @@ describe.skipIf(!reachable)("review decisions contract", () => {
     expect((await m.c.get(`${URL_}?since=soon`)).status).toBe(400);
   });
 
+  it("takes the owner's note with a decision, up to 20,000 characters; an import has none", async () => {
+    const ok = async (d: Record<string, unknown>) =>
+      (await m.c.call("POST", URL_, { decisions: [d] })).status;
+    expect(await ok(taken({ action: "send_back", note: "Split it in two." }))).toBe(200);
+    expect(await ok(taken({ note: null }))).toBe(200);
+    expect(await ok(taken({ action: "answer", note: "x".repeat(20_000) }))).toBe(200);
+    expect(await ok(taken({ note: "x".repeat(20_001) }))).toBe(400);
+    expect(await ok(taken({ note: 5 }))).toBe(400);
+    const imp = { source: "import", decidedAt: Date.now() - 9 * DAY, kind: "merge", waitedMs: 3 };
+    expect(await ok({ ...imp, note: "not mine" })).toBe(400);
+    expect(await ok({ ...imp, note: null })).toBe(200);
+    // The read stays light: the note is kept, not listed.
+    expect((await list()).every((x) => !("note" in x))).toBe(true);
+  });
+
   it("a batch with one bad decision keeps none", async () => {
     const good = taken();
     const r = await m.c.call("POST", URL_, { decisions: [good, taken({ waitedMs: -5 })] });

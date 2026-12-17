@@ -5,7 +5,8 @@
 //
 // `POST` takes one decision taken on the page, or a batch: a browser's old local log, imported
 // once. Both are idempotent: a decision carries the client's id, an imported one its (when, kind,
-// wait), so a retry, another tab or another device adds nothing twice.
+// wait), so a retry, another tab or another device adds nothing twice. A decision may carry the
+// owner's note (up to `REVIEW_DECISION_NOTE_MAX`); the read leaves notes and snapshots out.
 import { listReviewDecisions, recordReviewDecisions } from "@polvo/db";
 import type { ReviewDecisionInput } from "@polvo/db";
 import {
@@ -23,7 +24,7 @@ import { reviewDecisionDto } from "../../dto/review.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 
 /** A validated decision of the body, as the repository takes it. */
-function toInput(d: ReviewDecisionRecordInput, decidedBy: string): ReviewDecisionInput {
+export function toReviewDecisionInput(d: ReviewDecisionRecordInput, decidedBy: string): ReviewDecisionInput {
   if (d.source === "import")
     return {
       source: "import",
@@ -41,6 +42,7 @@ function toInput(d: ReviewDecisionRecordInput, decidedBy: string): ReviewDecisio
     action: d.action,
     waitedMs: d.waitedMs,
     entrySnapshot: d.entry,
+    note: d.note ?? null,
     decidedBy,
   };
 }
@@ -68,7 +70,7 @@ export function reviewDecisionRoutes(app: ZApp, _ctx: RouteContext): void {
       const by = userOf(req).id;
       return recordReviewDecisions(
         spaceOf(req),
-        req.body.decisions.map((d) => toInput(d, by)),
+        req.body.decisions.map((d) => toReviewDecisionInput(d, by)),
       );
     },
   );
