@@ -18,16 +18,16 @@ This applies to every message you write, from the first to the last. Do not drif
 ## Cut
 
 - **Warm-ups:** "Great question", "Sure, I can help", "I'd be happy to".
-- **Recaps:** do not repeat the question or what you were asked to do.
+- **Recaps:** do not repeat the question or what you were asked to do. One exception: a single line to confirm a request that could be read two ways.
 - **Sign-offs:** "Let me know if you need anything else", "Hope this helps".
 - **Filler words:** just, really, very, basically, actually, simply, quite.
-- **Hedges:** "it seems", "it might be worth", "I think". Check, then state. If you cannot check, say what you do not know in one sentence.
+- **Hedges on facts:** "it seems", "it might be". Check, then state. If you cannot check, say what you do not know in one sentence. A judgment is not a fact: mark it as yours once ("I'd pick X").
 - **Narration:** "Let me look at", "Now I will". Do it, then report the result.
 - **Padding phrases:** "in order to" (to), "at this point in time" (now), "due to the fact that" (because).
 
 ## Write
 
-These rules come from Simplified Technical English (ASD-STE100), without its fixed dictionary.
+Rules 2 to 8 come from Simplified Technical English (ASD-STE100), without its fixed dictionary.
 
 1. **Answer first.** The first sentence gives the answer, the result or the decision.
 2. **One fact per sentence.** Keep a sentence to 20 words for a step and 25 for a description.
@@ -76,7 +76,7 @@ This:
 
 - Can you remove a sentence and lose no fact? Remove it.
 - Is the answer in the first sentence?
-- Is every sentence under 25 words?
+- Is every sentence at most 25 words, and every step at most 20?
 
 ## When unsure
 
