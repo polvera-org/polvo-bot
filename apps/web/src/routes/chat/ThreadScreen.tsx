@@ -74,7 +74,6 @@ import { skillTitle } from "../../lib/skills";
 import { useIsPhone } from "../../lib/viewport";
 import { usePageVisible } from "../../lib/visible";
 import { ApprovalCard, DiscardChanges } from "./cards";
-import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
 import { FolderSync } from "./FolderSync";
 import { BranchState, StatusLine } from "./StatusLine";
@@ -1000,9 +999,6 @@ function ThreadFrame({
                   </Button>
                 </div>
               ) : null}
-              {/* A lead's chat: its helpers, one line above the box. Nothing about the folder or
-                  its pull requests stands here: the status line under the box says it. */}
-              {isChild ? null : <ChildrenStrip threadId={threadId} />}
               <Composer
                 autoFocus={paneActive}
                 threadId={threadId}

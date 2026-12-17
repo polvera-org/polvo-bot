@@ -9,6 +9,7 @@ import { useHarnesses, useThreadWorkspace, useWorkspaces } from "../../api";
 import { useSessionFreshness } from "../../api/chat";
 import { useThreadWork } from "../../api/work";
 import { useIsPhone } from "../../lib/viewport";
+import { Helpers } from "./Helpers";
 import type { Row } from "./history";
 import { SETUP_TITLE, SetupPanel } from "./SetupPanel";
 import { setupLineOf, type SetupLine } from "./setup";
@@ -305,6 +306,7 @@ export function StatusLine({
             : null}
         </Popover>
       )}
+      <Helpers threadId={threadId} />
       {canOpen ? (
         <Button
           variant="ghost"
