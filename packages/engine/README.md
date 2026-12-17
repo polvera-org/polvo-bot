@@ -260,7 +260,7 @@ The CONNECT-only forward proxy of architecture 7.4, wall 3. The harness gets
 `HTTPS_PROXY=egress.proxyUrl(runToken)` through `buildHarnessEnv({ proxyUrl })`.
 
 ```ts
-createEgressProxy({ host?, port?, ports? = [443], resolve?, addressAllowed?, connectTimeoutMs?,
+createEgressProxy({ host?, port?, ports? = [443], resolve?, addressAllowed?, dial?, connectTimeoutMs?,
                     dnsTimeoutMs?, maxTunnelsPerRun? = 64, onDecision?, log? }) -> {
   listen(): Promise<{ host, port }>;
   grant(token, policy: EgressPolicy): Disposable;    // at run start
@@ -268,8 +268,9 @@ createEgressProxy({ host?, port?, ports? = [443], resolve?, addressAllowed?, con
   proxyUrl(token): string;                            // http://polvo:<token>@127.0.0.1:<port>
   tunnels(): number;  close(): Promise<void>;
 }
-egressPolicy({ runId, network: "off" | "on", modelHosts, extraAllow? }): EgressPolicy
+egressPolicy({ runId, network: "off" | "on", modelHosts, extraAllow?, trusted? }): EgressPolicy
 normalizeHostPattern(raw): string | null             // a host name or *.domain, normalized; null if neither
+parseTrustedHost(raw): { ok: true, host: { host, port } } | { ok: false, why: "host" | "port" | "never" }
 ```
 
 Per CONNECT: a live egress token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
@@ -282,6 +283,13 @@ documentation; IPv6 forms that embed IPv4 are judged by the IPv4), and the tunne
 first answer **by IP**. Nothing is resolved again, so DNS rebinding between check and connect
 cannot reach a private host. Plain HTTP requests get 405. `onDecision` sees every CONNECT,
 allowed or refused, with the run id and never the token.
+
+Trusted hosts (`policy.trusted`, from `POLVO_EGRESS_TRUSTED_HOSTS`, #761): a CONNECT whose host
+and port match an entry exactly skips the port and name rules, and each resolved address must be
+public or a private-network address (RFC 1918, CGNAT, unique-local IPv6; `isListableAddress`)
+listed on that port itself (`coversAddress`). Loopback and link-local are never covered. Only
+harness runs get them (`config.egressTrusted`); sandbox steps and the harness sign-in do not.
+`dial` (default `net.connect`) is a test seam: it opens the upstream to the checked address.
 
 **On macOS development this proxy is built and tested, but nothing enforces it.** Wall 3 is the
 nftables rule of `deploy/workspace/polvo.nft` that drops the harness users' traffic except to loopback ports
