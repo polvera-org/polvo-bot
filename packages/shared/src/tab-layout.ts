@@ -169,8 +169,9 @@ export const tabLayoutSchema = z
   .superRefine((doc, ctx) => {
     const tabIds = new Set<string>();
     const paneIds = new Set<string>();
-    const contents = new Set<string>();
     doc.tabs.forEach((tab, i) => {
+      // A content is open once per tab; another tab (a group) may hold it too (#799).
+      const contents = new Set<string>();
       if (tabIds.has(tab.id))
         ctx.addIssue({ code: "custom", message: "duplicate tab id", path: ["tabs", i, "id"] });
       tabIds.add(tab.id);
@@ -183,7 +184,7 @@ export const tabLayoutSchema = z
         if (contents.has(leaf.c)) {
           ctx.addIssue({
             code: "custom",
-            message: "a content is open in one place only",
+            message: "a content is open once per tab",
             path: ["tabs", i, "root"],
           });
         }

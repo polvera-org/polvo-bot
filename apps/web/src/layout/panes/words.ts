@@ -21,6 +21,8 @@ export function refusalWords(refused: Refusal, dir: PaneDir = "row"): string {
       return `${MAX_TABS} tabs is the limit, and none of them can close by itself. Close one first.`;
     case "bad-content":
       return "This cannot open in a tab.";
+    case "already-in-group":
+      return "This group shows that already. Drop it on another group, or its own tab.";
   }
 }
 

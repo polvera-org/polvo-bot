@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setStageSize } from "../src/layout/panes/stageSize";
+import { leavesOf } from "../src/layout/panes/tree";
 import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
 import { fileTabId } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
@@ -23,6 +24,24 @@ const bar = () => document.querySelector<HTMLElement>(".shell__bar")!;
 const path = (router: { state: { location: { pathname: string } } }) =>
   router.state.location.pathname;
 const layout = () => storedLayout(SPACE.polvera);
+type Server = { fetch: (url: string, init?: RequestInit) => Promise<Response> };
+const inSpace = { headers: { "x-space-id": SPACE.polvera } };
+/** How many open chats an agent has, as its chat list reads them. */
+const chatCount = async (server: Server, agentId: string) =>
+  (
+    (await (await server.fetch(`/api/agents/${agentId}/threads?limit=100`, inSpace)).json()) as {
+      items: unknown[];
+    }
+  ).items.length;
+/** A second chat with an agent, made through the mock API. */
+const newChat = async (server: Server, agentId: string, title: string) => {
+  const res = await server.fetch(`/api/agents/${agentId}/threads`, {
+    method: "POST",
+    headers: { ...inSpace.headers, "content-type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  return ((await res.json()) as { id: string }).id;
+};
 
 afterEach(() => setStageSize(null));
 
@@ -66,41 +85,151 @@ describe("splitting", () => {
     expect(within(bar()).getByText("3 of 8 panes")).toBeInTheDocument();
   });
 
-  it("a face in the empty pane opens that agent's chat in it", async () => {
+  it("a face opens that agent's chat picker; Back returns to the team and creates nothing", async () => {
     const u = user();
-    const { router } = renderApp(`/chat/${ZINE}`, polvera);
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
     await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polResearch);
+    expect(before).toBeGreaterThan(0);
     await u.click(within(bar()).getByRole("button", { name: "Split right" }));
     const empty = await screen.findByRole("region", { name: "Who do you need?" });
     await u.click(await within(empty).findByRole("button", { name: /^Researcher/ }));
-    await waitFor(() => expect(path(router)).toBe(`/chat/${RESEARCH}`));
-    expect(await screen.findByPlaceholderText("Message Researcher")).toBeInTheDocument();
-    const tabs = layout().tabs;
-    expect(tabs).toHaveLength(1);
-    const root = tabs[0]!.root;
-    expect(root.t === "split" && root.kids.map((k) => k.t === "leaf" && k.c)).toEqual([
-      ZINE,
-      RESEARCH,
-    ]);
+    const picker = await screen.findByRole("region", { name: "Open a chat with Researcher" });
+    expect(await within(picker).findByText(/\(main chat\)$/)).toBeInTheDocument();
+    // typed but not sent: still nothing made
+    await u.type(within(picker).getByLabelText("New chat with Researcher"), "Half a thought");
+    await u.click(within(picker).getByRole("button", { name: "Back to the team" }));
+    expect(await screen.findByRole("region", { name: "Who do you need?" })).toBeInTheDocument();
+    expect(await chatCount(server, AGENT.polResearch)).toBe(before);
+    expect(leavesOf(layout().tabs[0]!.root).map((l) => l.c)).toEqual([ZINE, null]);
   });
 
-  it("a face moves a chat open in another tab into the empty pane", async () => {
+  it("the picker leaves out chats open in this group; one picked opens beside them", async () => {
     const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const other = await newChat(server, AGENT.polZine, "Cover ideas");
+    await u.click(within(bar()).getByRole("button", { name: "Split right" }));
+    const empty = await screen.findByRole("region", { name: "Who do you need?" });
+    await u.click(await within(empty).findByRole("button", { name: /^Zine Editor/ }));
+    const picker = await screen.findByRole("region", { name: "Open a chat with Zine Editor" });
+    const list = await within(picker).findByRole("region", { name: "Chats with Zine Editor" });
+    await within(list).findByRole("button", { name: "Cover ideas" });
+    // the main chat is open in this group already: it is not offered
+    expect(within(list).queryByText(/\(main chat\)$/)).toBeNull();
+    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(1);
+    await u.click(within(list).getByRole("button", { name: "Cover ideas" }));
+    await waitFor(() =>
+      expect(leavesOf(layout().tabs[0]!.root).map((l) => l.c)).toEqual([ZINE, other]),
+    );
+    expect(layout().tabs).toHaveLength(1);
+    expect(await screen.findAllByPlaceholderText("Message Zine Editor")).toHaveLength(2);
+  });
+
+  it("a chat open in another group opens here too, that group untouched, its pane in the URL", async () => {
+    const u = user();
+    const other = tabOf(2, row([leaf("research", RESEARCH), leaf("review", REVIEW)]));
     saveLayout(
       SPACE.polvera,
-      layoutOf(
-        tabOf(1, row([leaf("zine", ZINE), leaf("empty", null)]), { focus: "empty" }),
-        tabOf(2, leaf("research", RESEARCH)),
-      ),
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("empty", null)]), { focus: "empty" }), other),
     );
     const group = layoutOf(tabOf(1, leaf("x", ZINE))).tabs[0]!.id;
     const { router } = renderApp(`/tabs/${group}`, polvera);
     const empty = await screen.findByRole("region", { name: "Who do you need?" });
     await u.click(await within(empty).findByRole("button", { name: /^Researcher/ }));
-    await waitFor(() => expect(path(router)).toBe(`/chat/${RESEARCH}`));
-    // one place only: its own tab is gone, it is in the group now
-    await waitFor(() => expect(layout().tabs).toHaveLength(1));
-    expect(layout().tabs[0]!.focus).toBe(paneId("empty"));
+    const picker = await screen.findByRole("region", { name: "Open a chat with Researcher" });
+    await u.click(await within(picker).findByRole("button", { name: /\(main chat\)$/ }));
+    await waitFor(() => expect(router.state.location.search).toBe(`?pane=${paneId("empty")}`));
+    expect(path(router)).toBe(`/chat/${RESEARCH}`);
+    const tabs = layout().tabs;
+    expect(tabs.map((t) => leavesOf(t.root).map((l) => l.c))).toEqual([
+      [ZINE, RESEARCH],
+      [RESEARCH, REVIEW],
+    ]);
+    expect(tabs[0]!.focus).toBe(paneId("empty"));
+    // the strip's other group still goes to its own pane of that chat
+    expect(tabs[1]).toEqual(other);
+  });
+
+  it("sending the picker's first message makes a new chat and opens it in the pane", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polZine);
+    await u.click(within(bar()).getByRole("button", { name: "Split right" }));
+    const empty = await screen.findByRole("region", { name: "Who do you need?" });
+    await u.click(await within(empty).findByRole("button", { name: /^Zine Editor/ }));
+    const picker = await screen.findByRole("region", { name: "Open a chat with Zine Editor" });
+    await u.type(within(picker).getByLabelText("New chat with Zine Editor"), "Plan issue four");
+    await u.click(within(picker).getByRole("button", { name: "Start chat" }));
+    await waitFor(() => expect(leavesOf(layout().tabs[0]!.root)[1]!.c).not.toBeNull());
+    const made = leavesOf(layout().tabs[0]!.root)[1]!.c!;
+    expect(made).not.toBe(ZINE);
+    expect(await chatCount(server, AGENT.polZine)).toBe(before + 1);
+    expect(await screen.findByText("Plan issue four")).toBeInTheDocument();
+    expect(await screen.findAllByPlaceholderText("Message Zine Editor")).toHaveLength(2);
+  });
+
+  /** The mock answers every message POST with `status` and `message` from here on. */
+  const failSends = (server: Server, status: number, code: string, message: string) => {
+    const real = server.fetch;
+    server.fetch = (url, init) =>
+      init?.method === "POST" && /\/messages$/.test(url)
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: { code, message } }), {
+              status,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : real(url, init);
+    return () => (server.fetch = real);
+  };
+
+  /** Split, pick Zine Editor, type and send a first message in the picker. */
+  const sendFirst = async (u: ReturnType<typeof user>) => {
+    await u.click(within(bar()).getByRole("button", { name: "Split right" }));
+    const empty = await screen.findByRole("region", { name: "Who do you need?" });
+    await u.click(await within(empty).findByRole("button", { name: /^Zine Editor/ }));
+    const picker = await screen.findByRole("region", { name: "Open a chat with Zine Editor" });
+    const box = within(picker).getByLabelText("New chat with Zine Editor");
+    await u.type(box, "Plan issue four");
+    await u.click(within(picker).getByRole("button", { name: "Start chat" }));
+    return { picker, box };
+  };
+
+  it("a first message refused for sure (409) leaves no chat, keeps the text and says why", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polZine);
+    const restore = failSends(server, 409, "agent_paused", "Zine Editor is paused");
+    const { picker, box } = await sendFirst(u);
+    expect(
+      await within(picker).findByText(
+        "Zine Editor is paused. No chat was made; your message is still here.",
+      ),
+    ).toBeInTheDocument();
+    expect(box).toHaveValue("Plan issue four");
+    restore();
+    expect(await chatCount(server, AGENT.polZine)).toBe(before);
+    expect(leavesOf(layout().tabs[0]!.root).map((l) => l.c)).toEqual([ZINE, null]);
+  });
+
+  it("a first message that may have been stored (5xx) keeps the chat, opens it and says so", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = await chatCount(server, AGENT.polZine);
+    const restore = failSends(server, 502, "unknown", "Bad gateway");
+    await sendFirst(u);
+    expect(
+      await screen.findByText(
+        "Couldn't tell whether your message was sent. The new chat is open: check it before sending again.",
+      ),
+    ).toBeInTheDocument();
+    restore();
+    expect(await chatCount(server, AGENT.polZine)).toBe(before + 1);
+    await waitFor(() => expect(leavesOf(layout().tabs[0]!.root)[1]!.c).not.toBeNull());
   });
 
   it("8 panes is the limit: a ninth is refused with the mockup's sentence", async () => {

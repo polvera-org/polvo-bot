@@ -135,6 +135,9 @@ describe("tabLayoutSchema accepts", () => {
     expect(ok(d)).toBe(true);
     expect(JSON.stringify(d).length).toBeLessThan(MAX_TAB_LAYOUT_BYTES);
   });
+  it("one content in two tabs (#799: a chat may be open in several groups, once in each)", () => {
+    expect(ok(doc(plain(1), { ...plain(2), root: leaf(pid(2), chat(1)) }))).toBe(true);
+  });
 });
 
 describe("tabLayoutSchema refuses", () => {
@@ -272,7 +275,6 @@ describe("tabLayoutSchema refuses", () => {
         }),
       ),
     ],
-    ["a content in two tabs", doc(plain(1), { ...plain(2), root: leaf(pid(2), chat(1)) })],
     [
       "a content id of 1025 characters",
       doc({ ...plain(1), root: leaf(pid(1), "c".repeat(MAX_CONTENT_ID + 1)) }),

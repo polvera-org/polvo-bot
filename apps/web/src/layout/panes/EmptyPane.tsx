@@ -1,28 +1,28 @@
 import { AgentAvatar } from "@polvo/ui";
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { useAgents, useThreads } from "../../api";
 import { useAgentStatus } from "../../api/agentProfile";
 import { useNavPrefs } from "../../api/navPrefs";
 import { agentSeed } from "../../lib/agents";
-import { useMessageAgent } from "../../lib/messageAgent";
 import { useTabTitle } from "../../lib/title";
 import { homeEntries, teamOf } from "../../routes/chat/Home";
 import { faceOfThread } from "../status";
+import { ChatPicker } from "./ChatPicker";
 import { usePaneActive } from "./paneContext";
-import { useStage } from "./useStage";
 import { emptyPaneWords } from "./words";
 
 import "../../routes/chat/chat.css";
 
 /**
  * An empty pane (the mockup's "Who do you need?"): the team as on Home, in the sidebar's order,
- * smaller. A face opens that agent's main chat in this pane (moved here when it is open
- * elsewhere, made when it has none yet). The active one names the browser tab "New pane".
+ * smaller. A face opens that agent's chat picker in this pane (#799): its chats not open in this
+ * group, or a new one. Choosing a face creates nothing. The active one names the browser tab
+ * "New pane".
  */
 export function EmptyPane({ leafId }: { leafId: string }) {
   const titleId = useId();
-  const { open } = useStage();
+  const [picked, setPicked] = useState<string | null>(null);
   const agents = useAgents().data ?? [];
   const threads = useThreads();
   const paused = new Set(
@@ -33,8 +33,9 @@ export function EmptyPane({ leafId }: { leafId: string }) {
     ? agents.filter((a) => a.directChat && !team.some((m) => m.agent.id === a.id))
     : [];
   const entries = homeEntries(team, newcomers, useNavPrefs().agentOrder);
-  const { message } = useMessageAgent();
   useTabTitle(usePaneActive() ? emptyPaneWords.label : undefined);
+  const agent = picked === null ? null : agents.find((a) => a.id === picked);
+  if (agent) return <ChatPicker agent={agent} leafId={leafId} onBack={() => setPicked(null)} />;
   return (
     <section className="home pane-empty polvo-scroll" aria-labelledby={titleId}>
       <div className="home__head">
@@ -48,9 +49,7 @@ export function EmptyPane({ leafId }: { leafId: string }) {
             <button
               type="button"
               className="home__agent pane-empty__agent"
-              onClick={() =>
-                message(agent.id, { replace: true, before: (id) => open(id, "here", leafId) })
-              }
+              onClick={() => setPicked(agent.id)}
             >
               <AgentAvatar
                 seed={agentSeed(agent)}

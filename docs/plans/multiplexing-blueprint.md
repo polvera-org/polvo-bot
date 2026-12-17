@@ -46,7 +46,9 @@ parent's direction adds a sibling, a split across it nests). The choice is where
   of two to eight. Plain tabs and groups are in the same document.
 - **Truth.** The URL names the content of the active pane (`/chat/<id>`, a Folders file URL).
   Because a content is open in one place only (mockup decision 2), the content names its tab and
-  its pane. An empty pane has no content, so it has its own address, `/tabs/<tabId>`.
+  its pane. An empty pane has no content, so it has its own address, `/tabs/<tabId>`. Since #799 a
+  chat may also be open in several groups (once in each): then its URL names the pane too,
+  `/chat/<id>?pane=<leafId>`, and a plain `/chat/<id>` goes to the tab on stage's, else the first.
 - **Focus.** Focusing a pane is a navigation to its content (replace, so Back does not walk
   panes). Selecting a tab is a navigation to the content of its remembered pane (push, as today).
 - **Keyboard and drag** call pure functions over the document, then navigate when the active
@@ -181,7 +183,9 @@ uniqueness rule. Zoom is not in the document (per device, per visit).
 1. At most `MAX_TABS` tabs; tab ids unique.
 2. Each tree has 1 to `MAX_PANES` leaves; leaf ids unique in the whole document.
 3. A split has at least 2 children and as many sizes; a child split has the other direction.
-4. A content id is in at most one leaf of the document (one place only).
+4. A content id is in at most one leaf of each tab (#799; it was one leaf of the document). Two
+   plain tabs of one chat are allowed too; like any repeated content, each is addressed by its
+   pane, `/chat/<id>?pane=<leafId>`.
 5. `focus` is a leaf of its tab.
 6. A tab of one leaf has `name: null` and a content (an empty plain tab does not exist).
 7. Sizes are finite and greater than 0; names are trimmed, 1 to 40 characters.

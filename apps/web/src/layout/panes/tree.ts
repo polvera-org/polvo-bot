@@ -59,7 +59,10 @@ export function findLeaf(root: PaneNode, id: string): PaneLeaf | null {
   return null;
 }
 
-/** Where a content is open: one place at most (invariant 4). */
+/**
+ * Where a content is open: the first of its places in document order. A content is open once per
+ * tab, and several tabs (groups) may hold it (#799): `placesOf` lists them all.
+ */
 export function whereIs(
   layout: TabLayout,
   content: string,
@@ -68,6 +71,16 @@ export function whereIs(
     for (const leaf of leavesOf(tab.root)) if (leaf.c === content) return { tab, leaf };
   }
   return null;
+}
+
+/** Every place a content is open, in document order: at most one per tab. */
+export function placesOf(layout: TabLayout, content: string): Place[] {
+  const out: Place[] = [];
+  for (const tab of layout.tabs) {
+    const leaf = leavesOf(tab.root).find((l) => l.c === content);
+    if (leaf) out.push({ tabId: tab.id, leafId: leaf.id });
+  }
+  return out;
 }
 
 /** More than one pane. */
@@ -223,11 +236,11 @@ export function cleanName(name: unknown): string | null {
 /** What a repair has seen so far across the whole document, and the nodes left to read in a tab. */
 interface Seen {
   leafIds: Set<string>;
+  /** The contents of the tab being read: a content is open once per tab (#799). */
   contents: Set<string>;
   nodesLeft: number;
-  /** Pane ids and contents the tab being read added: taken back out if the tab is dropped. */
+  /** Pane ids the tab being read added: taken back out if the tab is dropped. */
   added: string[];
-  addedContents: string[];
 }
 
 function readLeaf(raw: Record<string, unknown>, seen: Seen): PaneLeaf | null {
@@ -240,10 +253,9 @@ function readLeaf(raw: Record<string, unknown>, seen: Seen): PaneLeaf | null {
       ? (raw as unknown as PaneLeaf)
       : { t: "leaf", id, c: null };
   }
-  // The later duplicate of a content is dropped: one place only.
+  // The later duplicate of a content in one tab is dropped: once per tab.
   if (seen.contents.has(c)) return null;
   seen.contents.add(c);
-  seen.addedContents.push(c);
   return hasOnlyKeys(raw, ["t", "id", "c"]) ? (raw as unknown as PaneLeaf) : { t: "leaf", id, c };
 }
 
@@ -356,19 +368,18 @@ export function dropLeafFromTree(root: PaneNode, id: string): PaneNode | null {
  * A tab repaired, or null when it cannot be: its id is not one the schema takes (it is not
  * re-made: a tab's id names it in the address), its tree is empty or too large, or one empty pane
  * is all that is left. Each rebuilt tab is checked with the shared schema on its own, so one bad
- * tab is dropped and the others are kept. Its panes and contents count as seen only if it is kept.
+ * tab is dropped and the others are kept. Its panes count as seen only if it is kept.
  */
 function readTab(raw: unknown, seen: Seen): LayoutTab | null {
   if (!isRecord(raw)) return null;
   const { id, at, focus, name } = raw;
   if (typeof id !== "string") return null;
   seen.added = [];
-  seen.addedContents = [];
+  seen.contents = new Set();
   const rebuilt = rebuildTab(raw, id, seen);
   if (!rebuilt) {
     // Dropped: what it added is free for later tabs (no copy of the sets: linear in the tabs).
     for (const leafId of seen.added) seen.leafIds.delete(leafId);
-    for (const c of seen.addedContents) seen.contents.delete(c);
     return null;
   }
   const unchanged =
@@ -414,7 +425,7 @@ function capTabs(tabs: LayoutTab[]): LayoutTab[] {
 /**
  * A document as read from storage or from the server, made valid (section 2.2's invariants). Never
  * throws: it collapses and flattens splits, evens out bad sizes and makes every split's sizes sum
- * to 1, drops the later duplicate of a content id and of a pane or tab id, refocuses to the first
+ * to 1, drops the later duplicate of a content id in one tab and of a pane or tab id, refocuses to the first
  * pane, drops the name of a plain tab, closes empty plain tabs and cuts to 12 tabs of 8 panes (it
  * reads only the first 48 tab entries). It says nothing about what it dropped: a caller that must
  * tell the owner compares the tab ids and contents going in and coming out. A
@@ -431,7 +442,6 @@ export function normaliseLayout(raw: unknown): TabLayout {
       contents: new Set(),
       nodesLeft: 0,
       added: [],
-      addedContents: [],
     };
     const tabIds = new Set<string>();
     const read: LayoutTab[] = [];
@@ -469,9 +479,11 @@ export function migrateV1(
   tabs: readonly { id: string; at: number }[],
   ids: IdSource = randomIds,
 ): TabLayout {
+  // v1 held a content once: a repeated entry is dropped (a document may repeat it across tabs).
+  const once = tabs.filter((t, i) => tabs.findIndex((u) => u.id === t.id) === i);
   return normaliseLayout({
     v: TAB_LAYOUT_VERSION,
-    tabs: tabs.map((t) => {
+    tabs: once.map((t) => {
       const leaf = ids.leaf();
       return {
         id: ids.tab(),

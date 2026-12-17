@@ -795,3 +795,118 @@ describe("leaves stay unique", () => {
     expect(new Set(contents).size).toBe(contents.length);
   });
 });
+
+describe("a content open in several groups, once in each (#799)", () => {
+  // c-a is open in both groups.
+  const twice = () =>
+    doc(
+      T(1, S("row", [L("a"), L("b")])),
+      T(2, S("row", [L("c"), L("a2", "c-a")])),
+      plain(3, "solo"),
+    );
+
+  it("the fixture is a valid document", () => expectValid(twice()));
+
+  it("prune closes every place of a gone content", () => {
+    const out = prune(twice(), ["c-a"]);
+    expect(out.tabs.map((t) => shape(t.root))).toEqual(["b", "c", "solo"]);
+    expectValid(out);
+  });
+
+  it("a pane dropped into a group that already shows its content is refused", () => {
+    const layout = twice();
+    const edge = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("b") },
+      "right",
+    );
+    expect(edge).toEqual({ layout, refused: "already-in-group" });
+    // The centre trades: either side would end with the content twice.
+    const swap = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("c") },
+      { tabId: tid(1), leafId: pid("b") },
+      "center",
+    );
+    expect(swap.refused).toBeNull();
+    expectValid(swap.layout);
+    const into = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("c") },
+      { tabId: tid(1), leafId: pid("a") },
+      "center",
+    );
+    expect(into).toEqual({ layout, refused: "already-in-group" });
+    const twin = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("b") },
+      "center",
+    );
+    expect(twin).toEqual({ layout, refused: "already-in-group" });
+    // An edge keeps the target pane: dropping a2 beside a would show c-a twice.
+    const beside = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("a") },
+      "left",
+    );
+    expect(beside).toEqual({ layout, refused: "already-in-group" });
+    const back = dropLeaf(
+      layout,
+      { tabId: tid(1), leafId: pid("b") },
+      { tabId: tid(2), leafId: pid("a2") },
+      "center",
+    );
+    expect(back).toEqual({ layout, refused: "already-in-group" });
+  });
+});
+
+describe("openContent with keep: the place elsewhere stays (#799's picker)", () => {
+  const layout = () =>
+    doc(
+      T(1, S("row", [L("a"), L("e", null)]), { focus: "e" }),
+      T(2, S("row", [L("b"), L("c")])),
+      plain(3, "solo"),
+    );
+
+  it("fills the pane and leaves the content's other group and plain tab as they are", () => {
+    const fromGroup = openContent(layout(), "c-b", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(fromGroup.refused).toBeNull();
+    expect(fromGroup.layout.tabs.map((t) => shape(t.root))).toEqual([
+      "row[0.5,0.5](a e)",
+      "row[0.5,0.5](b c)",
+      "solo",
+    ]);
+    expect(findLeaf(tabOf(fromGroup.layout, tid(1))!.root, pid("e"))?.c).toBe("c-b");
+    expect(tabOf(fromGroup.layout, tid(1))).toMatchObject({ focus: pid("e"), at: 50 });
+    expectValid(fromGroup.layout);
+
+    const fromPlain = openContent(layout(), "c-solo", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(fromPlain.layout.tabs).toHaveLength(3);
+    expectValid(fromPlain.layout);
+  });
+
+  it("a content already in the target's group is focused there, never repeated", () => {
+    const r = openContent(layout(), "c-a", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(findLeaf(tabOf(r.layout, tid(1))!.root, pid("e"))?.c).toBeNull();
+    expect(tabOf(r.layout, tid(1))).toMatchObject({ focus: pid("a") });
+  });
+
+  it("without keep it still moves (other flows are unchanged)", () => {
+    const r = openContent(layout(), "c-solo", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+    });
+    expect(r.layout.tabs).toHaveLength(2);
+  });
+});

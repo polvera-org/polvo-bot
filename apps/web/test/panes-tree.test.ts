@@ -248,11 +248,11 @@ describe("normaliseLayout", () => {
     expectValid(out);
   });
 
-  it("drops the later duplicate of a content, of a pane id and of a tab id", () => {
+  it("drops the later duplicate of a content in one tab, of a pane id and of a tab id", () => {
     const out = normaliseLayout(
       doc(
         plain(1, "a"),
-        T(2, S("row", [L("b"), L("a2", "c-a"), L("c")])),
+        T(2, S("row", [L("b"), L("b2", "c-b"), L("c")])),
         T(1, L("other")),
         T(3, S("row", [L("d"), { t: "leaf", id: pid("b"), c: "c-new" }])),
       ),
@@ -263,6 +263,13 @@ describe("normaliseLayout", () => {
       "row[0.5001,0.4999](b c)",
       "d",
     ]);
+    expectValid(out);
+  });
+
+  it("keeps a content open in another tab too: once per tab (#799)", () => {
+    const raw = doc(plain(1, "a"), T(2, S("row", [L("b"), L("a2", "c-a")])));
+    const out = normaliseLayout(raw);
+    expect(out).toBe(raw);
     expectValid(out);
   });
 

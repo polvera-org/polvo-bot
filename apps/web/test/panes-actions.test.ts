@@ -124,3 +124,29 @@ describe("pane actions", () => {
     expect(w.layout()).toBe(layout);
   });
 });
+
+describe("open with ifEmpty: a pane filled meanwhile is not taken over (#799)", () => {
+  const withHole = () => layoutOf(tabOf(1, row([leaf("a", A), leaf("e", null)]), { focus: "e" }));
+
+  it("the pane still empty: the content fills it", () => {
+    const w = world(withHole(), { stage: 0, active: "e" });
+    w.actions.open(B, "here", paneId("e"), { keep: true, ifEmpty: true });
+    const root = w.layout().tabs[0]!.root;
+    expect(root.t === "split" && root.kids.map((k) => k.t === "leaf" && k.c)).toEqual([A, B]);
+  });
+
+  it("the pane filled or gone by then: the content opens as a tab of its own", () => {
+    for (const later of [
+      layoutOf(tabOf(1, row([leaf("a", A), leaf("e", C)]), { focus: "e" })),
+      layoutOf(tabOf(1, leaf("a", A))),
+    ]) {
+      // The store as it is once the first message came back: pane e filled, or closed.
+      const fresh = world(later, { stage: 0, active: "e" });
+      fresh.actions.open(B, "here", paneId("e"), { keep: true, ifEmpty: true });
+      expect(fresh.layout().tabs).toHaveLength(2);
+      expect(fresh.layout().tabs[0]).toEqual(later.tabs[0]);
+      expect(fresh.layout().tabs[1]!.root).toMatchObject({ t: "leaf", c: B });
+      expect(fresh.went.at(-1)).toEqual({ url: `/chat/${B}`, replace: false });
+    }
+  });
+});
