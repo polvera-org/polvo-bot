@@ -39,7 +39,7 @@ import { chat, rng } from "./panes-helpers";
 /**
  * Random sequences of every op (seeded, so a failure repeats with its seed), checking after each
  * step that the document is one the server accepts (section 2.2: at most 12 tabs and 8 panes per
- * tab, focus a leaf, a content in one place only, ids unique, names and sizes in bounds), that the
+ * tab, focus a leaf, a content once per tab, ids unique, names and sizes in bounds), that the
  * client's own form holds (sizes sum to 1 at 4 decimals; `normaliseLayout` leaves it as it is),
  * that a refusal changes nothing, and that an op changing nothing returns the same object.
  */
@@ -70,6 +70,8 @@ interface World {
   int: (n: number) => number;
   ids: IdSource;
   at: () => number;
+  /** `keep` on an open (#799), from a stream of its own so the other draws stay as they were. */
+  keep: () => boolean;
 }
 
 function anyPlace(w: World, layout: TabLayout) {
@@ -94,14 +96,16 @@ const STEPS: [number, Step][] = [
       const mode = w.pick(MODES);
       const stage = w.pick(STAGES);
       const target = p && w.int(5) > 0 ? { tabId: p.tab.id, leafId: p.leafId } : null;
+      // keep (#799's picker): a content may then be open in several tabs, once in each.
+      const keep = w.keep();
       return {
-        name: `open ${mode}`,
+        name: `open ${mode}${keep ? " keep" : ""}`,
         out: openContent(
           l,
           w.int(40) === 0 ? w.pick(BAD_CONTENTS) : w.pick(CONTENTS),
           mode,
           w.at(),
-          { ids: w.ids, target, roomFor: stage && roomOn(stage) },
+          { ids: w.ids, target, roomFor: stage && roomOn(stage), keep },
         ),
       };
     },
@@ -275,10 +279,11 @@ function checkForm(layout: TabLayout, where: string): void {
       expect(Math.min(...units), where).toBeGreaterThanOrEqual(1);
     }
   }
-  const contents = layout.tabs.flatMap((t) =>
-    leavesOf(t.root).flatMap((l) => (l.c === null ? [] : [l.c])),
-  );
-  expect(new Set(contents).size, where).toBe(contents.length);
+  // A content is open once per tab (#799): several tabs may hold it.
+  for (const t of layout.tabs) {
+    const contents = leavesOf(t.root).flatMap((l) => (l.c === null ? [] : [l.c]));
+    expect(new Set(contents).size, where).toBe(contents.length);
+  }
   expect(normaliseLayout(layout), `${where}: not in normal form`).toBe(layout);
 }
 
@@ -287,12 +292,14 @@ const reached = { refused: new Set<string>(), maxPanes: 0, maxTabs: 0, groups: 0
 
 function run(seed: number, steps: number): void {
   const random = rng(seed);
+  const keepRandom = rng(seed + 1_000_000);
   let clock = 1_000;
   const w: World = {
     pick: (xs) => xs[Math.floor(random() * xs.length)]!,
     int: (n) => Math.floor(random() * n),
     ids: counterIds(),
     at: () => (clock += 1 + Math.floor(random() * 3)),
+    keep: () => keepRandom() < 0.5,
   };
   let layout: TabLayout = EMPTY_LAYOUT;
   for (let i = 0; i < steps; i++) {
@@ -327,6 +334,7 @@ describe("layout invariants over random op sequences", () => {
   it("hold after every step (150 sequences of 60 steps)", () => {
     for (let seed = 1; seed <= 150; seed++) run(seed, 60);
     expect([...reached.refused].sort()).toEqual([
+      "already-in-group",
       "bad-content",
       "cap",
       "group-in-group",
@@ -341,6 +349,7 @@ describe("layout invariants over random op sequences", () => {
 
   it("normaliseLayout repairs randomly broken documents into valid, normal ones", () => {
     const random = rng(7);
+    const keepRandom = rng(8);
     const mutate = (x: unknown, depth = 0): unknown => {
       if (depth > 12 || random() < 0.05)
         return [null, 1, "x", [], {}, -1, 1e300, Number.NaN][Math.floor(random() * 8)];
@@ -362,6 +371,7 @@ describe("layout invariants over random op sequences", () => {
         int: (n) => Math.floor(random() * n),
         ids: counterIds(),
         at: () => Math.floor(random() * 1e6),
+        keep: () => keepRandom() < 0.5,
       };
       for (let i = 0; i < 40; i++) {
         let roll = w.int(TOTAL);

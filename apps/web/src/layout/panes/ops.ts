@@ -324,7 +324,8 @@ const shows = (tab: LayoutTab, content: string | null, exceptLeafId: string): bo
 
 /**
  * Whether moving pane `sl` of `st` onto pane `tl` of another tab `tt` would leave a tab showing
- * one content twice: the moved content already in `tt`, or (a centre trade) `tl`'s in `st`.
+ * one content twice: the moved content already in `tt` (`tl` too, on an edge, as it stays), or on
+ * a centre trade, in `tt` beside `tl` or `tl`'s in `st` beside `sl`.
  */
 const twiceAfterMove = (
   st: LayoutTab,
@@ -333,7 +334,8 @@ const twiceAfterMove = (
   tl: PaneLeaf,
   zone: DropZone,
 ): boolean =>
-  st !== tt && (shows(tt, sl.c, tl.id) || (zone === "center" && shows(st, tl.c, sl.id)));
+  st !== tt &&
+  (zone === "center" ? shows(tt, sl.c, tl.id) || shows(st, tl.c, sl.id) : shows(tt, sl.c, sl.id));
 
 /**
  * Over 12 tabs: closes the plain tab seen longest ago, again until 12. Never a group, never a tab
@@ -405,11 +407,17 @@ export interface OpenOptions extends OpOptions {
    * or missing (no tab on stage, a routed screen): every mode opens as `tab`.
    */
   target?: Place | null;
+  /**
+   * A content open in another tab stays there too, and opens in the target as well (the empty
+   * pane's chat picker, #799). Never twice in one tab: already in the target's tab, it is focused.
+   */
+  keep?: boolean;
 }
 
 /**
- * Opens a content. One place only: a content already open is focused (`tab`, or already in the
- * target's tab) or moved here (`right`, `below`, `here`; its old pane closes as `closeLeaf` does).
+ * Opens a content. A content already open is focused (`tab`, or already in the target's tab) or
+ * moved here (`right`, `below`, `here`; its old pane closes as `closeLeaf` does), or with `keep`
+ * opened here as well.
  * `right` and `below` on an empty target pane fill it. A new tab goes at the end, and the plain
  * tab seen longest ago closes when that makes 13. The tab it lands in gets `at`.
  */
@@ -425,8 +433,9 @@ export function openContent(
   const tab = opts.target ? tabOf(layout, opts.target.tabId) : null;
   const leaf = tab && opts.target ? findLeaf(tab.root, opts.target.leafId) : null;
   if (mode === "tab" || !tab || !leaf) return openAsTab(layout, content, at, opts);
-  if (found && found.tab.id === tab.id) return ok(touch(layout, tab.id, found.leaf.id, at));
-  const away = found ? closeLeaf(layout, found.tab.id, found.leaf.id) : layout;
+  const here = leavesOf(tab.root).find((l) => l.c === content);
+  if (here) return ok(touch(layout, tab.id, here.id, at));
+  const away = found && !opts.keep ? closeLeaf(layout, found.tab.id, found.leaf.id) : layout;
   if (mode === "here" || leaf.c === null) {
     const filled: PaneLeaf = { ...leaf, c: content };
     const fill = (t: LayoutTab) => ({
@@ -548,10 +557,7 @@ export function ungroup(layout: TabLayout, tabId: string, ids: IdSource = random
   const at = layout.tabs.findIndex((t) => t.id === tabId);
   const group = layout.tabs[at];
   if (!group || !isGroup(group)) return ok(layout);
-  // A content that has a plain tab already keeps that one: no second plain tab of it (#799).
-  const hasPlain = (c: string) =>
-    layout.tabs.some((t) => t.id !== tabId && !isGroup(t) && focusLeaf(t)?.c === c);
-  const filled = leavesOf(group.root).filter((l) => l.c !== null && !hasPlain(l.c));
+  const filled = leavesOf(group.root).filter((l) => l.c !== null);
   if (filled.length === 0) return ok(closeTab(layout, tabId));
   const keeper = filled.find((l) => l.id === group.focus) ?? filled[0]!;
   const tabs: LayoutTab[] = [];

@@ -271,9 +271,6 @@ describe("normaliseLayout", () => {
     const out = normaliseLayout(raw);
     expect(out).toBe(raw);
     expectValid(out);
-    // A second plain tab of a content adds nothing: the later one is dropped.
-    const plainTwice = normaliseLayout(doc(plain(1, "a"), raw.tabs[1]!, T(3, L("a3", "c-a"))));
-    expect(plainTwice.tabs.map((t) => t.id)).toEqual([tid(1), tid(2)]);
   });
 
   it("refocuses to the first pane, drops a plain tab's name and trims a group's", () => {

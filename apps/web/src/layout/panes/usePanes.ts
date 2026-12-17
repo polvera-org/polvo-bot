@@ -90,9 +90,10 @@ export interface PaneActions {
    * Opens a content (`openContent`): `tab` in a tab of its own (pushed onto the history), `right`
    * or `below` beside the active pane, `here` in the pane `hereLeafId` (else the active one); an
    * empty active pane is filled. Already open: focused, or moved here. A refusal (8 panes, no
-   * room, 12 tabs) says why in a toast and changes nothing.
+   * room, 12 tabs) says why in a toast and changes nothing. `keep`: a content open in another tab
+   * stays there too (the empty pane's chat picker, #799); never twice in one group.
    */
-  open: (content: string, mode: OpenMode, hereLeafId?: string) => void;
+  open: (content: string, mode: OpenMode, hereLeafId?: string, opts?: { keep?: boolean }) => void;
   /**
    * An empty pane right of (`row`) or below (`col`) `leafId`, else the active pane, which becomes
    * the active one. Refused at 8 panes, or when a half would be under 240 x 150 px here.
@@ -217,12 +218,12 @@ export function paneActions(deps: PaneDeps): PaneActions {
       const next = neighbour(layoutRects(tab.root), activeLeafId, dir);
       if (next !== null) focusPane(next);
     },
-    open: (content, mode, hereLeafId) => {
+    open: (content, mode, hereLeafId, opts) => {
       const leafId = hereLeafId ?? activeLeafId;
       const target = stageTabId !== null && leafId !== null ? { tabId: stageTabId, leafId } : null;
       const dir = mode === "below" ? "col" : "row";
       const next = apply(
-        (l) => openContent(l, content, mode, Date.now(), { ...room(), target }),
+        (l) => openContent(l, content, mode, Date.now(), { ...room(), target, keep: opts?.keep }),
         dir,
       );
       if (!next) return;

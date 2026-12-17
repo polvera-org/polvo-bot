@@ -845,6 +845,14 @@ describe("a content open in several groups, once in each (#799)", () => {
       "center",
     );
     expect(twin).toEqual({ layout, refused: "already-in-group" });
+    // An edge keeps the target pane: dropping a2 beside a would show c-a twice.
+    const beside = dropLeaf(
+      layout,
+      { tabId: tid(2), leafId: pid("a2") },
+      { tabId: tid(1), leafId: pid("a") },
+      "left",
+    );
+    expect(beside).toEqual({ layout, refused: "already-in-group" });
     const back = dropLeaf(
       layout,
       { tabId: tid(1), leafId: pid("b") },
@@ -853,17 +861,52 @@ describe("a content open in several groups, once in each (#799)", () => {
     );
     expect(back).toEqual({ layout, refused: "already-in-group" });
   });
+});
 
-  it("ungroup does not make a second plain tab of a content that has one", () => {
-    const layout = doc(T(1, S("row", [L("a"), L("b")])), plain(2, "b2", 5));
-    const withB = {
-      ...layout,
-      tabs: [layout.tabs[0]!, { ...layout.tabs[1]!, root: L("b2", "c-b") }],
-    };
-    expectValid(withB);
-    const r = ungroup(withB, tid(1), counterIds());
-    expect(r.refused).toBeNull();
-    expect(r.layout.tabs.map((t) => shape(t.root))).toEqual(["a", "b2"]);
-    expectValid(r.layout);
+describe("openContent with keep: the place elsewhere stays (#799's picker)", () => {
+  const layout = () =>
+    doc(
+      T(1, S("row", [L("a"), L("e", null)]), { focus: "e" }),
+      T(2, S("row", [L("b"), L("c")])),
+      plain(3, "solo"),
+    );
+
+  it("fills the pane and leaves the content's other group and plain tab as they are", () => {
+    const fromGroup = openContent(layout(), "c-b", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(fromGroup.refused).toBeNull();
+    expect(fromGroup.layout.tabs.map((t) => shape(t.root))).toEqual([
+      "row[0.5,0.5](a e)",
+      "row[0.5,0.5](b c)",
+      "solo",
+    ]);
+    expect(findLeaf(tabOf(fromGroup.layout, tid(1))!.root, pid("e"))?.c).toBe("c-b");
+    expect(tabOf(fromGroup.layout, tid(1))).toMatchObject({ focus: pid("e"), at: 50 });
+    expectValid(fromGroup.layout);
+
+    const fromPlain = openContent(layout(), "c-solo", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(fromPlain.layout.tabs).toHaveLength(3);
+    expectValid(fromPlain.layout);
+  });
+
+  it("a content already in the target's group is focused there, never repeated", () => {
+    const r = openContent(layout(), "c-a", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+      keep: true,
+    });
+    expect(findLeaf(tabOf(r.layout, tid(1))!.root, pid("e"))?.c).toBeNull();
+    expect(tabOf(r.layout, tid(1))).toMatchObject({ focus: pid("a") });
+  });
+
+  it("without keep it still moves (other flows are unchanged)", () => {
+    const r = openContent(layout(), "c-solo", "here", 50, {
+      target: { tabId: tid(1), leafId: pid("e") },
+    });
+    expect(r.layout.tabs).toHaveLength(2);
   });
 });

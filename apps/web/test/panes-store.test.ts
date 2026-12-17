@@ -326,7 +326,7 @@ describe("what a read had to drop is said once", () => {
   it("a repaired cache: the lost contents are counted, once per value", async () => {
     const { storage, store, notices } = setup();
     const { tabs } = plainLayout(["a", "b"]);
-    // Two tabs hold the same chat: the later is dropped by the repair.
+    // Two tabs hold the same chat: both stay (#799, once per tab); the bad tab's chat is lost.
     const dup = { ...tabs[1]!, root: { ...tabs[1]!.root, c: "a" } };
     const third = plainLayout(["c"], 2).tabs[0]!;
     const bad = { ...third, root: { t: "leaf", id: "no", c: "c" }, focus: "no" };
@@ -334,7 +334,7 @@ describe("what a read had to drop is said once", () => {
       v2Key("s"),
       JSON.stringify({ v: 2, rev: 1, dirty: false, tabs: [tabs[0], dup, bad] }),
     );
-    expect(contents(store.read("s").layout)).toEqual(["a"]);
+    expect(contents(store.read("s").layout)).toEqual(["a", "a"]);
     store.read("s");
     await settle();
     expect(notices).toEqual([{ spaceId: "s", lost: 1, unreadable: false }]);
@@ -394,6 +394,7 @@ describe("what a read had to drop is said once", () => {
     const { store, notices } = setup();
     const doc = plainLayout(["a", "b"]);
     doc.tabs[1]!.root = { ...doc.tabs[1]!.root, c: "a" } as never;
+    doc.tabs[1]!.id = doc.tabs[0]!.id;
     store.adopt("s", doc, 1);
     await settle();
     expect(contents(store.read("s").layout)).toEqual(["a"]);

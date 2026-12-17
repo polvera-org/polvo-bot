@@ -425,8 +425,7 @@ function capTabs(tabs: LayoutTab[]): LayoutTab[] {
 /**
  * A document as read from storage or from the server, made valid (section 2.2's invariants). Never
  * throws: it collapses and flattens splits, evens out bad sizes and makes every split's sizes sum
- * to 1, drops the later duplicate of a content id in one tab, a later plain tab of a content that
- * has one, and the later duplicate of a pane or tab id, refocuses to the first
+ * to 1, drops the later duplicate of a content id in one tab and of a pane or tab id, refocuses to the first
  * pane, drops the name of a plain tab, closes empty plain tabs and cuts to 12 tabs of 8 panes (it
  * reads only the first 48 tab entries). It says nothing about what it dropped: a caller that must
  * tell the owner compares the tab ids and contents going in and coming out. A
@@ -445,8 +444,6 @@ export function normaliseLayout(raw: unknown): TabLayout {
       added: [],
     };
     const tabIds = new Set<string>();
-    /** The contents of the plain tabs kept: a content has one plain tab at most. */
-    const plainOf = new Set<string>();
     const read: LayoutTab[] = [];
     // A stored document holds 12 tabs; room for repairs, but entries past `MAX_READ_TABS` are not read.
     for (const rawTab of (raw.tabs as unknown[]).slice(0, MAX_READ_TABS)) {
@@ -454,12 +451,6 @@ export function normaliseLayout(raw: unknown): TabLayout {
       if (typeof id === "string" && tabIds.has(id)) continue;
       const tab = readTab(rawTab, seen);
       if (!tab) continue;
-      const solo = tab.root.t === "leaf" ? tab.root.c : null;
-      if (solo !== null && plainOf.has(solo)) {
-        for (const leafId of seen.added) seen.leafIds.delete(leafId);
-        continue;
-      }
-      if (solo !== null) plainOf.add(solo);
       tabIds.add(tab.id);
       read.push(tab);
     }
@@ -488,9 +479,11 @@ export function migrateV1(
   tabs: readonly { id: string; at: number }[],
   ids: IdSource = randomIds,
 ): TabLayout {
+  // v1 held a content once: a repeated entry is dropped (a document may repeat it across tabs).
+  const once = tabs.filter((t, i) => tabs.findIndex((u) => u.id === t.id) === i);
   return normaliseLayout({
     v: TAB_LAYOUT_VERSION,
-    tabs: tabs.map((t) => {
+    tabs: once.map((t) => {
       const leaf = ids.leaf();
       return {
         id: ids.tab(),
