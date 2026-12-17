@@ -47,7 +47,7 @@ import {
   type SlotOps,
 } from "../../src/sandbox/index.js";
 import { SlotError, sandboxEnv, sandboxPath, shimDir } from "../../src/sandbox/slot.js";
-import type { EgressProxy } from "../../src/egress/index.js";
+import type { EgressPolicy, EgressProxy, TrustedHost } from "../../src/egress/index.js";
 import { NETNS_LAUNCHER, netnsArgv } from "../../src/sandbox/netns.js";
 import type { StepNetwork } from "../../src/sandbox/runtime.js";
 
@@ -109,16 +109,18 @@ const SOCKET = "/data/untrusted/egress.sock";
 function fakeEgress(o: { socket?: string | null } = {}) {
   const grants: string[] = [];
   const revoked: string[] = [];
+  const policies: EgressPolicy[] = [];
   const egress = {
-    grant(token: string) {
+    grant(token: string, policy: EgressPolicy) {
       grants.push(token);
+      policies.push(policy);
       return { [Symbol.dispose]() {} };
     },
     revoke: (token: string) => void revoked.push(token),
     proxyUrl: (token: string) => `http://polvo:${token}@127.0.0.1:4422`,
     socketPath: () => (o.socket === undefined ? SOCKET : o.socket),
   } as unknown as EgressProxy;
-  return { egress, grants, revoked };
+  return { egress, grants, revoked, policies };
 }
 
 const git = (cwd: string, ...args: string[]) =>
@@ -202,16 +204,20 @@ function sandbox(
     cacheMaxBytes?: number;
     now?: () => Date;
     concurrency?: number;
+    /** The engine config's trusted hosts (#761), handed over as the API's whole config would. */
+    trusted?: TrustedHost[];
   } = {},
 ) {
   const session = o.session === undefined ? { checkoutPath: checkout, managedByPlugin: "github" } : o.session;
+  const config = {
+    isolation: o.isolation ?? "users",
+    untrustedPool: o.pool === undefined ? { first: SLOT, last: SLOT } : o.pool,
+    sandboxRegistry: ["registry.npmjs.org"],
+    dataDir,
+    egressTrusted: o.trusted ?? [],
+  };
   return createSandbox({
-    config: {
-      isolation: o.isolation ?? "users",
-      untrustedPool: o.pool === undefined ? { first: SLOT, last: SLOT } : o.pool,
-      sandboxRegistry: ["registry.npmjs.org"],
-      dataDir,
-    },
+    config,
     spaces: { resolve: () => Promise.resolve({ runAs: SPACE_UID }) },
     workspaces: { isRunning: () => false },
     redactor: { redact: (s: string) => s.replaceAll("hunter2", "[REDACTED]") },
@@ -568,6 +574,23 @@ describe("Sandbox.exec in a slot-owned copy (R-01, R-04, R-08)", () => {
     expect(rec.isolated).toEqual([]);
     expect(rec.commands.some((c) => c.argv.includes("polvo-sandbox"))).toBe(false);
     expect(eg.grants).toEqual([]);
+  });
+
+  it("gives a registry step no trusted host, even when the server lists some (#761)", async () => {
+    const rec = recordingOps();
+    const eg = fakeEgress();
+    await sandbox({
+      ops: rec.ops,
+      egress: eg.egress,
+      trusted: [
+        { host: "10.0.0.5", port: 22 },
+        { host: "100.101.102.103", port: 22 },
+      ],
+    }).exec(SPACE, { pluginId: "github", sessionId: "s", steps: [step("echo ran", "registry")] });
+    expect(eg.policies).toHaveLength(1);
+    expect(eg.policies[0]!.trusted ?? []).toEqual([]);
+    expect(eg.policies[0]!.allow).toEqual(["registry.npmjs.org"]);
+    expect(eg.policies[0]!.network).toBe("off");
   });
 
   it("gives the next batch (another space's) nothing of the last one", async () => {
