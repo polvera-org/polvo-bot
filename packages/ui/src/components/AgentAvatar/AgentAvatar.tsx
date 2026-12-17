@@ -151,6 +151,16 @@ function StateBadge({ badge }: { badge: Badge }) {
 }
 
 /**
+ * The working ring, behind the drawing: a turning arc in the working colour, so a busy agent reads
+ * at a glance next to an idle one. A whole, still ring when motion is off.
+ */
+function WorkingRing({ turning }: { turning: boolean }) {
+  return (
+    <span className="polvo-agent-avatar__working" aria-hidden="true" data-motion={turning ? "turning" : "still"} />
+  );
+}
+
+/**
  * An agent, drawn in its character style: by default a familiar flat silhouette in one muted
  * colour with the ink face every agent shares (`@polvo/character`'s `silhouette`). Same seed →
  * same agent, on every render and every screen.
@@ -252,15 +262,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
           dangerouslySetInnerHTML={{ __html: picture.markup }}
         />
       ) : null}
-      {state === "working" ? (
-        // The working ring: a turning arc in the working colour, so a busy agent reads at a
-        // glance next to an idle one. Still (a whole ring) when motion is off.
-        <span
-          className="polvo-agent-avatar__working"
-          aria-hidden="true"
-          data-motion={motion ? "turning" : "still"}
-        />
-      ) : null}
+      {state === "working" ? <WorkingRing turning={motion} /> : null}
       {badge ? <StateBadge badge={badge} /> : null}
     </span>
   );
