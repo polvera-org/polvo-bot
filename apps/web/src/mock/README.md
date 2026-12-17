@@ -197,7 +197,7 @@ All paths sit under `/api`. Space-scoped routes need an `x-space-id` header (`?s
 or they answer `space_forbidden`. `/me`, `/setup`, `/auth/*`, `/about` and `/spaces` are host-level.
 
 ```
-GET    /me
+GET    /me                           GET /me/tab-layout        PUT /me/tab-layout
 GET    /setup                        POST /setup
 POST   /auth/sign-in                 POST /auth/sign-out
 GET    /spaces                       POST /spaces              PATCH /spaces/:id
