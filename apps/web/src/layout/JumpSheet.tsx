@@ -1,7 +1,7 @@
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { AgentAvatar, EmptyState, Icon, Input, Sheet } from "@polvo/ui";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useAgents, useAutomations, useThreads } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
@@ -9,6 +9,8 @@ import { LinkRow } from "../components/LinkRow";
 import { agentSeed } from "../lib/agents";
 import { ALL_DESTINATIONS } from "./destinations";
 import { PLACES } from "./places";
+import { useOpenChoices, type OpenChoice } from "./panes/OpenItems";
+import { useStage } from "./panes/useStage";
 import { faceOfThread } from "./status";
 
 interface Jump {
@@ -18,6 +20,8 @@ interface Jump {
   hint?: string;
   to: string;
   icon: ReactNode;
+  /** A chat's content id (its thread): what "Open anything" puts in a tab or a split. */
+  content?: string;
   /** Lowercase text the query is matched against. */
   haystack: string;
 }
@@ -44,6 +48,7 @@ function useJumps(): Jump[] {
       label: t.title,
       hint: t.kind === "routine" ? "Routine" : (agent?.job ?? undefined),
       to: `/chat/${t.id}`,
+      content: t.id,
       icon:
         t.kind === "agent" ? (
           // The same face as in the chat list: who is busy, who needs you.
@@ -101,21 +106,68 @@ export function matchesQuery(haystack: string, query: string): boolean {
   return words.every((w) => haystack.includes(w));
 }
 
+/** The keys that choose where a chat opens: Ctrl/Cmd splits right, Shift splits below. */
+interface Chord {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
+/**
+ * Where Enter puts a chat (blueprint 2.12): a new tab; with Ctrl/Cmd beside the active pane
+ * (right); with Shift below it. A phone, or no tab to split beside, always gets a tab.
+ */
+export function targetOf(e: Chord, splits: boolean): OpenChoice {
+  if (!splits) return "tab";
+  if (e.ctrlKey || e.metaKey) return "right";
+  return e.shiftKey ? "below" : "tab";
+}
+
 function Results({
   query,
   inputRef,
   onPick,
+  activateRef,
 }: {
   query: string;
   inputRef: { current: HTMLElement | null };
   /** A result was chosen (also when it is the screen you are already on). */
   onPick: () => void;
+  /** Where the sheet's search box asks for the nth row to be chosen with a chord. */
+  activateRef: { current: ((index: number, e: Chord) => boolean) | null };
 }) {
   const jumps = useJumps();
   const list = useRef<HTMLDivElement>(null);
   const visible = jumps.filter((j) => matchesQuery(j.haystack, query));
+  const { tabs, open } = useStage();
+  const choices = useOpenChoices();
+  const openNow = new Set(tabs.flatMap((t) => t.panes.flatMap((p) => p.content ?? [])));
+  // The rows as drawn, group by group: the order the links are in.
+  const rows = GROUP_ORDER.flatMap((group) => visible.filter((j) => j.group === group));
+
+  /** Chooses row `index`. A chat opens where the chord says (false: not a chat, a link does it). */
+  const choose = (index: number, e: Chord): boolean => {
+    const content = rows[index]?.content;
+    if (content === undefined) return false;
+    open(content, targetOf(e, choices !== null));
+    onPick();
+    return true;
+  };
+  useLayoutEffect(() => {
+    activateRef.current = choose;
+    return () => {
+      activateRef.current = null;
+    };
+  });
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Enter") {
+      const links = Array.from(list.current?.querySelectorAll<HTMLElement>("a") ?? []);
+      const at = links.indexOf(document.activeElement as HTMLElement);
+      // Not a click: a chord on a link would open a browser tab.
+      if (at >= 0 && choose(at, e)) e.preventDefault();
+      return;
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const links = Array.from(list.current?.querySelectorAll<HTMLElement>("a") ?? []);
     const at = links.indexOf(document.activeElement as HTMLElement);
@@ -148,7 +200,14 @@ function Results({
           <section key={group} className="jump__group" aria-label={group}>
             <h3 className="jump__group-title polvo-label">{group}</h3>
             {rows.map((j) => (
-              <LinkRow key={j.id} to={j.to} icon={j.icon} label={j.label} description={j.hint} />
+              <LinkRow
+                key={j.id}
+                to={j.to}
+                icon={j.icon}
+                label={j.label}
+                description={j.hint}
+                value={j.content !== undefined && openNow.has(j.content) ? "open" : undefined}
+              />
             ))}
           </section>
         );
@@ -165,6 +224,8 @@ export function JumpSheet({ open, onClose }: { open: boolean; onClose: () => voi
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const activateRef = useRef<((index: number, e: Chord) => boolean) | null>(null);
+  const splits = useOpenChoices() !== null;
 
   function close() {
     setQuery("");
@@ -178,7 +239,7 @@ export function JumpSheet({ open, onClose }: { open: boolean; onClose: () => voi
       links?.[0]?.focus();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      links?.[0]?.click();
+      if (!activateRef.current?.(0, e)) links?.[0]?.click();
     }
   }
 
@@ -205,8 +266,16 @@ export function JumpSheet({ open, onClose }: { open: boolean; onClose: () => voi
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
           />
+          {splits ? (
+            <p className="jump__keys">
+              <kbd>Enter</kbd> new tab · <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> split right ·{" "}
+              <kbd>Shift</kbd>+<kbd>Enter</kbd> split below
+            </p>
+          ) : null}
         </div>
-        {open ? <Results query={query} inputRef={inputRef} onPick={close} /> : null}
+        {open ? (
+          <Results query={query} inputRef={inputRef} onPick={close} activateRef={activateRef} />
+        ) : null}
       </div>
     </Sheet>
   );

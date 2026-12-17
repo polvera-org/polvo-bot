@@ -16,7 +16,9 @@ export const stageRoutes: RouteObject[] = [
       { id: STAGE_ROUTE.chat, path: "chat/:threadId" },
       { id: STAGE_ROUTE.spaceFile, path: "folders/space/*" },
       { id: STAGE_ROUTE.file, path: "folders/:workspaceId/*" },
-      { id: STAGE_ROUTE.tabs, path: "tabs/:tabId" },
+      // `/tabs/<id>/files` is the same pane with the Folders sidebar beside it (blueprint 2.12): one
+      // route, so the stage keeps its one id for both.
+      { id: STAGE_ROUTE.tabs, path: "tabs/:tabId/files?" },
     ],
   },
 ];

@@ -1,4 +1,5 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { Icon, IconButton } from "@polvo/ui";
 
 import { NewChatMenu } from "./NewChatMenu";
@@ -10,8 +11,16 @@ import { useTabKeys } from "./useTabKeys";
 import "./topbar.css";
 
 /**
+ * Opens the jump sheet ("Open anything") the way its key does: the shell owns the sheet and
+ * listens for Ctrl/Cmd+K on the document, so the bar's button presses that key for it.
+ */
+function openAnything() {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+}
+
+/**
  * The bar at the top of the stage on tablet and desktop: the open chats as window tabs, "+" and
- * "⌄" right after them, and at the far end, while a tab is on stage, its pane count and split
+ * "⌄" right after them, then the search ("Open anything"), and at the far end, while a tab is on stage, its pane count and split
  * buttons, then the controls of the active pane (it puts them there itself). On any other screen the tabs stay, with none selected.
  */
 export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) => void }) {
@@ -30,6 +39,13 @@ export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) =
               aria-label="Open chats"
             />
           )}
+        />
+        <IconButton
+          className="on-band"
+          icon={<Icon icon={MagnifyingGlassIcon} />}
+          aria-label="Open anything"
+          title="Open anything (Ctrl+K)"
+          onClick={openAnything}
         />
       </div>
       <div className="shell-bar__gap" />

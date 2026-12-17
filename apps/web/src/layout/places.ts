@@ -9,6 +9,7 @@ import type { CallScreenArea, NavSectionId } from "@polvo/shared";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
+import { tabAddressOf } from "./panes/address";
 
 /**
  * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
@@ -105,6 +106,9 @@ const clean = (pathname: string) => pathname.replace(/\/+$/, "") || "/";
 
 /** The place a path belongs to, or null for a path the app does not know. */
 export function placeOf(pathname: string): PlaceId | null {
+  // An empty pane's "Or browse your files" (`/tabs/<id>/files`) is the Folders place's sidebar
+  // beside that pane; any other empty pane address belongs to no place.
+  if (tabAddressOf(pathname)?.files) return "folders";
   return SEGMENTS[clean(pathname).split("/")[1] ?? ""] ?? null;
 }
 
