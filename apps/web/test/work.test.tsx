@@ -20,7 +20,7 @@ import { rid } from "../src/mock/fixtures/chat";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { NetworkSection } from "../src/routes/chat/Activity";
-import { IsolationReportView } from "../src/routes/settings/SecuritySettings";
+import { IsolationReportView, TrustedHostsView } from "../src/routes/settings/SecuritySettings";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 import { renderApp, startMockServer } from "./helpers";
@@ -279,5 +279,32 @@ describe("Settings › Security", () => {
     expect(within(computer).getByText("check api-environ-refused")).toBeInTheDocument();
     expect(computer).toHaveTextContent("Fail");
     expect(computer).toHaveTextContent("No run gets the computer");
+  });
+
+  it("shows the owner the trusted hosts, read-only, and says none are set in the demo", async () => {
+    renderApp("/settings/security", polvera);
+    const list = await screen.findByTestId("trusted-hosts", {}, { timeout: 3000 });
+    expect(list).toHaveTextContent("No trusted hosts");
+    expect(list).toHaveTextContent("POLVO_EGRESS_TRUSTED_HOSTS");
+    expect(within(list).queryByRole("button")).toBeNull();
+    expect(within(list).queryByRole("textbox")).toBeNull();
+  });
+
+  it("lists each trusted host with its port, IPv6 in brackets, and what it gives up", () => {
+    render(
+      <TrustedHostsView
+        items={[
+          { host: "10.0.0.5", port: 22 },
+          { host: "build.example.com", port: 443 },
+          { host: "fd7a:115c:a1e0::1", port: 2222 },
+        ]}
+      />,
+    );
+    const list = screen.getByRole("region", { name: "Trusted hosts" });
+    expect(within(list).getByText("10.0.0.5:22")).toBeInTheDocument();
+    expect(within(list).getByText("build.example.com:443")).toBeInTheDocument();
+    expect(within(list).getByText("[fd7a:115c:a1e0::1]:2222")).toBeInTheDocument();
+    expect(list).toHaveTextContent(/every run may reach/i);
+    expect(list).not.toHaveTextContent("No trusted hosts");
   });
 });

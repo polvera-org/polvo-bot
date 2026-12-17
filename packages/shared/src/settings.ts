@@ -118,6 +118,16 @@ export const isolationReportSchema = z.object({
 export type IsolationReportDto = z.infer<typeof isolationReportSchema>;
 
 /**
+ * `POLVO_EGRESS_TRUSTED_HOSTS` as the running server holds it (`GET /api/instance/trusted-hosts`,
+ * owner only, read-only): exact `host:port` targets every run may reach through the egress proxy,
+ * private-network addresses included when listed. Set in the host's configuration only.
+ */
+export const trustedHostsSchema = z.object({
+  items: z.array(z.object({ host: z.string(), port: z.number().int().min(1).max(65535) })),
+});
+export type TrustedHostsDto = z.infer<typeof trustedHostsSchema>;
+
+/**
  * Settings of the active space that the spaces list does not carry (`GET/PATCH /space/settings`,
  * space-scoped). The time zone is the one schedules read in.
  */

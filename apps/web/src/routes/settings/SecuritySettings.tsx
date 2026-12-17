@@ -4,7 +4,17 @@ import { EGRESS_DAYS_MAX } from "@polvo/shared";
 import { Badge, Icon, NavRow, RowGroup, SegmentedControl, Select, Switch, Toolbar, useToast } from "@polvo/ui";
 import { useState } from "react";
 
-import { errorMessage, useIsolation, useSpaceEgress, useSpaceSettings, useUpdateSpaceSettings, type IsolationReport, type SpaceEgress } from "../../api";
+import {
+  errorMessage,
+  useIsolation,
+  useSpaceEgress,
+  useSpaceSettings,
+  useTrustedHosts,
+  useUpdateSpaceSettings,
+  type IsolationReport,
+  type SpaceEgress,
+  type TrustedHost,
+} from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
@@ -93,6 +103,37 @@ export function IsolationReportView({ report }: { report: IsolationReport }) {
   );
 }
 
+/** "10.0.0.5:22", "[fd7a::1]:22": the entry as it is written, port always shown. */
+export const trustedTarget = (h: TrustedHost): string =>
+  `${h.host.includes(":") ? `[${h.host}]` : h.host}:${h.port}`;
+
+/**
+ * `POLVO_EGRESS_TRUSTED_HOSTS` (#761), read-only: it is set in the server's configuration, never
+ * here. Owner only, like the self-test.
+ */
+export function TrustedHostsView({ items }: { items: readonly TrustedHost[] }) {
+  return (
+    <RowGroup title="Trusted hosts" aside={String(items.length)} data-testid="trusted-hosts">
+      {items.length === 0 ? (
+        <NavRow
+          label="No trusted hosts"
+          description="Agents reach public hosts on port 443 only. To let them reach a machine of yours, list it as host:port in POLVO_EGRESS_TRUSTED_HOSTS in the server's configuration."
+        />
+      ) : (
+        <>
+          {items.map((h) => (
+            <NavRow key={trustedTarget(h)} label={<span className="set-mono">{trustedTarget(h)}</span>} />
+          ))}
+          <NavRow
+            label="Set in the server's configuration"
+            description="Every run may reach these hosts on these ports, private addresses included, with its network on or off. A run tricked by what it reads can too."
+          />
+        </>
+      )}
+    </RowGroup>
+  );
+}
+
 function ProductionSwitch() {
   const settings = useSpaceSettings();
   const update = useUpdateSpaceSettings();
@@ -135,6 +176,7 @@ export function SecuritySettings() {
   const [scope, setScope] = useState<"all" | "refused">("all");
   const egress = useSpaceEgress({ days, refused: scope === "refused" });
   const isolation = useIsolation();
+  const trusted = useTrustedHosts();
   const span = EGRESS_DAY_OPTIONS.find((o) => o.value === String(days))?.label.toLowerCase();
 
   return (
@@ -198,6 +240,7 @@ export function SecuritySettings() {
           </RowGroup>
         )}
       </QueryView>
+      {trusted.data ? <TrustedHostsView items={trusted.data} /> : null}
       {isolation.data ? <IsolationReportView report={isolation.data} /> : null}
       </div>
     </PageScaffold>

@@ -1,6 +1,8 @@
 // The network side of the configuration: the trusted proxy, the allowed `Host` names, the hosts a
-// run may reach with network off, the side ports and the GitHub bases of dev and test setups.
-import { normalizeHostPattern } from "@polvo/engine";
+// run may reach with network off, the trusted hosts every run may reach, the side ports and the
+// GitHub bases of dev and test setups.
+import { normalizeHostPattern, parseTrustedHost } from "@polvo/engine";
+import type { TrustedHost, TrustedHostParse } from "@polvo/engine";
 import { isLoopbackHttpUrl } from "@polvo/workspaces";
 
 import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustsLoopback } from "../http/trusted-proxy.js";
@@ -64,6 +66,36 @@ export function egressAllowFrom(r: Reader, warnings: string[]): string[] {
     else out.push(host);
   }
   return out;
+}
+
+const TRUSTED_HOST_WHY: Record<Exclude<TrustedHostParse, { ok: true }>["why"], string> = {
+  host: "is not a host name or an IP address (no *.domain; IPv6 in brackets, as [fd7a::1]:22)",
+  port: "has no port from 1 to 65535 (host:port, one port per entry)",
+  never: "is loopback, link-local or another address no run may reach",
+};
+
+/**
+ * `POLVO_EGRESS_TRUSTED_HOSTS` (#761): exact `host:port` targets every run may reach through the
+ * egress proxy, network on or off, on that port, private-network addresses included when listed
+ * (engine egress/policy.ts). Separated by commas or white space; repeats are dropped. A bad entry
+ * is a warning and is ignored, as with `POLVO_EGRESS_ALLOW`.
+ *
+ * Its own variable, not `POLVO_EGRESS_ALLOW`: that one holds names (and `*.domain`) for network
+ * off only, with no port. A port-bearing entry there would change what a line means by its shape,
+ * and a wildcard must never lift the address rule.
+ */
+export function egressTrustedFrom(r: Reader, warnings: string[]): TrustedHost[] {
+  const out = new Map<string, TrustedHost>();
+  for (const entry of r.list("POLVO_EGRESS_TRUSTED_HOSTS")) {
+    const parsed = parseTrustedHost(entry);
+    if (!parsed.ok) {
+      warnings.push(`POLVO_EGRESS_TRUSTED_HOSTS holds "${entry}", which ${TRUSTED_HOST_WHY[parsed.why]}; it is ignored.`);
+      continue;
+    }
+    const key = `${parsed.host.host} ${parsed.host.port}`;
+    if (!out.has(key)) out.set(key, parsed.host);
+  }
+  return [...out.values()];
 }
 
 export interface SidePorts {

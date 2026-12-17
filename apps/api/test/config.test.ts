@@ -248,6 +248,13 @@ const ROWS: Row[] = [
     invalid: ["a.com bad_host!", warning(["a.com"], 'POLVO_EGRESS_ALLOW holds "bad_host!", which is not a host name; it is ignored')],
   },
   {
+    name: "POLVO_EGRESS_TRUSTED_HOSTS",
+    pick: (c) => c.egressTrusted,
+    valid: ["10.0.0.5:22, Build.Lan:2222", [{ host: "10.0.0.5", port: 22 }, { host: "build.lan", port: 2222 }]],
+    empty: value([]),
+    invalid: ["10.0.0.5:22 10.0.0.6", warning([{ host: "10.0.0.5", port: 22 }], 'POLVO_EGRESS_TRUSTED_HOSTS holds "10.0.0.6", which has no port')],
+  },
+  {
     name: "POLVO_TEST_PG_URL",
     pick: (c) => c.testPgUrl,
     valid: ["postgres://t@test.lan/x", "postgres://t@test.lan/x"],
@@ -482,6 +489,34 @@ describe("loadConfig: rules across variables", () => {
   it("with isolation none no pool is required", () => {
     const got = load({ ...NONE, POLVO_AGENT_POOL: undefined });
     expect("config" in got && got.config.agentPool).toBeNull();
+  });
+
+  it("POLVO_EGRESS_TRUSTED_HOSTS: host:port entries, each bad one a warning and ignored", () => {
+    const got = load({
+      POLVO_EGRESS_TRUSTED_HOSTS:
+        "10.0.0.5:22 [FD7A:115C:A1E0::1]:22,box.tail1234.ts.net:22 10.0.0.5:22 *.lan:22 nas.lan:* 127.0.0.1:5432 169.254.169.254:80 localhost:22",
+    });
+    if (!("config" in got)) throw new Error(got.problems.join("\n"));
+    expect(got.config.egressTrusted).toEqual([
+      { host: "10.0.0.5", port: 22 },
+      { host: "fd7a:115c:a1e0::1", port: 22 },
+      { host: "box.tail1234.ts.net", port: 22 },
+    ]);
+    expect(got.config.warnings).toEqual([
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "*.lan:22", which is not a host name or an IP address (no *.domain; IPv6 in brackets, as [fd7a::1]:22); it is ignored.',
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "nas.lan:*", which has no port from 1 to 65535 (host:port, one port per entry); it is ignored.',
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "127.0.0.1:5432", which is loopback, link-local or another address no run may reach; it is ignored.',
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "169.254.169.254:80", which is loopback, link-local or another address no run may reach; it is ignored.',
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "localhost:22", which is loopback, link-local or another address no run may reach; it is ignored.',
+    ]);
+  });
+
+  it("POLVO_EGRESS_TRUSTED_HOSTS unset: no trusted host, and POLVO_EGRESS_ALLOW as it was", () => {
+    const got = load({ POLVO_EGRESS_ALLOW: "registry.npmjs.org" });
+    if (!("config" in got)) throw new Error(got.problems.join("\n"));
+    expect(got.config.egressTrusted).toEqual([]);
+    expect(got.config.egressAllow).toEqual(["registry.npmjs.org"]);
+    expect(got.config.warnings).toEqual([]);
   });
 
   it("collects every warning, each once", () => {

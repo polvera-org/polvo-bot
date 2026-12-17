@@ -50,6 +50,7 @@ GET /api/evals/:rubric/:source/:subjectRef private space -
 GET /api/harnesses private space -
 GET /api/instance/capacity private no-space -
 GET /api/instance/isolation private no-space -
+GET /api/instance/trusted-hosts private no-space -
 GET /api/instance/update private no-space -
 GET /api/instance/update/prereleases private no-space -
 GET /api/market private space -
