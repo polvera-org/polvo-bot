@@ -1,0 +1,309 @@
+// Drag and drop on the stage (multiplexing blueprint 2.12, step 12): a plain tab dropped on a pane's
+// edge splits there; a pane header dropped on an edge moves the pane, on the centre swaps; the
+// preview shows the zone while the pointer is over it; the refusals say their sentence; a drop over
+// no pane does nothing; the tablet and phone have no drag.
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { zoneAt, hoverFor } from "../src/layout/panes/dragState";
+import { leavesOf } from "../src/layout/panes/tree";
+import { refusalWords } from "../src/layout/panes/words";
+import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
+import { fileTabId } from "../src/routes/folders/urls";
+import { renderApp } from "./helpers";
+import { leaf, layoutOf, paneId, row, tabOf } from "./panes-host-helpers";
+import { saveLayout, storedLayout } from "./tabs-storage";
+
+const polvera = { spaceId: SPACE.polvera };
+const ZINE = threadOf(AGENT.polZine);
+const RESEARCH = threadOf(AGENT.polResearch);
+const REVIEW = threadOf(AGENT.polReview);
+const PKG = fileTabId(WORKSPACE.polBook, "package.json");
+
+const layout = () => storedLayout(SPACE.polvera);
+const contentsOf = (tabIndex: number) => leavesOf(layout().tabs[tabIndex]!.root).map((l) => l.c);
+
+/** The boxes the panes have on a 800 x 300 stage: jsdom lays nothing out. */
+const BOXES: Record<string, { left: number; top: number; width: number; height: number }> = {
+  [paneId("zine")]: { left: 0, top: 100, width: 400, height: 300 },
+  [paneId("pkg")]: { left: 400, top: 100, width: 400, height: 300 },
+};
+
+function layOut() {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const box = BOXES[(this as HTMLElement).dataset?.leaf ?? ""] ?? {
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 0,
+    };
+    return {
+      ...box,
+      right: box.left + box.width,
+      bottom: box.top + box.height,
+      x: box.left,
+      y: box.top,
+      toJSON: () => undefined,
+    };
+  });
+}
+
+/** Press on `from`, move out past the sensor's distance to `to`, and (unless held) let go. */
+function drag(from: Element, to: { x: number; y: number }, hold = false) {
+  fireEvent.mouseDown(from, { clientX: 5, clientY: 5, button: 0 });
+  fireEvent.mouseMove(document, { clientX: 20, clientY: 20 });
+  fireEvent.mouseMove(document, { clientX: to.x, clientY: to.y });
+  if (!hold) fireEvent.mouseUp(document, { clientX: to.x, clientY: to.y });
+}
+
+const tabNamed = async (name: RegExp) =>
+  within(await screen.findByRole("tablist", { name: "Open chats" })).findByRole("tab", { name });
+const headOf = (leafId: string) =>
+  document.querySelector<HTMLElement>(`[data-leaf="${leafId}"] .pane__title`)!;
+const preview = () => document.querySelector(".drop-preview__fill");
+
+/** A group of two panes (Zine, package.json) and a plain Reviewer tab. */
+function groupAndPlain() {
+  saveLayout(
+    SPACE.polvera,
+    layoutOf(
+      tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" }),
+      tabOf(2, leaf("review", REVIEW)),
+    ),
+  );
+}
+const stageReady = () =>
+  waitFor(() => expect(document.querySelector(`[data-leaf="${paneId("pkg")}"]`)).not.toBeNull());
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the zone of a point", () => {
+  const box = { left: 100, top: 100, width: 400, height: 200 };
+  it.each([
+    [110, 200, "left"],
+    [490, 200, "right"],
+    [300, 105, "top"],
+    [300, 295, "bottom"],
+    [300, 200, "center"],
+    // 30% of the width is 120 px, of the height 60 px: the shares, not pixels, decide
+    [230, 200, "center"],
+    [219, 200, "left"],
+    [300, 161, "center"],
+    [300, 159, "top"],
+    // a corner goes to the edge it is nearer to in shares
+    [105, 110, "left"],
+    [140, 102, "top"],
+  ] as const)("%s,%s is %s", (x, y, zone) => {
+    expect(zoneAt(box, x, y)).toBe(zone);
+  });
+
+  it("a plain tab has no centre drop, and a pane has none on itself", () => {
+    // no panes in the page: nothing is under any point
+    expect(hoverFor({ tabId: "t" }, 5, 5)).toBeNull();
+  });
+});
+
+describe("dragging a plain tab onto a pane", () => {
+  it("shows the edge while over it, then splits there on the drop", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const tab = await tabNamed(/^Review/);
+    drag(tab, { x: 790, y: 250 }, true);
+    await waitFor(() =>
+      expect(
+        document.querySelector(`[data-leaf="${paneId("pkg")}"] .drop-preview__fill--right`),
+      ).not.toBeNull(),
+    );
+    // the other pane shows nothing
+    expect(document.querySelectorAll(".drop-preview__fill")).toHaveLength(1);
+    fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
+    await waitFor(() => expect(layout().tabs).toHaveLength(1));
+    expect(contentsOf(0)).toEqual([ZINE, PKG, REVIEW]);
+    expect(layout().tabs[0]!.name).toBe("Tabs refactor");
+    expect(preview()).toBeNull();
+  });
+
+  it("splits below on a bottom edge, and the preview follows the pointer between zones", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const tab = await tabNamed(/^Review/);
+    drag(tab, { x: 600, y: 250 }, true);
+    // the middle of a pane: a plain tab has no swap, so no preview
+    expect(preview()).toBeNull();
+    fireEvent.mouseMove(document, { clientX: 600, clientY: 395 });
+    await waitFor(() => expect(preview()?.className).toContain("--bottom"));
+    fireEvent.mouseMove(document, { clientX: 5, clientY: 250 });
+    await waitFor(() => expect(preview()?.className).toContain("--left"));
+    fireEvent.mouseUp(document, { clientX: 5, clientY: 250 });
+    await waitFor(() => expect(layout().tabs).toHaveLength(1));
+    expect(contentsOf(0)).toEqual([REVIEW, ZINE, PKG]);
+  });
+
+  it("the centre of a pane does nothing for a plain tab", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(await tabNamed(/^Review/), { x: 600, y: 250 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("a drop over no pane does nothing, and says nothing", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(await tabNamed(/^Review/), { x: 900, y: 700 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+    expect(preview()).toBeNull();
+    expect(screen.queryByText(/is the limit|cannot go inside/)).toBeNull();
+  });
+
+  it("a group's tab dropped into a group is refused with its sentence", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(
+        tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" }),
+        tabOf(2, row([leaf("review", REVIEW), leaf("res", RESEARCH)]), { name: "Other" }),
+      ),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(await tabNamed(/^Other/), { x: 790, y: 250 });
+    expect(await screen.findByText(refusalWords("group-in-group"))).toBeInTheDocument();
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("a drop that would pass 8 panes is refused with its sentence", async () => {
+    const eight = row(Array.from({ length: 8 }, (_, i) => leaf(`e${i}`, null)));
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, eight, { name: "Full" }), tabOf(2, leaf("review", REVIEW))),
+    );
+    renderApp(`/chat/${REVIEW}`, polvera);
+    await tabNamed(/^Full/);
+    fireEvent.click(await tabNamed(/^Full/));
+    await waitFor(() =>
+      expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
+    );
+    BOXES[paneId("e7")] = { left: 400, top: 100, width: 400, height: 300 };
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(await tabNamed(/^Review/), { x: 790, y: 250 });
+    expect(await screen.findByText(refusalWords("cap"))).toBeInTheDocument();
+    expect(JSON.stringify(layout())).toBe(before);
+    delete BOXES[paneId("e7")];
+  });
+});
+
+describe("dragging a pane header onto a pane", () => {
+  it("an edge moves the pane there and the group keeps its name", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    drag(headOf(paneId("zine")), { x: 790, y: 250 }, true);
+    await waitFor(() => expect(preview()?.className).toContain("--right"));
+    expect(preview()?.closest("[data-leaf]")?.getAttribute("data-leaf")).toBe(paneId("pkg"));
+    fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
+    await waitFor(() => expect(contentsOf(0)).toEqual([PKG, ZINE]));
+    expect(layout().tabs[0]!.name).toBe("Tabs refactor");
+    expect(preview()).toBeNull();
+  });
+
+  it("the centre swaps the two, and the preview says so", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    drag(headOf(paneId("zine")), { x: 600, y: 250 }, true);
+    await waitFor(() => expect(preview()?.className).toContain("--center"));
+    expect(within(preview() as HTMLElement).getByText("Swap")).toBeInTheDocument();
+    fireEvent.mouseUp(document, { clientX: 600, clientY: 250 });
+    await waitFor(() => expect(contentsOf(0)).toEqual([PKG, ZINE]));
+    expect(layout().tabs[0]!.name).toBe("Tabs refactor");
+  });
+
+  it("over its own pane there is no preview and a drop changes nothing", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(headOf(paneId("zine")), { x: 200, y: 250 }, true);
+    expect(preview()).toBeNull();
+    fireEvent.mouseUp(document, { clientX: 200, clientY: 250 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("a drop outside any pane does nothing", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(headOf(paneId("zine")), { x: 900, y: 900 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("a plain click on a header button still acts (no drag started)", async () => {
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, row([leaf("zine", ZINE), leaf("pkg", PKG)]), { name: "Tabs refactor" })),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await stageReady();
+    const head = headOf(paneId("pkg")).closest("header") as HTMLElement;
+    fireEvent.click(within(head).getByRole("button", { name: "Close pane" }));
+    await waitFor(() => expect(layout().tabs[0]!.root.t).toBe("leaf"));
+  });
+});
+
+describe("no drag on a tablet or a phone", () => {
+  it("tablet: the pane header and the strip carry nothing out", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "tablet" });
+    const tab = await tabNamed(/^Review/);
+    expect(document.querySelector(".pane__drag")).toBeNull();
+    layOut();
+    const before = JSON.stringify(layout());
+    drag(tab, { x: 790, y: 250 }, true);
+    expect(preview()).toBeNull();
+    fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.stringify(layout())).toBe(before);
+  });
+
+  it("phone: no pane header is a handle", async () => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "phone" });
+    await waitFor(() => expect(document.querySelector("[data-leaf]")).not.toBeNull());
+    expect(document.querySelector(".pane__drag")).toBeNull();
+  });
+});

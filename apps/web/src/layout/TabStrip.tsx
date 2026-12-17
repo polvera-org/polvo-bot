@@ -14,9 +14,11 @@ import {
 import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
+import { useIsDesktop } from "../lib/viewport";
 import { SpaceRootMedia } from "../routes/folders/SpaceRootLabel";
 import { fileIconOf } from "../routes/folders/fileKind";
 import { parseSpaceTabId } from "../routes/folders/spaceUrls";
+import { dragDrop, dragEnd, dragOver } from "./panes/dragState";
 import { layoutRects } from "./panes/geometry";
 import { requestRename, useRenaming, useTabMenu } from "./panes/PaneMenu";
 import { useStage, type StagePane, type StageTab } from "./panes/useStage";
@@ -133,7 +135,9 @@ export function GroupMedia({ tab }: { tab: StageTab }) {
  * and the worst state inside. Dragging a tab, or Space then the arrows on it, changes the place.
  */
 export function TabStrip() {
-  const { tabs, activeTab, selectTab, closeTab, reorder, rename } = useStage();
+  const { tabs, activeTab, selectTab, closeTab, reorder, rename, drop } = useStage();
+  // Only a desktop carries a tab out of the strip onto a pane (blueprint 2.13).
+  const carryOut = useIsDesktop();
   const renaming = useRenaming();
   const tabMenu = useTabMenu();
   const active = activeTab?.id ?? null;
@@ -162,6 +166,16 @@ export function TabStrip() {
         items={tabs.map((t) => ({ id: t.id, label: t.group ? t.name : t.chat.title }))}
         itemClassName="shell-tabs__item"
         onReorder={reorder}
+        onDragMove={carryOut ? (id, point) => dragOver({ tabId: id }, point) : undefined}
+        onDropOutside={
+          carryOut
+            ? (id, point) => {
+                const hover = dragDrop({ tabId: id }, point);
+                if (hover) drop({ tabId: id }, hover.leafId, hover.zone);
+              }
+            : undefined
+        }
+        onLiftChange={carryOut ? (on) => (on ? undefined : dragEnd()) : undefined}
         renderItem={({ id }) => {
           const tab = tabs.find((t) => t.id === id)!;
           const selected = tab.id === active;
@@ -225,9 +239,9 @@ export function TabStrip() {
                   onSelect={() => selectTab(tab.id)}
                   onClose={() => closeTab(tab.id)}
                   onContextMenu={(e) => {
-                      tip.onContextMenu();
-                      tabMenu.onContextMenu(tab.id)(e);
-                    }}
+                    tip.onContextMenu();
+                    tabMenu.onContextMenu(tab.id)(e);
+                  }}
                   closeLabel={`Close the tab "${chat.title}"`}
                   closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
                 />
