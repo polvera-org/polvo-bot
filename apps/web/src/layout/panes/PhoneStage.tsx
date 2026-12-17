@@ -144,7 +144,7 @@ const isTextField = (el: Element): boolean =>
 
 /**
  * The half whose message box the owner is in (null when none): it takes the full height while it
- * is, so the keyboard leaves it room, and lets go a moment after the focus leaves, so a tap on its
+ * is, so the keyboard leaves it room, and lets go a moment after the focus leaves (and after a press in the composer ends), so a tap on its
  * Send button is not moved from under the finger. Only the owner's own touch, press or key counts:
  * the active chat puts the focus in its message box when it opens (`autoFocus`), and that must not
  * fold the other half. Held in code, not CSS (`:focus-within` would also fold on a focused button).
@@ -156,6 +156,21 @@ function useTyping(root: RefObject<HTMLElement | null>): string | null {
     if (!el) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let touched = 0;
+    // a pointer is down in a composer on something but its box (Send); a release that came due meanwhile waits for it to lift
+    let held = false;
+    let waiting = false;
+    const release = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setTyping(null), FOLD_HOLD_MS);
+    };
+    const lift = () => {
+      if (!held) return;
+      held = false;
+      if (waiting) {
+        waiting = false;
+        release();
+      }
+    };
     const leafOf = (t: EventTarget | null) =>
       t instanceof Element ? (t.closest<HTMLElement>("[data-half]")?.dataset.half ?? null) : null;
     const take = (t: EventTarget | null) => {
@@ -165,6 +180,14 @@ function useTyping(root: RefObject<HTMLElement | null>): string | null {
     };
     const press = (e: Event) => {
       // only a press in a message box: a swipe or a tap on a pair mounts a chat that focuses itself
+      if (
+        e.type === "pointerdown" &&
+        e.target instanceof Element &&
+        e.target.closest(".composer") &&
+        !isTextField(e.target)
+      ) {
+        held = true;
+      }
       if (!(e.target instanceof Element) || !e.target.closest(".composer__field")) return;
       touched = Date.now();
       // a tap in a box that already has the focus fires no focus event
@@ -175,15 +198,24 @@ function useTyping(root: RefObject<HTMLElement | null>): string | null {
     };
     const focusOut = (e: FocusEvent) => {
       if (!(e.target instanceof Element) || !isTextField(e.target)) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => setTyping(null), FOLD_HOLD_MS);
+      if (held) {
+        // the Send button took the focus at pointer-down: fold nothing until the press ends
+        clearTimeout(timer);
+        waiting = true;
+        return;
+      }
+      release();
     };
     el.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", lift, true);
+    window.addEventListener("pointercancel", lift, true);
     el.addEventListener("keydown", press, true);
     el.addEventListener("focusin", focusIn);
     el.addEventListener("focusout", focusOut);
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("pointerup", lift, true);
+      window.removeEventListener("pointercancel", lift, true);
       el.removeEventListener("pointerdown", press, true);
       el.removeEventListener("keydown", press, true);
       el.removeEventListener("focusin", focusIn);

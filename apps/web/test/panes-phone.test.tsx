@@ -252,6 +252,25 @@ describe("a group on a phone", () => {
     await waitFor(() => expect(halves().some((h) => h.hasAttribute("data-folded"))).toBe(false));
   });
 
+  it("a Send press held past the release time does not unfold the other half under the finger", async () => {
+    saveLayout(SPACE.polvera, THREE());
+    renderApp(`/chat/${ZINE}`, phone);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const bottom = await screen.findByPlaceholderText("Message Researcher");
+    const halves = () => [...stage().querySelectorAll(".phone-half")];
+    pointer(bottom, "pointerdown", 10, 10);
+    act(() => bottom.focus());
+    await waitFor(() => expect(halves()[0]).toHaveAttribute("data-folded"));
+    // the finger goes down on Send: the box loses the focus at once
+    const send = bottom.closest(".composer")!.querySelector(".composer__send")!;
+    pointer(send, "pointerdown", 10, 10);
+    act(() => bottom.blur());
+    await new Promise((r) => setTimeout(r, 400));
+    expect(halves()[0]).toHaveAttribute("data-folded");
+    pointer(send, "pointerup", 10, 10);
+    await waitFor(() => expect(halves().some((h) => h.hasAttribute("data-folded"))).toBe(false));
+  });
+
   it("the header is the open tabs: a group is one tab, Up goes to the chat list from any pair, with the tabs button", async () => {
     saveLayout(SPACE.polvera, PAIR());
     const { router } = renderApp(`/chat/${RESEARCH}`, phone);
