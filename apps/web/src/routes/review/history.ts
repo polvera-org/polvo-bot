@@ -295,12 +295,22 @@ export interface DecisionText {
 }
 
 /**
- * The space's decision log (the server's, plus what this browser has not sent yet), and a way to
- * add to it: `record(entry, action, text?)` with the entry as the owner saw it, the button pressed
- * and what the owner wrote or picked with it.
+ * Whether the server's log is known: `loading` until its first read, `error` when that read failed
+ * (nothing to show but what this browser has not sent), `ready` once read. A later read that fails
+ * keeps the log read before: it is still `ready`.
+ */
+export type DecisionLogStatus = "loading" | "error" | "ready";
+
+/**
+ * The space's decision log (the server's, plus what this browser has not sent yet), whether the
+ * server's part is known (`status`, and `retry` to read it again), and a way to add to it:
+ * `record(entry, action, text?)` with the entry as the owner saw it, the button pressed and what
+ * the owner wrote or picked with it.
  */
 export function useDecisionLog(spaceId: string | null): {
   log: readonly Decision[];
+  status: DecisionLogStatus;
+  retry: () => void;
   record: (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => void;
 } {
   const qc = useQueryClient();
@@ -346,7 +356,10 @@ export function useDecisionLog(spaceId: string | null): {
     },
     [spaceId, qc],
   );
-  return { log, record };
+  const status: DecisionLogStatus = saved.data ? "ready" : saved.isError ? "error" : "loading";
+  const { refetch } = saved;
+  const retry = useCallback(() => void refetch(), [refetch]);
+  return { log, status, retry, record };
 }
 
 /** The server's log and the outbox as one log, oldest first; a decision in both counts once. */

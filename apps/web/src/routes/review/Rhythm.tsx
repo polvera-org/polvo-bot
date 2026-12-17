@@ -1,5 +1,5 @@
 import { FlameIcon } from "@phosphor-icons/react/dist/csr/Flame";
-import { Icon, ScrollArea } from "@polvo/ui";
+import { Button, Icon, ScrollArea } from "@polvo/ui";
 import {
   useEffect,
   useId,
@@ -20,6 +20,7 @@ import {
   recentCounts,
   streakOf,
   type Decision,
+  type DecisionLogStatus,
   type MatrixDay,
 } from "./history";
 import { progress } from "./queue";
@@ -60,18 +61,33 @@ function useToday(): string {
   return today;
 }
 
+/** What the rhythm says while the log is not known: no number, which would read as real. */
+const UNKNOWN_WORDS: Record<Exclude<DecisionLogStatus, "ready">, { line: string; matrix: string }> = {
+  loading: { line: "Reading your decisions…", matrix: "Your decisions are being read." },
+  error: { line: "Couldn't read your decisions.", matrix: "Your decisions could not be read." },
+};
+
 /**
  * The top of the Review page: the streak and the week's numbers, 16 weeks of decisions as a
  * matrix, and how far this visit has come. Everything counts decisions taken on this page, kept in
  * the space's database and the same on every device (`history.ts`); the matrix's caption says so.
+ * Until the log is read (`status`), or when it could not be, no streak or count is shown and the
+ * matrix stays blank: zeros would read as real. What waits now, and this visit's progress, are
+ * shown either way.
  */
 export function Rhythm({
   log,
+  status = "ready",
+  onRetry,
   count,
   decidedThisVisit,
   pulse,
 }: {
   log: readonly Decision[];
+  /** Whether the server's log is known (`useDecisionLog`). */
+  status?: DecisionLogStatus;
+  /** Reads the log again, after it could not be read. */
+  onRetry?: () => void;
   /** What waits on the owner now (the server's `count`). */
   count: number;
   decidedThisVisit: number;
@@ -85,11 +101,23 @@ export function Rhythm({
   const streak = streakOf(log);
   const wait = averageWait(log);
   const rail = progress(decidedThisVisit, count);
+  const unknown = status === "ready" ? null : UNKNOWN_WORDS[status];
 
   return (
     <section className="review-rhythm" aria-label="Your review rhythm">
       <div className="review-rhythm__top">
         <div className="review-rhythm__cluster">
+          {unknown ? (
+            <p className="review-streak review-streak--unknown" role="status">
+              {unknown.line}
+              {status === "error" && onRetry ? (
+                <Button variant="ghost" size="sm" onClick={onRetry}>
+                  Try again
+                </Button>
+              ) : null}
+            </p>
+          ) : (
+            <>
           <p className="review-streak">
             <span
               className={`review-streak__icon${rail.complete ? " review-streak__icon--hot" : ""}`}
@@ -112,13 +140,15 @@ export function Rhythm({
               </span>
             ) : null}
           </p>
+            </>
+          )}
         </div>
         <p className="review-rhythm__waiting polvo-label" data-testid="review-count">
           {waitingWords(count)}
         </p>
       </div>
 
-      <Matrix days={days} cleared={rail.complete} pulse={pulse} />
+      <Matrix days={days} cleared={rail.complete} pulse={pulse} unknown={unknown} />
 
       {rail.total > 0 ? (
         <div className="review-rail">
@@ -172,7 +202,18 @@ const MATRIX_KEYS: Record<string, number> = {
  * tab stop, starting on today). One image for a screen reader, with a summary; the caption is
  * read out as it changes.
  */
-function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean; pulse: number }) {
+function Matrix({
+  days,
+  cleared,
+  pulse,
+  unknown,
+}: {
+  days: MatrixDay[];
+  cleared: boolean;
+  pulse: number;
+  /** The log is not known: every square blank, and no day is read out. */
+  unknown: { line: string; matrix: string } | null;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const hintId = useId();
@@ -218,7 +259,7 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
   };
 
   return (
-    <div className="review-matrix">
+    <div className={`review-matrix${unknown ? " review-matrix--unknown" : ""}`}>
       <ScrollArea ref={scroller} className="review-matrix__scroll">
         <div className="review-matrix__inner">
           <div className="review-matrix__months" aria-hidden="true">
@@ -235,7 +276,11 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
             <div
               className="review-matrix__grid"
               role="img"
-              aria-label={`Last ${weeks} weeks: ${plural(total, "decision")} on ${plural(active, "day")}.`}
+              aria-label={
+                unknown
+                  ? unknown.matrix
+                  : `Last ${weeks} weeks: ${plural(total, "decision")} on ${plural(active, "day")}.`
+              }
               aria-describedby={hintId}
               tabIndex={0}
               onPointerOver={(e) => pick(e.target)}
@@ -253,7 +298,7 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
                   // The today square remounts on each decision: its pop runs again.
                   key={d.isToday ? `${d.key}:${pulse}` : d.key}
                   data-idx={i}
-                  data-level={levelOf(d.count)}
+                  data-level={unknown ? undefined : levelOf(d.count)}
                   className={[
                     "review-matrix__cell",
                     d.isToday ? "review-matrix__cell--today" : "",
@@ -274,9 +319,7 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
       </span>
       <div className="review-matrix__foot">
         <span role="status" data-testid="review-matrix-caption">
-          {shown
-            ? dayWords(shown)
-            : `${weeks} weeks of your decisions on this page`}
+          {shown && !unknown ? dayWords(shown) : `${weeks} weeks of your decisions on this page`}
         </span>
         <span className="review-matrix__legend" aria-hidden="true">
           <span>Less</span>

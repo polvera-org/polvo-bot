@@ -60,7 +60,8 @@ interface Posted {
 
 /**
  * Mounts the page on `list` with a server whose decision log is `saved`. `post` answers each
- * `POST /api/review/decisions` (default: kept). Every POST body is in `posts`.
+ * `POST /api/review/decisions` (default: kept). Every POST body is in `posts`. `get` answers the
+ * `n`th read of the log instead of the server's log, when it returns a response.
  */
 function mount(
   list: QueueEntry[],
@@ -68,6 +69,7 @@ function mount(
     saved = [] as ReviewDecisionRecord[],
     post = (_body: Posted): Promise<Response> | Response =>
       new Response(JSON.stringify({ created: _body.decisions.length, kept: 0 }), { status: 200 }),
+    get = (_n: number): Promise<Response> | Response | null => null,
   } = {},
 ) {
   const state = { list, saved: [...saved], posts: [] as Posted[], gets: 0 };
@@ -98,7 +100,7 @@ function mount(
       }
       if (pathname === "/api/review/decisions") {
         state.gets++;
-        return json({ decisions: state.saved });
+        return (await get(state.gets)) ?? json({ decisions: state.saved });
       }
       if (pathname === "/api/review") {
         const count = state.list.length;
@@ -160,6 +162,53 @@ describe("the decision log on the server", () => {
     const r = await rhythm();
     expect(await within(r).findByText("2 days in a row")).toBeInTheDocument();
     expect(within(r).getByRole("img", { name: /^Last 16 weeks: 2 decisions on 2 days/ })).toBeVisible();
+    expect(r.querySelector(".review-kpis")).toHaveTextContent("Today 1 decided");
+  });
+
+  it("while the log is being read, the rhythm shows no numbers: no streak, no counts, an empty-looking matrix that says it is loading", async () => {
+    mount([approval(1, "Send it")], { get: () => new Promise<Response>(() => {}) });
+    const r = await rhythm();
+    expect(within(r).getByText("Reading your decisions…")).toBeInTheDocument();
+    expect(within(r).queryByText("No streak yet")).toBeNull();
+    // Today, this week and the average wait: none.
+    expect(r.querySelector(".review-kpis")).toBeNull();
+    expect(within(r).getByRole("img", { name: "Your decisions are being read." })).toBeVisible();
+    // A square says no count: blank, and no day is read out.
+    expect(r.querySelectorAll(".review-matrix__cell[data-level]")).toHaveLength(0);
+    within(r).getByRole("img").focus();
+    expect(within(r).getByTestId("review-matrix-caption")).toHaveTextContent("16 weeks of your decisions on this page");
+    // Still what waits now: that comes from the queue, not the log.
+    expect(within(r).getByTestId("review-count")).toHaveTextContent("1 waits on you");
+  });
+
+  it("a log that cannot be read says so, with no fake zeros, and Try again reads it again", async () => {
+    const u = user();
+    mount([approval(1, "Send it")], {
+      saved: [record(Date.now() - DAY), record(Date.now() - 1000)],
+      get: (n) => (n === 1 ? new Response(JSON.stringify({ error: { code: "internal", message: "x" } }), { status: 500 }) : null),
+    });
+    const r = await rhythm();
+    expect(await within(r).findByText("Couldn't read your decisions.")).toBeInTheDocument();
+    expect(within(r).queryByText("No streak yet")).toBeNull();
+    // Today, this week and the average wait: none.
+    expect(r.querySelector(".review-kpis")).toBeNull();
+    expect(within(r).getByRole("img", { name: "Your decisions could not be read." })).toBeVisible();
+    await u.click(within(r).getByRole("button", { name: "Try again" }));
+    expect(await within(r).findByText("2 days in a row")).toBeInTheDocument();
+    expect(within(r).queryByText("Couldn't read your decisions.")).toBeNull();
+  });
+
+  it("a log read once stays shown when a later read fails", async () => {
+    mount([approval(1, "Send it")], {
+      saved: [record(Date.now() - 1000)],
+      get: (n) => (n > 1 ? new Response("{}", { status: 500 }) : null),
+    });
+    const r = await rhythm();
+    expect(await within(r).findByText("1 day in a row")).toBeInTheDocument();
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(within(r).getByText("1 day in a row")).toBeInTheDocument();
   });
 
   it("the caption no longer says the log lives in this browser", async () => {
