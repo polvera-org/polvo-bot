@@ -331,4 +331,20 @@ describe("a group on a tablet", () => {
     expect(within(stage()).queryAllByRole("separator")).toHaveLength(0);
     expect(pairTabs()).toHaveLength(2);
   });
+
+  it("the top bar has no split buttons below desktop width, and has them on desktop", async () => {
+    saveLayout(SPACE.polvera, THREE());
+    const tablet = renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "tablet" });
+    await screen.findByPlaceholderText("Message Researcher");
+    expect(document.querySelector(".stage-tools")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Split right" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Split below" })).toBeNull();
+    expect(screen.getByText(/of 8 panes/)).toBeInTheDocument();
+    tablet.unmount();
+    renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "desktop" });
+    await screen.findAllByPlaceholderText(/^Message /);
+    const bar = document.querySelector<HTMLElement>(".stage-tools")!;
+    expect(within(bar).getByRole("button", { name: "Split right" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Split below" })).toBeInTheDocument();
+  });
 });
