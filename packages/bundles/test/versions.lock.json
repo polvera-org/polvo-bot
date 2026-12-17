@@ -71,6 +71,10 @@
     "version": 4,
     "hash": "e311509723dd8f9b6ab94779c24506240c08341e16a16f7d35a069b1c3dc39f1"
   },
+  "core/no-fluff": {
+    "version": 1,
+    "hash": "a89dea61b0a25312047745ac7ba60dac56e1b9f0bb90bb2db39b9134546cfa80"
+  },
   "core/noor": {
     "version": 5,
     "hash": "a73b7c517749a1de90cf34db4073ef495265a4ed930281b77ba1e62da9b5d822"
