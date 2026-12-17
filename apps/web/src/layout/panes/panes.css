@@ -1,0 +1,31 @@
+/* The stage's panes (docs/plans/multiplexing-blueprint.md, 2.6; the mockup's `.pane`). Tokens only.
+   Every box from the stage down to a pane's screen is a flex column that fills its place, so a
+   screen's `height: 100%` reads the pane's height, as it read the stage's before. */
+
+.panes,
+.pane-slot,
+.pane-host,
+.pane,
+.pane__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panes {
+  height: 100%;
+}
+.panes--group {
+  position: relative;
+}
+
+/* a pane of a group: the box its container queries read (a compact composer under 420 px wide).
+   Only in a group: size containment would make a plain tab's pane a containing block, and a plain
+   tab must lay out as it always did. */
+.pane--group {
+  position: relative;
+  container-type: inline-size;
+  background-color: var(--polvo-bg);
+}

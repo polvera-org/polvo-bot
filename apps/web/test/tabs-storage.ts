@@ -81,3 +81,20 @@ export function memoryStorage(): Storage {
     setItem: (k, v) => void map.set(k, String(v)),
   };
 }
+
+/** Stores `layout` as the v2 cache (groups and all). */
+export function saveLayout(
+  spaceId: string,
+  layout: TabLayout,
+  opts: { rev?: number | null; dirty?: boolean; storage?: Storage } = {},
+): void {
+  (opts.storage ?? localStorage).setItem(
+    v2Key(spaceId),
+    JSON.stringify({ v: 2, rev: opts.rev ?? null, dirty: opts.dirty ?? false, tabs: layout.tabs }),
+  );
+}
+
+/** The stored layout, parsed (an empty one when nothing is stored). */
+export function storedLayout(spaceId: string, storage: Storage = localStorage): TabLayout {
+  return { v: TAB_LAYOUT_VERSION, tabs: storedV2(spaceId, storage)?.tabs ?? [] };
+}

@@ -17,7 +17,7 @@ import {
   useTabThreads,
   type OpenChat,
 } from "../useTabThreads";
-import { contentOfPath, urlOfTab } from "./address";
+import { contentOfPath, placeOfPath, urlOfTab } from "./address";
 import {
   afterClose,
   closeAllTabs,
@@ -30,7 +30,17 @@ import {
 } from "./ops";
 import { layoutStore, useLayoutStore, type DropNotice } from "./store";
 import { startSync } from "./sync";
-import { focusLeaf, leavesOf, whereIs, type LayoutTab, type TabLayout } from "./tree";
+import { usePaneActions, type PaneActions } from "./usePanes";
+import {
+  focusLeaf,
+  isGroup,
+  leavesOf,
+  whereIs,
+  type LayoutTab,
+  type PaneNode,
+  type TabLayout,
+} from "./tree";
+import { autoName, emptyPaneWords } from "./words";
 
 /**
  * The stage's tabs and the ways to move between them and close them (docs/plans/multiplexing-
@@ -43,19 +53,40 @@ export function useActiveContent(): string | null {
   return contentOfPath(useLocation().pathname);
 }
 
+/** One pane of a tab, in reading order. */
+export interface StagePane {
+  leafId: string;
+  /** Its content id, or null for an empty pane. */
+  content: string | null;
+  /** That content as its pane header and tab say it; null for an empty pane. */
+  chat: OpenChat | null;
+}
+
 /** One tab of the strip, in strip order. */
 export interface StageTab {
   /** The tab's own id (a uuid made in the browser), not its content. */
   id: string;
   /** When it was last on stage (ms). */
   at: number;
-  /** The content of the pane the tab shows (its focus pane). */
-  content: string;
-  /** That content as its tab and the "Open chats" menu say it. */
+  /** The content of the pane the tab shows (its focus pane); null when that pane is empty. */
+  content: string | null;
+  /**
+   * That content as its tab and the "Open chats" menu say it. In a group whose focus pane is
+   * empty: the first pane with a content, else an empty pane's words.
+   */
   chat: OpenChat;
+  /** More than one pane. */
+  group: boolean;
+  /** A group's name: the one typed, else the automatic one ("Ayan + tabs.ts"). A plain tab's label. */
+  name: string;
+  /** Its panes, in reading order (one for a plain tab). */
+  panes: readonly StagePane[];
+  /** The tree of panes and the pane shown active when the tab is selected. */
+  root: PaneNode;
+  focus: string;
 }
 
-export interface Stage {
+export interface Stage extends PaneActions {
   /** Strip order. A chat known to be gone is left out; an archived one too, unless on screen. */
   tabs: readonly StageTab[];
   /** The tab on stage, from the URL. */
@@ -95,6 +126,25 @@ const closesTabOf = (state: unknown): string | null =>
     ? state.closesTab
     : null;
 
+/** An empty pane, said as a tab: what a group shows when none of its panes has a content. */
+const emptyPaneChat = (leafId: string, at: number): OpenChat => ({
+  id: leafId,
+  at,
+  thread: undefined,
+  kind: "loading",
+  file: null,
+  spaceRoot: null,
+  agentId: null,
+  seed: "",
+  face: "idle",
+  label: emptyPaneWords.label,
+  detail: null,
+  status: null,
+  unread: 0,
+  title: emptyPaneWords.label,
+  spoken: emptyPaneWords.spoken,
+});
+
 /** History entries whose tab close was done: back onto one does not close the tab again. */
 const closesDone = new Set<string>();
 
@@ -103,6 +153,30 @@ const contentOfTab = (tab: LayoutTab): string | null => focusLeaf(tab)?.c ?? nul
 
 const contentsOf = (layout: TabLayout): string[] =>
   layout.tabs.flatMap((t) => leavesOf(t.root).flatMap((l) => (l.c === null ? [] : [l.c])));
+
+/** A tab of the layout as the strip and the stage show it. */
+function stageTabOf(tab: LayoutTab, describe: (content: string, at: number) => OpenChat): StageTab {
+  const group = isGroup(tab);
+  const panes: StagePane[] = leavesOf(tab.root).map((l) => ({
+    leafId: l.id,
+    content: l.c,
+    chat: l.c === null ? null : describe(l.c, tab.at),
+  }));
+  const shown = panes.find((p) => p.leafId === tab.focus)?.chat ?? panes.find((p) => p.chat)?.chat;
+  const chat = shown ?? emptyPaneChat(tab.focus, tab.at);
+  const labels = panes.flatMap((p) => (p.chat ? [p.chat.label] : []));
+  return {
+    id: tab.id,
+    at: tab.at,
+    content: contentOfTab(tab),
+    chat,
+    group,
+    name: group ? (tab.name ?? autoName(labels)) : chat.label,
+    panes,
+    root: tab.root,
+    focus: tab.focus,
+  };
+}
 
 export function useStage(): Stage {
   const store = useLayoutStore();
@@ -117,24 +191,28 @@ export function useStage(): Stage {
   const paused = new Set(
     (useAgentStatus().data ?? []).filter((s) => s.paused).map((s) => s.agentId),
   );
+  const describe = (content: string, at: number): OpenChat => {
+    if (isFileTabId(content)) return describeFileTab(content, workspaces, at);
+    if (isSpaceTabId(content)) return describeSpaceTab(content, spaceRoots, at);
+    const thread = threads.get(content);
+    const agent = agents?.find((a) => a.id === thread?.agentId);
+    const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
+    return describeTab(content, thread, agent, isPaused, at);
+  };
   const tabs: StageTab[] = [];
   for (const tab of store.layout.tabs) {
     const content = contentOfTab(tab);
-    if (content === null || gone.has(content)) continue;
-    if (threads.get(content)?.archived === true && content !== active) continue;
-    let chat: OpenChat;
-    if (isFileTabId(content)) chat = describeFileTab(content, workspaces, tab.at);
-    else if (isSpaceTabId(content)) chat = describeSpaceTab(content, spaceRoots, tab.at);
-    else {
-      const thread = threads.get(content);
-      const agent = agents?.find((a) => a.id === thread?.agentId);
-      const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
-      chat = describeTab(content, thread, agent, isPaused, tab.at);
+    // A plain tab of a chat known to be gone is left out, an archived one unless on screen. A
+    // group always shows; a gone pane in it closes by `prune`.
+    if (!isGroup(tab)) {
+      if (content === null || gone.has(content)) continue;
+      if (threads.get(content)?.archived === true && content !== active) continue;
     }
-    tabs.push({ id: tab.id, at: tab.at, content, chat });
+    tabs.push(stageTabOf(tab, describe));
   }
-  const place = active === null ? null : whereIs(store.layout, active);
-  const activeTab = tabs.find((t) => t.id === place?.tab.id) ?? null;
+  // The address names the active pane: its content, or `/tabs/<id>` for an empty one.
+  const place = placeOfPath(store.layout, pathname);
+  const activeTab = tabs.find((t) => t.id === place?.tabId) ?? null;
 
   const focusNewChat = () =>
     // The bar's "+" (`data-shell-new-chat`), once the menu that asked has handed focus back.
@@ -163,16 +241,19 @@ export function useStage(): Stage {
     const state: ClosesTab = { closesTab: tabId };
     if (nextTab) void navigate(urlOfTab(nextTab), { replace: true, state });
     else {
-      const home = parseFileTabId(activeTab.content) || isSpaceTabId(activeTab.content);
+      const home = active !== null && (parseFileTabId(active) !== null || isSpaceTabId(active));
       void navigate(home ? "/folders" : "/", { replace: true, state });
       focusNewChat();
     }
   };
 
+  const panes = usePaneActions(activeTab?.id ?? null);
+
   return {
+    ...panes,
     tabs,
     activeTab,
-    activeLeafId: activeTab ? (place?.leaf.id ?? null) : null,
+    activeLeafId: activeTab ? (place?.leafId ?? null) : null,
     selectTab,
     closeTab: close,
     closeOthers: (tabId) => store.change((l) => closeOtherTabs(l, tabId)),

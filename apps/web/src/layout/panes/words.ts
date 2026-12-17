@@ -45,3 +45,6 @@ export function autoName(labels: readonly string[]): string {
   if (labels.length <= 2) return labels.join(" + ");
   return `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`;
 }
+
+/** An empty pane, as its pane header and the strip say it (the mockup's "New pane"). */
+export const emptyPaneWords = { label: "New pane", spoken: "An empty pane" } as const;
