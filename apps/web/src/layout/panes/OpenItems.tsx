@@ -2,7 +2,8 @@ import { SquareSplitHorizontalIcon } from "@phosphor-icons/react/dist/csr/Square
 import { SquareSplitVerticalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitVertical";
 import { TabsIcon } from "@phosphor-icons/react/dist/csr/Tabs";
 import { MAX_PANES } from "@polvo/shared";
-import { Icon, MenuItem } from "@polvo/ui";
+import { ContextMenu, Icon, MenuItem } from "@polvo/ui";
+import { useState, type MouseEvent, type ReactNode } from "react";
 
 import { useIsPhone } from "../../lib/viewport";
 import type { OpenMode } from "./ops";
@@ -19,7 +20,12 @@ export type OpenChoice = Exclude<OpenMode, "here">;
  * `full`: the tab on stage has 8 panes, so the split choices are there but disabled. `open`: the
  * stage's own (`PaneActions.open`).
  */
-export function useOpenChoices(): { full: boolean; open: PaneActions["open"] } | null {
+export interface OpenChoices {
+  full: boolean;
+  open: PaneActions["open"];
+}
+
+export function useOpenChoices(): OpenChoices | null {
   const phone = useIsPhone();
   const { activeTab, open } = useStage();
   if (phone || !activeTab) return null;
@@ -52,4 +58,40 @@ export function OpenItems({ full, onOpen }: { full: boolean; onOpen: (mode: Open
       </MenuItem>
     </>
   );
+}
+
+/**
+ * The open choices on a right click (#631), for a row whose own element is a link (an agent in the
+ * sidebar): spread `onContextMenu` on the element around it, and draw `menu` anywhere. With no
+ * `choices` (a phone, no tab on stage) nothing is bound, so the browser's own menu stays. A menu
+ * asked for by the keyboard (Shift+F10, the menu key) has no pointer: it opens at the middle of
+ * what has the focus.
+ */
+export function useOpenOnRightClick(
+  choices: OpenChoices | null,
+  label: string,
+  onOpen: (mode: OpenChoice) => void,
+): { onContextMenu?: (e: MouseEvent<HTMLElement>) => void; menu: ReactNode } {
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  if (!choices) return { menu: null };
+  const onContextMenu = (e: MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (e.clientX !== 0 || e.clientY !== 0) {
+      setPoint({ x: e.clientX, y: e.clientY });
+      return;
+    }
+    const r = (e.target as HTMLElement).getBoundingClientRect();
+    setPoint({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  };
+  const menu = (
+    <ContextMenu
+      open={point !== null}
+      point={point ?? { x: 0, y: 0 }}
+      onClose={() => setPoint(null)}
+      aria-label={label}
+    >
+      <OpenItems full={choices.full} onOpen={onOpen} />
+    </ContextMenu>
+  );
+  return { onContextMenu, menu };
 }

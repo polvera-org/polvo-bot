@@ -1,17 +1,18 @@
 // Opening a file or an agent into a new tab or a split from where it is listed (#631, multiplexing
 // blueprint 2.12): a Folders file row's menu, a space file row's menu, an agent's row in the
 // sidebar. Not on a phone, and not without a tab on stage.
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { leavesOf } from "../src/layout/panes/tree";
-import { SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
-import { T, type SpaceRow } from "../src/mock/types";
+import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
+import { T, type SpaceRow, type ThreadRow } from "../src/mock/types";
 import { spaceFileUrl, spaceTabId } from "../src/routes/folders/spaceUrls";
 import { fileTabId, fileUrl } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
-import { storedLayout } from "./tabs-storage";
+import { layoutOf, leaf, row, tabOf } from "./panes-host-helpers";
+import { saveLayout, storedLayout } from "./tabs-storage";
 
 const polvera = { spaceId: SPACE.polvera };
 const BOOK = WORKSPACE.polBook;
@@ -148,5 +149,98 @@ describe("a space file from Polvo's own files", () => {
     ).toEqual(["Open in new tab", "Split right", "Split below"]);
     expect(within(own).getByRole("treeitem", { name: /^notes/ })).toBeInTheDocument();
     expect(within(own).queryByRole("button", { name: "More actions for notes" })).toBeNull();
+  });
+});
+
+const ZINE = threadOf(AGENT.polZine);
+const RESEARCH = threadOf(AGENT.polResearch);
+const REVIEW = threadOf(AGENT.polReview);
+const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+/** The agent's row in the sidebar: the link its menu is asked on. */
+const agentRow = async (name: RegExp) =>
+  within(await roster()).findByRole("link", { name }, { timeout: 3000 });
+/** A right click on `el`; whether the page took it from the browser. */
+const rightClick = (el: HTMLElement, at = { clientX: 40, clientY: 60 }) =>
+  !fireEvent.contextMenu(el, at);
+
+describe("an agent from the sidebar", () => {
+  it("a right click offers the choices; Split right opens its main chat beside the chat on stage", async () => {
+    const u = user();
+    const { router } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    expect(rightClick(await agentRow(/^Researcher/))).toBe(true);
+    const menu = await screen.findByRole("menu", { name: "Open Researcher" });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((i) => i.textContent),
+    ).toEqual(["Open in new tab", "Split right", "Split below"]);
+    await u.click(within(menu).getByRole("menuitem", { name: "Split right" }));
+    expect(layout().tabs).toHaveLength(1);
+    expect(layout().tabs[0]!.root).toMatchObject({ t: "split", dir: "row" });
+    expect(contents()).toEqual([ZINE, RESEARCH]);
+    expect(path(router)).toBe(`/chat/${RESEARCH}`);
+    expect(await screen.findByPlaceholderText("Message Researcher")).toBeInTheDocument();
+  });
+
+  it("its main chat open in another tab stays there and opens here too (#799)", async () => {
+    const u = user();
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(
+        tabOf(1, leaf("zine", ZINE)),
+        tabOf(2, row([leaf("res", RESEARCH), leaf("rev", REVIEW)])),
+      ),
+    );
+    renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    rightClick(await agentRow(/^Researcher/));
+    await u.click(await screen.findByRole("menuitem", { name: "Split below" }));
+    expect(contents(0)).toEqual([ZINE, RESEARCH]);
+    expect(layout().tabs[0]!.root).toMatchObject({ t: "split", dir: "col" });
+    expect(contents(1)).toEqual([RESEARCH, REVIEW]);
+  });
+
+  it("an agent with no main chat yet gets one, opened as asked", async () => {
+    const u = user();
+    const { server } = renderApp(`/chat/${ZINE}`, polvera);
+    server.db.table<ThreadRow>(T.threads).remove(RESEARCH);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    rightClick(await agentRow(/^Researcher/));
+    await u.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+    await waitFor(() => expect(layout().tabs).toHaveLength(2));
+    const made = contents(1)[0]!;
+    expect(made).not.toBe(RESEARCH);
+    expect(server.db.table<ThreadRow>(T.threads).get(made)).toMatchObject({
+      agentId: AGENT.polResearch,
+    });
+  });
+
+  it("the keyboard's menu opens it at the row", async () => {
+    renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    expect(rightClick(await agentRow(/^Researcher/), { clientX: 0, clientY: 0 })).toBe(true);
+    expect(await screen.findByRole("menu", { name: "Open Researcher" })).toBeInTheDocument();
+  });
+
+  it("no tab on stage: the browser keeps its own menu", async () => {
+    renderApp("/", polvera);
+    expect(rightClick(await agentRow(/^Researcher/))).toBe(false);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("on a phone: the browser keeps its own menu", async () => {
+    const u = user();
+    renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "phone" });
+    const nav = await screen.findAllByRole(
+      "button",
+      { name: /^Open navigation/ },
+      { timeout: 3000 },
+    );
+    await u.click(nav[0]!);
+    const drawer = await screen.findByRole("region", { name: "Chats" }, { timeout: 3000 });
+    const researcher = await within(drawer).findByRole("link", { name: /^Researcher/ });
+    expect(rightClick(researcher)).toBe(false);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
