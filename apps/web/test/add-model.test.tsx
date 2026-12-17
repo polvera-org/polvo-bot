@@ -38,6 +38,16 @@ describe("Add model", () => {
     expect(add).toHaveBeenCalledWith("private/model", undefined);
   });
 
+  it("asks for the key when the list needs one that is not saved", () => {
+    const add = vi.fn();
+    render(<AddModel catalog={{ items: [], available: false }} source="OpenAI" needsKey ids={[]} onAdd={add} />);
+    const input = screen.getByRole("textbox", { name: "Add model" });
+    expect(input).toHaveAccessibleDescription("Save the OpenAI API key to list its models.");
+    fireEvent.change(input, { target: { value: "gpt-6.2-sol" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(add).toHaveBeenCalledWith("gpt-6.2-sol", undefined);
+  });
+
   it("takes an ID when OpenRouter is unavailable", () => {
     const { add, input } = open([], false);
     fireEvent.change(input, { target: { value: "any-valid.id" } });
@@ -121,7 +131,7 @@ describe("each provider's own model list (#766)", () => {
     await user.click(await screen.findByRole("option", { name: "OpenAI" }));
     const input = await screen.findByRole("textbox", { name: "Add model" });
     await waitFor(() =>
-      expect(input).toHaveAccessibleDescription("The OpenAI model list is unavailable. Enter a model ID to add it."),
+      expect(input).toHaveAccessibleDescription("Save the OpenAI API key to list its models."),
     );
     await user.type(input, "custom-model{Enter}");
     expect(screen.getByText("Added custom-model.")).toBeVisible();

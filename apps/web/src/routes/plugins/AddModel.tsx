@@ -39,6 +39,7 @@ export function AddModel({
   catalog,
   showCatalog = true,
   source,
+  needsKey = false,
   ids,
   onAdd,
 }: {
@@ -46,6 +47,8 @@ export function AddModel({
   showCatalog?: boolean;
   /** Whose model list `catalog` is, as the owner knows it: "OpenRouter", "OpenCode Go". */
   source: string;
+  /** The list needs the provider's key and none is saved: ask for the key, not "unavailable". */
+  needsKey?: boolean;
   ids: readonly string[];
   onAdd: (id: string, price?: Item["price"]) => void;
 }) {
@@ -61,11 +64,13 @@ export function AddModel({
     ? "This model is already listed."
     : id && catalog?.available && !exact && valid
       ? `Model ID not found on ${source}.`
-      : catalog?.available === false
-        ? `The ${source} model list is unavailable. Enter a model ID to add it.`
-        : showCatalog
-          ? "Enter a model ID. Tab fills the first suggestion."
-          : "Enter a model ID.";
+      : needsKey && !catalog?.available
+        ? `Save the ${source} API key to list its models.`
+        : catalog?.available === false
+          ? `The ${source} model list is unavailable. Enter a model ID to add it.`
+          : showCatalog
+            ? "Enter a model ID. Tab fills the first suggestion."
+            : "Enter a model ID.";
 
   function add() {
     if (!valid || exists) return;

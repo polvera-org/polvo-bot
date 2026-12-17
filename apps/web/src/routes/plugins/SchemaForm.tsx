@@ -145,6 +145,9 @@ const CATALOG_SOURCES: Record<ModelCatalogProvider, string> = {
   openai: "OpenAI",
 };
 
+/** The lists the API reads with the provider's saved key (model-catalog.ts `isKeyedProvider`). */
+const KEYED_CATALOGS: ReadonlySet<ModelCatalogProvider> = new Set(["openai"]);
+
 function catalogProviderOf(provider: string): ModelCatalogProvider | null {
   return (MODEL_CATALOG_PROVIDERS as readonly string[]).includes(provider)
     ? (provider as ModelCatalogProvider)
@@ -164,11 +167,8 @@ function CatalogModelField({
 }) {
   const source = catalogProviderOf(provider);
   const showCatalog = source !== null;
-  const catalog = useModelCatalog(
-    plugin.id,
-    source,
-    plugin.state.secretsSet.includes(providerSettingsKeys(provider).apiKey),
-  );
+  const keySaved = plugin.state.secretsSet.includes(providerSettingsKeys(provider).apiKey);
+  const catalog = useModelCatalog(plugin.id, source, keySaved);
   const ids = modelIdsFromSetting(form.values[keys.models]);
   return (
     <AddModel
@@ -180,6 +180,7 @@ function CatalogModelField({
       ids={ids}
       showCatalog={showCatalog}
       source={source ? CATALOG_SOURCES[source] : ""}
+      needsKey={source !== null && KEYED_CATALOGS.has(source) && !keySaved}
       onAdd={(id, price) => {
         form.setValue(keys.models, [...ids, id].join(", "));
         if (!price) return;
