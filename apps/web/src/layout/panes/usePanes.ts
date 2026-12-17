@@ -3,19 +3,39 @@ import { useLocation, useNavigate } from "react-router";
 
 import { resolveArrival, tabAddressOf, tabsUrl, urlOfContent, urlOfTab } from "./address";
 import { layoutRects, neighbour, roomOn, type Dir } from "./geometry";
+import { ask } from "./guard";
 import {
+  closeLeaf,
+  dropLeaf,
+  keptZoom,
   openContent,
+  renameGroup,
   resize,
   splitEmpty,
+  swapLeaves,
+  toggleZoom,
   touch,
+  ungroup,
+  type DragSource,
+  type DropZone,
   type OpenMode,
   type OpOptions,
   type OpResult,
 } from "./ops";
 import { stageSize } from "./stageSize";
-import { useLayoutStore } from "./store";
-import { findLeaf, tabOf, withTab, type PaneDir, type TabLayout } from "./tree";
-import { refusalWords } from "./words";
+import { layoutStore, useLayoutStore } from "./store";
+import {
+  findLeaf,
+  isGroup,
+  leavesOf,
+  tabOf,
+  withTab,
+  type LayoutTab,
+  type PaneDir,
+  type TabLayout,
+} from "./tree";
+import { plainAgain, refusalWords } from "./words";
+import { setZoom, zoomOf } from "./zoom";
 
 /**
  * The pane host's way into the layout store (step 9's `store.ts`): what the stage reads and the
@@ -44,20 +64,25 @@ export function staysOnTab(
   return false;
 }
 
-/** The pane actions of the stage that are not about moving the address (`useStage` adds those). */
+/**
+ * The actions on the panes of the tab on stage, and on groups (multiplexing blueprint 2.4). Each
+ * applies one pure op from `ops.ts`, writes, then moves the address when the active pane changed
+ * (with replace: Back never walks through panes). Those with no door yet (the keyboard map, the
+ * menus, drag: steps 11 and 12) are here so those steps only call them.
+ */
 export interface PaneActions {
   /**
    * Makes a pane of the tab on stage the active one: the address becomes its content (or
-   * `/tabs/<id>` for an empty pane), with replace, so Back never walks through panes.
+   * `/tabs/<id>` for an empty pane). A zoom on another pane ends.
    */
   focusPane: (leafId: string) => void;
   /** Focuses the pane beside the active one in `dir` (the nearest on that side). */
   focusNeighbour: (dir: Dir) => void;
   /**
-   * Opens a content (multiplexing blueprint 2.3, `openContent`): `tab` in a tab of its own (pushed
-   * onto the history), `right` or `below` beside the active pane, `here` in the pane `hereLeafId`
-   * (else the active one); an empty active pane is filled. Already open: focused, or moved here.
-   * A refusal (8 panes, no room, 12 tabs) says why in a toast and changes nothing.
+   * Opens a content (`openContent`): `tab` in a tab of its own (pushed onto the history), `right`
+   * or `below` beside the active pane, `here` in the pane `hereLeafId` (else the active one); an
+   * empty active pane is filled. Already open: focused, or moved here. A refusal (8 panes, no
+   * room, 12 tabs) says why in a toast and changes nothing.
    */
   open: (content: string, mode: OpenMode, hereLeafId?: string) => void;
   /**
@@ -65,19 +90,53 @@ export interface PaneActions {
    * the active one. Refused at 8 panes, or when a half would be under 240 x 150 px here.
    */
   split: (dir: PaneDir, leafId?: string) => void;
+  /**
+   * Closes `leafId` (else the active pane), asking first when it holds unsaved text. A group left
+   * with one pane is a plain tab again (its name dropped, a toast says so); a plain tab's pane, or
+   * a group's last pane with a content, closes the tab the strip's way.
+   */
+  closePane: (leafId?: string) => void;
+  /** Swaps the active pane with its neighbour in `dir`; the focus follows its content. */
+  swapWithNeighbour: (dir: Dir) => void;
+  /** A dragged plain tab or pane let go on a pane of the tab on stage (`dropLeaf`). */
+  drop: (source: DragSource, targetLeafId: string, zone: DropZone) => void;
   /** A border of the tab on stage moved: one write, on release. */
   resize: (path: readonly number[], index: number, share: number) => void;
+  /** Names a group; empty or null returns it to the automatic name. */
+  rename: (tabId: string, name: string | null) => void;
+  /**
+   * A group as plain tabs, one per pane with a content, in its place. Asks first when a pane that
+   * would leave the stage holds unsaved text; a refusal (12 tabs) says why.
+   */
+  ungroup: (tabId: string) => void;
+  /** Zooms `leafId` (else the active pane) of a group, or shows all panes when one is zoomed. */
+  toggleZoom: (leafId?: string) => void;
 }
 
-/** The actions on the panes of the tab `stageTabId` (the tab on stage). */
-export function usePaneActions(
-  stageTabId: string | null,
-  activeLeafId: string | null,
-): PaneActions {
-  const { layout, change } = useLayoutStore();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const { toast } = useToast();
+/** What the actions need from the app: the store, the address, and a way to speak. */
+export interface PaneDeps {
+  /** The stored layout now (read at call time, not at render). */
+  read: () => TabLayout;
+  change: (fn: (layout: TabLayout) => TabLayout) => void;
+  navigate: (url: string, replace: boolean) => void;
+  pathname: string;
+  /** The tab on stage and its active pane, from the address. */
+  stageTabId: string | null;
+  activeLeafId: string | null;
+  /** Closes a whole tab the way the strip does (`useStage().closeTab`). */
+  closeTab: (tabId: string) => void;
+  say: (words: string) => void;
+  /**
+   * Puts the keyboard in a pane once it is drawn: its message box, else its title (a closed pane
+   * took the focused button with it; focus must not fall to the page).
+   */
+  focusIn: (leafId: string) => void;
+}
+
+/** The pane actions over `deps` (no React: the hook below binds them). */
+export function paneActions(deps: PaneDeps): PaneActions {
+  const { read, change, stageTabId, activeLeafId, say } = deps;
+  const stageTab = (): LayoutTab | null => (stageTabId === null ? null : tabOf(read(), stageTabId));
 
   /** Applies `op` to the stored layout; a refusal is said and changes nothing. */
   const apply = (op: (l: TabLayout) => OpResult, dir: PaneDir = "row"): TabLayout | null => {
@@ -88,7 +147,7 @@ export function usePaneActions(
     });
     if (!out) return null;
     if (out.refused) {
-      toast({ id: "panes-refused", title: refusalWords(out.refused, dir), variant: "info" });
+      say(refusalWords(out.refused, dir));
       return null;
     }
     return out.layout;
@@ -99,20 +158,56 @@ export function usePaneActions(
     return size ? { roomFor: roomOn(size) } : {};
   };
   const go = (url: string, replace: boolean) => {
-    if (url !== pathname) void navigate(url, { replace });
+    if (url !== deps.pathname) deps.navigate(url, replace);
+  };
+  /** After a change, the address follows the stage tab's focus pane. */
+  const follow = (layout: TabLayout | null) => {
+    const tab = layout && stageTabId !== null ? tabOf(layout, stageTabId) : null;
+    if (tab) go(urlOfTab(tab), true);
+  };
+  /** A zoom that no longer holds (its pane gone, the tab plain again) ends. */
+  const settleZoom = (tabId: string) => {
+    if (keptZoom(tabOf(read(), tabId), zoomOf(tabId)) === null) setZoom(tabId, null);
   };
 
   const focusPane = (leafId: string) => {
-    const tab = stageTabId === null ? null : tabOf(layout, stageTabId);
+    const tab = stageTab();
     const leaf = tab && findLeaf(tab.root, leafId);
     if (!tab || !leaf) return;
+    const zoomed = zoomOf(tab.id);
+    if (zoomed !== null && zoomed !== leafId) setZoom(tab.id, null);
     change((l) => touch(l, tab.id, leaf.id, Date.now()));
-    const url = leaf.c === null ? tabsUrl(tab.id) : urlOfContent(leaf.c);
-    if (url !== pathname) void navigate(url, { replace: true });
+    go(leaf.c === null ? tabsUrl(tab.id) : urlOfContent(leaf.c), true);
+  };
+
+  const closePane = (leafId?: string) => {
+    const tab = stageTab();
+    const id = leafId ?? activeLeafId;
+    if (!tab || id === null || !findLeaf(tab.root, id)) return;
+    // A plain tab's pane, or a group that would end as one empty pane: the tab closes, the
+    // strip's way (the address moves first, and the guard on leaving asks).
+    if (!isGroup(tab) || !tabOf(closeLeaf(read(), tab.id, id), tab.id)) {
+      deps.closeTab(tab.id);
+      return;
+    }
+    ask([id], activeLeafId, () => {
+      const out = apply((l) => ({ layout: closeLeaf(l, tab.id, id), refused: null }));
+      settleZoom(tab.id);
+      const after = out && tabOf(out, tab.id);
+      if (after && !isGroup(after)) say(plainAgain(tab.name));
+      follow(out);
+      if (after) deps.focusIn(after.focus);
+    });
   };
 
   return {
     focusPane,
+    focusNeighbour: (dir) => {
+      const tab = stageTab();
+      if (!tab || activeLeafId === null) return;
+      const next = neighbour(layoutRects(tab.root), activeLeafId, dir);
+      if (next !== null) focusPane(next);
+    },
     open: (content, mode, hereLeafId) => {
       const leafId = hereLeafId ?? activeLeafId;
       const target = stageTabId !== null && leafId !== null ? { tabId: stageTabId, leafId } : null;
@@ -121,24 +216,102 @@ export function usePaneActions(
         (l) => openContent(l, content, mode, Date.now(), { ...room(), target }),
         dir,
       );
-      if (next) go(urlOfContent(content), mode !== "tab" && target !== null);
+      if (!next) return;
+      if (stageTabId !== null) settleZoom(stageTabId);
+      go(urlOfContent(content), mode !== "tab" && target !== null);
     },
     split: (dir, leafId) => {
       const from = leafId ?? activeLeafId;
       if (stageTabId === null || from === null) return;
       const next = apply((l) => splitEmpty(l, stageTabId, from, dir, room()), dir);
-      const tab = next && tabOf(next, stageTabId);
-      if (tab) go(urlOfTab(tab), true);
+      if (next) setZoom(stageTabId, null);
+      follow(next);
     },
-    focusNeighbour: (dir) => {
-      const tab = stageTabId === null ? null : tabOf(layout, stageTabId);
+    closePane,
+    swapWithNeighbour: (dir) => {
+      const tab = stageTab();
       if (!tab || activeLeafId === null) return;
-      const next = neighbour(layoutRects(tab.root), activeLeafId, dir);
-      if (next !== null) focusPane(next);
+      const other = neighbour(layoutRects(tab.root), activeLeafId, dir);
+      if (other === null) return;
+      change((l) => withTab(l, tab.id, (t) => swapLeaves(t, activeLeafId, other)));
+    },
+    drop: (source, targetLeafId, zone) => {
+      if (stageTabId === null) return;
+      const target = { tabId: stageTabId, leafId: targetLeafId };
+      const dir = zone === "top" || zone === "bottom" ? "col" : "row";
+      const next = apply((l) => dropLeaf(l, source, target, zone, room()), dir);
+      if (next) settleZoom(stageTabId);
+      follow(next);
     },
     resize: (path, index, share) => {
       if (stageTabId === null) return;
       change((l) => withTab(l, stageTabId, (t) => resize(t, path, index, share)));
     },
+    rename: (tabId, name) => change((l) => withTab(l, tabId, (t) => renameGroup(t, name))),
+    ungroup: (tabId) => {
+      const tab = tabOf(read(), tabId);
+      if (!tab || !isGroup(tab)) return;
+      // The pane that stays on stage: the focus pane, else the first with a content. The others
+      // go to tabs of their own, off stage, so their unsaved text would be lost.
+      const filled = leavesOf(tab.root).filter((l) => l.c !== null);
+      const keeper = filled.find((l) => l.id === tab.focus) ?? filled[0];
+      const leaving =
+        tabId === stageTabId
+          ? leavesOf(tab.root)
+              .filter((l) => l !== keeper)
+              .map((l) => l.id)
+          : [];
+      ask(leaving, activeLeafId, () => {
+        const next = apply((l) => ungroup(l, tabId));
+        if (!next) return;
+        setZoom(tabId, null);
+        if (tabId === stageTabId) follow(next);
+      });
+    },
+    toggleZoom: (leafId) => {
+      const tab = stageTab();
+      if (!tab) return;
+      const next = toggleZoom(tab, zoomOf(tab.id), leafId ?? activeLeafId ?? tab.focus);
+      setZoom(tab.id, next);
+      if (next !== null) focusPane(next);
+    },
   };
+}
+
+/** What takes the keyboard in a pane: its message box (or another field), else its title. */
+const FIELD = 'textarea, input:not([type="hidden"]), [contenteditable="true"]';
+
+/** Focuses the pane `leafId` after the next frame (once the close and the address have landed). */
+function focusPaneLater(leafId: string): void {
+  requestAnimationFrame(() => {
+    const pane = document.querySelector(`[data-leaf="${leafId}"]`);
+    const target =
+      pane?.querySelector<HTMLElement>(FIELD) ??
+      pane?.querySelector<HTMLElement>(".pane__title") ??
+      document.getElementById("shell-stage");
+    target?.focus({ preventScroll: true });
+  });
+}
+
+/** The pane actions for the tab on stage, bound to the store, the router and the toasts. */
+export function usePaneActions(
+  stageTabId: string | null,
+  activeLeafId: string | null,
+  closeTab: (tabId: string) => void,
+): PaneActions {
+  const { spaceId, layout, change } = useLayoutStore();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const { toast } = useToast();
+  return paneActions({
+    read: () => (spaceId ? layoutStore.read(spaceId).layout : layout),
+    change,
+    navigate: (url, replace) => void navigate(url, { replace }),
+    pathname,
+    stageTabId: spaceId === null ? null : stageTabId,
+    activeLeafId,
+    closeTab,
+    say: (title) => toast({ id: "panes-said", title, variant: "info" }),
+    focusIn: focusPaneLater,
+  });
 }

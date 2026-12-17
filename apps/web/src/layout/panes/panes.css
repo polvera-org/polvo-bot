@@ -87,3 +87,19 @@
 .pane__head .polvo-icon-button {
   color: inherit;
 }
+
+/* over a zoomed pane, under its header's right end: which pane it is, and the way back */
+.pane-zoomed {
+  position: absolute;
+  top: calc(34px + var(--polvo-space-2));
+  right: var(--polvo-space-3);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  padding: 3px 4px 3px var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  background-color: var(--polvo-surface);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: var(--polvo-radius-md);
+}

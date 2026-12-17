@@ -140,8 +140,8 @@ describe("pane headers and the active pane", () => {
     expect(zine).toHaveClass("pane--active");
     // the file pane by keyboard: a focus inside it is enough
     const pkg = stage().querySelector<HTMLElement>(`[data-leaf="${paneId("pkg")}"]`)!;
-    await waitFor(() => expect(pkg.querySelector("button")).not.toBeNull());
-    act(() => pkg.querySelector("button")!.focus());
+    await waitFor(() => expect(pkg.querySelector(".pane__body button")).not.toBeNull());
+    act(() => pkg.querySelector<HTMLElement>(".pane__body button")!.focus());
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/folders/${WORKSPACE.polBook}/package.json`),
     );

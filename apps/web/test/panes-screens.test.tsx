@@ -142,20 +142,31 @@ describe("in a pane, only the active one speaks for the window", () => {
     expect(slot.childElementCount).toBe(0);
   });
 
-  it("a file's own bar is drawn in a plain tab and left to the pane header in a group", async () => {
+  it("a file's own bar is drawn in a plain tab; in a group the pane header stands for it and its controls go to the top bar while active", async () => {
     const plain = mountPane(<FilePane workspaceId={BOOK} path="src/index.ts" />, { info: pane() });
     await fileShows("export const book = true;");
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(within(plain.slot).queryByRole("button", { name: "Refresh" })).toBeNull();
     plain.unmount();
     plain.slot.remove();
 
-    mountPane(<FilePane workspaceId={BOOK} path="src/index.ts" />, {
+    const active = mountPane(<FilePane workspaceId={BOOK} path="src/index.ts" />, {
       info: pane({ grouped: true }),
     });
     await fileShows("export const book = true;");
-    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(document.querySelector(".polvo-screen__bar")).toBeNull();
+    expect(within(active.slot).getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     // the heading stays for screen readers
     expect(screen.getByRole("heading", { name: "index.ts", level: 1 })).toBeInTheDocument();
+    active.unmount();
+    active.slot.remove();
+
+    const beside = mountPane(<FilePane workspaceId={BOOK} path="src/index.ts" />, {
+      info: pane({ grouped: true, active: false }),
+    });
+    await fileShows("export const book = true;");
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(beside.slot.childElementCount).toBe(0);
   });
 
   it("on a phone, a chat has its bar in a plain tab and none in a group", async () => {

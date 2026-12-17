@@ -1,4 +1,4 @@
-import { SplitView } from "@polvo/ui";
+import { Button, SplitView } from "@polvo/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBlocker, useLocation, useMatches, useSearchParams, type UIMatch } from "react-router";
@@ -17,8 +17,9 @@ import { PaneContext, PaneDirtyContext, type PaneInfo } from "./paneContext";
 import { PaneFrame } from "./PaneFrame";
 import { setStageSize } from "./stageSize";
 import { staysOnTab, useStageLayout } from "./usePanes";
-import { useStage, type StagePane, type StageTab } from "./useStage";
+import { useStage, type Stage, type StagePane, type StageTab } from "./useStage";
 import { emptyPaneWords } from "./words";
+import { useZoom } from "./zoom";
 import type { PaneNode } from "./tree";
 
 /** Ids of the stage's child routes (`./index.tsx`): which kind of content the address names. */
@@ -155,10 +156,74 @@ export function TabStage() {
   const match = useMatches().at(-1);
   const { pathname } = useLocation();
   const phone = useIsPhone();
+  const openChanges = useOpenChanges(match);
+  const stage = useStage();
+  const staged = stagedOf(match, pathname, openChanges);
+  const { tab, activeLeafId } = useHeldTab(stage, staged.content);
+  const grouped = tab !== null && tab.group && !phone;
+
+  // The panes to draw: the address alone until it is a pane of the layout, else the tab's panes
+  // (on a phone only the active one).
+  const drawn: Drawn[] = tabPanes(tab, activeLeafId, phone, staged, openChanges);
+  const keys = usePaneKeys(drawn.map((d) => d.leafId));
+  const hostOf = usePaneHosts(keys);
+  const host = (leafId: string) => hostOf(keys.byLeaf[leafId]!);
+  const box = useStageBox();
+
+  const slot = (leafId: string) => <PaneSlot key={`slot:${leafId}`} host={host(leafId)} />;
+  // A zoomed pane shows alone; the others stay mounted, off the page (their hosts in no slot).
+  const zoomAsked = useZoom(tab?.id ?? null);
+  const zoomed = grouped && tab?.panes.some((p) => p.leafId === zoomAsked) ? zoomAsked : null;
+  let tree: ReactNode = slot(drawn[0]!.leafId);
+  if (grouped && zoomed !== null) {
+    tree = (
+      <>
+        {slot(zoomed)}
+        <ZoomLine tab={tab} zoomed={zoomed} />
+      </>
+    );
+  } else if (grouped) {
+    tree = <PaneTree node={tab.root} path={[]} nameOf={nameOf(tab)} slot={slot} />;
+  }
+
+  return (
+    <PaneDirtyContext.Provider value={reportDirty}>
+      {/* The tree first: its slots take the hosts in before the screens' own effects run. */}
+      <div ref={box} className={grouped ? "panes panes--group" : "panes"}>
+        {tree}
+      </div>
+      {drawn.map((d) =>
+        createPortal(
+          <PaneScreen
+            tab={tab}
+            leafId={d.leafId}
+            active={!grouped || d.leafId === activeLeafId}
+            grouped={grouped}
+            shown={zoomed === null || d.leafId === zoomed}
+            pane={d.pane}
+          >
+            {d.node}
+          </PaneScreen>,
+          host(d.leafId),
+          keys.byLeaf[d.leafId],
+        ),
+      )}
+      <StageGuard
+        order={drawn.map((d) => d.leafId)}
+        activeLeafId={activeLeafId}
+        stageTabId={tab?.id ?? null}
+      />
+    </PaneDirtyContext.Provider>
+  );
+}
+
+/**
+ * A child's chat links to its lead's with `?prs=open`: the pull requests are in the Changes sheet,
+ * so it opens where it was pointed to. The address is read once and then dropped, so a `/clear`
+ * (which mounts the frame afresh), a reload or a way back does not open it again.
+ */
+function useOpenChanges(match: UIMatch | undefined): boolean {
   const [params, setParams] = useSearchParams();
-  // A child's chat links to its lead's with `?prs=open`: the pull requests are in the Changes
-  // sheet, so it opens where it was pointed to. The address is read once and then dropped, so a
-  // `/clear` (which mounts the frame afresh), a reload or a way back does not open it again.
   const openChanges = match?.id === STAGE_ROUTE.chat && params.get("prs") === "open";
   useEffect(() => {
     if (!openChanges) return;
@@ -171,38 +236,11 @@ export function TabStage() {
       { replace: true },
     );
   }, [openChanges, setParams]);
+  return openChanges;
+}
 
-  const { activeTab: tab, activeLeafId } = useStage();
-  const layout = useStageLayout();
-  const staged = stagedOf(match, pathname, openChanges);
-  const grouped = tab !== null && tab.group && !phone;
-
-  // The panes to draw: the address alone until it is a pane of the layout, else the tab's panes
-  // (on a phone only the active one).
-  const drawn: Drawn[] = tabPanes(tab, activeLeafId, phone, staged, openChanges);
-  const keys = usePaneKeys(drawn.map((d) => d.leafId));
-  const hostOf = usePaneHosts(keys);
-  const host = (leafId: string) => hostOf(keys.byLeaf[leafId]!);
-
-  // Unsaved text, by pane: the one question on the page.
-  const guard = useGuard();
-  const order = drawn.map((d) => d.leafId);
-  const asking = describeDirty(guard.dirty, order, activeLeafId);
-  const question = guard.question?.description ?? null;
-  // what the question says stays while it closes, after the pane that asked has gone
-  const [said, setSaid] = useState("");
-  const shown = question ?? asking;
-  if (shown !== null && shown !== said) setSaid(shown);
-  const stageTabId = tab?.id ?? null;
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      asking !== null &&
-      !isPassing() &&
-      currentLocation.pathname !== nextLocation.pathname &&
-      !staysOnTab(layout, nextLocation.pathname, stageTabId),
-  );
-
-  // The stage's size, for the readable-size guard on splitting.
+/** The stage's box, measured on each resize for the readable-size guard on splitting. */
+function useStageBox() {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -217,42 +255,94 @@ export function TabStage() {
       setStageSize(null);
     };
   }, []);
+  return box;
+}
 
-  const slot = (leafId: string) => <PaneSlot key={`slot:${leafId}`} host={host(leafId)} />;
-
-  return (
-    <PaneDirtyContext.Provider value={reportDirty}>
-      {/* The tree first: its slots take the hosts in before the screens' own effects run. */}
-      <div ref={box} className={grouped ? "panes panes--group" : "panes"}>
-        {grouped && tab ? (
-          <PaneTree node={tab.root} path={[]} nameOf={nameOf(tab)} slot={slot} />
-        ) : (
-          slot(drawn[0]!.leafId)
-        )}
-      </div>
-      {drawn.map((d) =>
-        createPortal(
-          <PaneScreen
-            tab={tab}
-            leafId={d.leafId}
-            active={!grouped || d.leafId === activeLeafId}
-            grouped={grouped}
-            pane={d.pane}
-          >
-            {d.node}
-          </PaneScreen>,
-          host(d.leafId),
-          keys.byLeaf[d.leafId],
-        ),
-      )}
-      <LeaveDialog
-        open={blocker.state === "blocked" || question !== null}
-        description={shown ?? said}
-        onStay={() => (question !== null ? answer(false) : blocker.reset?.())}
-        onLeave={() => (question !== null ? answer(true) : blocker.proceed?.())}
-      />
-    </PaneDirtyContext.Provider>
+/**
+ * Unsaved text in the panes on stage: the one question on the page. The address leaving the tab
+ * asks (a move between its panes, or a content that fills its empty active pane, does not); a
+ * close action asks through `guard.ask`. Both show here.
+ */
+function StageGuard({
+  order,
+  activeLeafId,
+  stageTabId,
+}: {
+  order: readonly string[];
+  activeLeafId: string | null;
+  stageTabId: string | null;
+}) {
+  const layout = useStageLayout();
+  const guard = useGuard();
+  const asking = describeDirty(guard.dirty, order, activeLeafId);
+  const question = guard.question?.description ?? null;
+  // what the question says stays while it closes, after the pane that asked has gone
+  const [said, setSaid] = useState("");
+  const shown = question ?? asking;
+  if (shown !== null && shown !== said) setSaid(shown);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      asking !== null &&
+      !isPassing() &&
+      currentLocation.pathname !== nextLocation.pathname &&
+      !staysOnTab(layout, nextLocation.pathname, stageTabId),
   );
+  return (
+    <LeaveDialog
+      open={blocker.state === "blocked" || question !== null}
+      description={shown ?? said}
+      onStay={() => (question !== null ? answer(false) : blocker.reset?.())}
+      onLeave={() => (question !== null ? answer(true) : blocker.proceed?.())}
+    />
+  );
+}
+
+/** Over a zoomed pane: which pane of how many it is, and the way back to all of them. */
+function ZoomLine({ tab, zoomed }: { tab: StageTab; zoomed: string }) {
+  const { toggleZoom } = useStage();
+  const at = tab.panes.findIndex((p) => p.leafId === zoomed);
+  return (
+    <div className="pane-zoomed">
+      <span>
+        Zoomed · pane {at + 1} of {tab.panes.length}
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => toggleZoom(zoomed)}>
+        Show all
+      </Button>
+    </div>
+  );
+}
+
+/** The tab on stage as the last render saw it: its id and the contents of its panes. */
+interface Held {
+  tabId: string;
+  contents: readonly string[];
+}
+
+/**
+ * The tab on stage, from the address; and while the address still names a pane that a close just
+ * took out of that tab (the layout changes a moment before the address follows), still that tab,
+ * so its other panes never unmount in between. A content new to the layout is drawn alone until
+ * its tab exists, as before.
+ */
+function useHeldTab(
+  stage: Pick<Stage, "activeTab" | "activeLeafId" | "tabs">,
+  content: string | null,
+): { tab: StageTab | null; activeLeafId: string | null } {
+  const [held, setHeld] = useState<Held | null>(null);
+  const now = stage.activeTab;
+  if (now) {
+    const contents = now.panes.flatMap((p) => (p.content === null ? [] : [p.content]));
+    if (held?.tabId !== now.id || held.contents.join("\n") !== contents.join("\n")) {
+      setHeld({ tabId: now.id, contents });
+    }
+    return { tab: now, activeLeafId: stage.activeLeafId };
+  }
+  const still =
+    held && content !== null && held.contents.includes(content)
+      ? (stage.tabs.find((t) => t.id === held.tabId) ?? null)
+      : null;
+  return { tab: still, activeLeafId: still?.focus ?? null };
 }
 
 /** The panes the stage draws, in reading order. */
@@ -286,6 +376,7 @@ function PaneScreen({
   leafId,
   active,
   grouped,
+  shown,
   pane,
   children,
 }: {
@@ -293,13 +384,14 @@ function PaneScreen({
   leafId: string;
   active: boolean;
   grouped: boolean;
+  shown: boolean;
   pane: StagePane | null;
   children: ReactNode;
 }) {
   const tabId = tab?.id ?? leafId;
   const info = useMemo<PaneInfo>(
-    () => ({ tabId, leafId, active, grouped, shown: true }),
-    [tabId, leafId, active, grouped],
+    () => ({ tabId, leafId, active, grouped, shown }),
+    [tabId, leafId, active, grouped, shown],
   );
   return (
     <PaneContext.Provider value={info}>

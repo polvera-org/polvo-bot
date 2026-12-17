@@ -1,12 +1,16 @@
+import { CornersInIcon } from "@phosphor-icons/react/dist/csr/CornersIn";
+import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { SquareSplitHorizontalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitHorizontal";
 import { SquareSplitVerticalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitVertical";
 import { Icon, IconButton } from "@polvo/ui";
-import type { ReactNode } from "react";
+import type { ReactNode, SyntheticEvent } from "react";
 
 import { TabMark, TabMedia } from "../TabStrip";
 import type { PaneInfo } from "./paneContext";
 import { useStage, type StagePane, type StageTab } from "./useStage";
 import { emptyPaneWords } from "./words";
+import { useZoom } from "./zoom";
 
 import "./panes.css";
 
@@ -15,18 +19,34 @@ import "./panes.css";
  * after it, a mark while it works or needs you, then the pane's own buttons (shown on the active
  * pane, under the pointer, or with the focus in the header).
  */
-function PaneHeader({ pane, leafId }: { pane: StagePane | null; leafId: string }) {
-  const { split } = useStage();
+function PaneHeader({
+  pane,
+  leafId,
+  zoomed,
+}: {
+  pane: StagePane | null;
+  leafId: string;
+  zoomed: boolean;
+}) {
+  const { split, toggleZoom, closePane } = useStage();
   const chat = pane?.chat ?? null;
   const marked = chat?.face === "working" || chat?.face === "needs-you";
   return (
-    <header className="pane__head">
+    // A double click on the header zooms the pane, or shows all again (the mockup's rule).
+    <header
+      className="pane__head"
+      onDoubleClick={(e) => {
+        if (!(e.target as Element).closest("button")) toggleZoom(leafId);
+      }}
+    >
       {chat ? (
         <span className="pane__media">
           <TabMedia chat={chat} size={20} />
         </span>
       ) : null}
-      <span className="pane__title">{chat?.label ?? emptyPaneWords.label}</span>
+      <span className="pane__title" tabIndex={-1}>
+        {chat?.label ?? emptyPaneWords.label}
+      </span>
       {chat?.detail ? <span className="pane__detail">{chat.detail}</span> : null}
       {marked && chat ? <TabMark chat={chat} selected /> : null}
       <span className="pane__gap" />
@@ -42,6 +62,19 @@ function PaneHeader({ pane, leafId }: { pane: StagePane | null; leafId: string }
           icon={<Icon icon={SquareSplitVerticalIcon} size={14} />}
           aria-label="Split below"
           onClick={() => split("col", leafId)}
+        />
+        <IconButton
+          size="sm"
+          icon={<Icon icon={zoomed ? CornersInIcon : CornersOutIcon} size={14} />}
+          aria-label={zoomed ? "Show all panes" : "Zoom pane"}
+          aria-pressed={zoomed}
+          onClick={() => toggleZoom(leafId)}
+        />
+        <IconButton
+          size="sm"
+          icon={<Icon icon={XIcon} size={14} />}
+          aria-label="Close pane"
+          onClick={() => closePane(leafId)}
         />
       </span>
     </header>
@@ -65,7 +98,17 @@ export function PaneFrame({
   children: ReactNode;
 }) {
   const { focusPane } = useStage();
-  const take = info.grouped && !info.active ? () => focusPane(info.leafId) : undefined;
+  // In a group, a pane alone on the stage while the others are hidden is the zoomed one.
+  const zoom = useZoom(info.tabId);
+  const zoomed = info.grouped && info.shown && zoom === info.leafId;
+  // The pane's own buttons act on it without making it active first (Close pane must not move
+  // the address to the pane it closes).
+  const take =
+    info.grouped && !info.active
+      ? (e: SyntheticEvent) => {
+          if (!(e.target as Element).closest(".pane__tools")) focusPane(info.leafId);
+        }
+      : undefined;
   const cls = ["pane", info.grouped && "pane--group", info.grouped && info.active && "pane--active"]
     .filter(Boolean)
     .join(" ");
@@ -78,7 +121,7 @@ export function PaneFrame({
       onPointerDownCapture={take}
       onFocusCapture={take}
     >
-      {info.grouped ? <PaneHeader pane={pane} leafId={info.leafId} /> : null}
+      {info.grouped ? <PaneHeader pane={pane} leafId={info.leafId} zoomed={zoomed} /> : null}
       <div className="pane__body">{children}</div>
     </section>
   );

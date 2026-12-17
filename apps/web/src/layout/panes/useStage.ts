@@ -35,12 +35,15 @@ import {
   reorderTabs,
 } from "./ops";
 import { layoutStore, useLayoutStore, type DropNotice } from "./store";
+import { ask } from "./guard";
 import { startSync } from "./sync";
 import { usePaneActions, type PaneActions } from "./usePanes";
 import {
+  findLeaf,
   focusLeaf,
   isGroup,
   leavesOf,
+  tabOf,
   whereIs,
   type LayoutTab,
   type PaneNode,
@@ -254,7 +257,7 @@ export function useStage(): Stage {
   };
 
   const activeLeafId = activeTab ? (place?.leafId ?? null) : null;
-  const panes = usePaneActions(activeTab?.id ?? null, activeLeafId);
+  const panes = usePaneActions(activeTab?.id ?? null, activeLeafId, close);
 
   return {
     ...panes,
@@ -264,11 +267,13 @@ export function useStage(): Stage {
     selectTab,
     closeTab: close,
     closeOthers: (tabId) => store.change((l) => closeOtherTabs(l, tabId)),
-    closeAll: () => {
-      store.change(closeAllTabs);
-      if (active) void navigate("/", { replace: true });
-      focusNewChat();
-    },
+    closeAll: () =>
+      // The panes on stage go too: their unsaved text is asked about first, once.
+      ask(activeTab?.panes.map((p) => p.leafId) ?? [], activeLeafId, () => {
+        store.change(closeAllTabs);
+        if (activeTab) void navigate("/", { replace: true });
+        focusNewChat();
+      }),
     reorder: (tabIds) => store.change((l) => reorderTabs(l, tabIds)),
   };
 }
@@ -485,17 +490,33 @@ export function useKeepStage(): void {
   }, [spaceId, active, tabAddress, pathname, canOpen, remoteRev, change, navigate, toast]);
 
   const goneKey = [...gone].join(" ");
+  // On screen: every pane of the tab on stage, a pane hidden by zoom too (it is mounted, and the
+  // zoom ends at a click), never only the focused one. An archived chat on screen keeps its pane.
+  const stagePlace = placeOfPath(layout, pathname);
+  const stageTab = stagePlace ? tabOf(layout, stagePlace.tabId) : null;
+  const onScreen = new Set(
+    stageTab ? leavesOf(stageTab.root).flatMap((l) => (l.c ? [l.c] : [])) : [],
+  );
+  if (active) onScreen.add(active);
   const dropKey = contents
     .filter((c) => {
       const file = parseFileTabId(c);
       if (file) return listed !== null && !listed.has(file.workspaceId);
       const root = rootOf(c);
       if (root !== null) return rootHandles !== null && !rootHandles.has(root);
-      return gone.has(c) || (c !== active && threads.get(c)?.archived === true);
+      return gone.has(c) || (!onScreen.has(c) && threads.get(c)?.archived === true);
     })
     .join(" ");
   useEffect(() => {
     for (const id of goneKey.split(" ")) if (id) goneSeen.current.add(`${spaceId}/${id}`);
-    if (dropKey) change((l) => prune(l, dropKey.split(" ")));
-  }, [spaceId, goneKey, dropKey, change]);
+    if (!dropKey || !spaceId) return;
+    const before = layoutStore.read(spaceId).layout;
+    const place = placeOfPath(before, pathname);
+    change((l) => prune(l, dropKey.split(" ")));
+    // The pane the address names went (a deleted chat in a group): the address follows the tab's
+    // new focus pane, replaced, so a reload never lands on the dead chat.
+    const after = layoutStore.read(spaceId).layout;
+    const tab = place ? tabOf(after, place.tabId) : null;
+    if (tab && !findLeaf(tab.root, place!.leafId)) void navigate(urlOfTab(tab), { replace: true });
+  }, [spaceId, goneKey, dropKey, change, pathname, navigate]);
 }
