@@ -150,7 +150,7 @@ describe("column width", () => {
     expect(await screenOf("/automations", "Automations")).toHaveClass("polvo-screen--reading");
   });
 
-  it("a Settings page that asks for its own width keeps it", async () => {
+  it("a Settings page that asks for its own width keeps it", () => {
     window.history.replaceState(null, "", "/settings/general");
     render(
       <BrowserRouter>
