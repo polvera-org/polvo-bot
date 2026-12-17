@@ -26,7 +26,9 @@ import { getActiveSpaceId } from "../../state/activeSpace";
  * (offline, a restart) stays and is sent again on the next visit; its id is the client's, so the
  * server keeps it once whatever the retries. A browser that kept the log locally before
  * (`polvo.review.decided.v1:<spaceId>`) sends it once as an import and then forgets it; the
- * server keeps each imported decision once, whatever the devices or tabs that send it.
+ * server keeps each imported decision once, whatever the devices or tabs that send it. A row of
+ * it that cannot be sent (not a decision, or one the server refuses) is never lost and never sent
+ * again: it is set aside under `polvo.review.decided.v1.unsent:<spaceId>`.
  */
 
 /** One decision: when, on what kind of entry, and how long the entry had waited. */
@@ -42,6 +44,8 @@ type Taken = Extract<ReviewDecisionRecordInput, { source: "review" }>;
 
 const LEGACY = "polvo.review.decided.v1:";
 const OUTBOX = "polvo.review.outbox.v1:";
+/** Rows of the old local log that could not be imported, kept as they were. */
+const UNSENT = "polvo.review.decided.v1.unsent:";
 /** Decisions per request when the outbox is sent again: each carries its entry. */
 const OUTBOX_BATCH = 50;
 /** And at most this much JSON per request: well under the API's 1 MB body limit. */
@@ -215,55 +219,134 @@ async function flush(spaceId: string, qc: QueryClient): Promise<void> {
   if (again.delete(spaceId)) await flush(spaceId, qc);
 }
 
-/** The old local log's decisions the server would take, as imports. */
-function legacyImports(raw: unknown): ReviewDecisionRecordInput[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((v: unknown) => {
-    if (typeof v !== "object" || v === null) return [];
-    const d = v as Partial<Decision>;
+/** A row of the old local log, and the import it makes when the server would take it. */
+interface LegacyRow {
+  raw: unknown;
+  input: ReviewDecisionRecordInput | null;
+}
+
+/**
+ * The old local log's rows, each with the import it makes. A time ahead of this browser's clock is
+ * brought back to now: it would be refused, and its decision did happen.
+ */
+function legacyRows(parsed: unknown, now: number): LegacyRow[] {
+  if (!Array.isArray(parsed)) return [];
+  return parsed.map((raw: unknown) => {
+    if (typeof raw !== "object" || raw === null) return { raw, input: null };
+    const d = raw as Partial<Decision>;
     const input = {
       source: "import" as const,
-      decidedAt: d.at,
+      decidedAt: typeof d.at === "number" ? Math.min(d.at, now) : d.at,
       kind: d.kind,
       waitedMs: typeof d.waited === "number" ? Math.max(0, Math.round(d.waited)) : d.waited,
     };
     return reviewDecisionRecordInput.safeParse(input).success
-      ? [input as ReviewDecisionRecordInput]
-      : [];
+      ? { raw, input: input as ReviewDecisionRecordInput }
+      : { raw, input: null };
   });
 }
 
+/** An import as the old local log keeps it. */
+function asLegacy(d: ReviewDecisionRecordInput): Decision {
+  const i = d as Extract<ReviewDecisionRecordInput, { source: "import" }>;
+  return { at: i.decidedAt, kind: i.kind, waited: i.waitedMs };
+}
+
+/** Adds rows to what was set aside before; throws when storage cannot keep them. */
+function setAside(spaceId: string, rows: readonly unknown[]): void {
+  if (rows.length === 0) return;
+  const before = localStorage.getItem(UNSENT + spaceId);
+  let kept: unknown[] = [];
+  if (before !== null) {
+    try {
+      const parsed: unknown = JSON.parse(before);
+      kept = Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      kept = [before];
+    }
+  }
+  localStorage.setItem(UNSENT + spaceId, JSON.stringify([...kept, ...rows]));
+}
+
+/** What is left of the old log to send; throws when storage cannot keep it. */
+function keepLegacy(spaceId: string, rest: readonly ReviewDecisionRecordInput[]): void {
+  if (rest.length === 0) localStorage.removeItem(LEGACY + spaceId);
+  else localStorage.setItem(LEGACY + spaceId, JSON.stringify(rest.map(asLegacy)));
+}
+
+/** A failure worth trying again on the next visit, or the space no longer the active one. */
+class Later extends Error {}
+
 /**
- * Sends the old local log of the space once, then removes it. Nothing worth keeping in it: it is
- * removed without a request. A failure keeps it for the next visit; the server keeps each imported
- * decision once, so sending it again (or from another tab or device) adds nothing.
+ * Sends imports and returns those the server refused for good. A batch refused for its content or
+ * size (400, 413) is split in halves until the refused ones stand alone, so one bad row costs a few
+ * requests, not one per row; one refused as not the owner's (403) is refused whole. Any other
+ * failure throws `Later`.
+ */
+async function sendImports(
+  spaceId: string,
+  items: readonly ReviewDecisionRecordInput[],
+): Promise<ReviewDecisionRecordInput[]> {
+  if (getActiveSpaceId() !== spaceId) throw new Later();
+  try {
+    await postReviewDecisions([...items]);
+    return [];
+  } catch (err) {
+    const status = refusedFor(err);
+    if (status === null) throw new Later();
+    if (status === 403 || items.length === 1) return [...items];
+  }
+  const half = Math.ceil(items.length / 2);
+  return [
+    ...(await sendImports(spaceId, items.slice(0, half))),
+    ...(await sendImports(spaceId, items.slice(half))),
+  ];
+}
+
+/**
+ * Sends the old local log of the space once, then removes it. First its rows are put right where
+ * they can be (a time ahead of now) and the log written back as it will be sent, so a retry sends
+ * the same and the server keeps each once; rows that are not decisions are set aside. What the
+ * server refuses for good is set aside too, never sent again. A failure worth trying again keeps
+ * what is left for the next visit. Storage that cannot be written leaves the log as it was.
  */
 async function importLegacy(spaceId: string, qc: QueryClient): Promise<void> {
   if (importing.has(spaceId) || getActiveSpaceId() !== spaceId) return;
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(LEGACY + spaceId);
-  } catch {
-    return; // storage unavailable: nothing was kept here
-  }
-  if (raw === null) return;
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    /* garbled: nothing to import */
-  }
-  const all = legacyImports(parsed);
   importing.add(spaceId);
   try {
-    for (let i = 0; i < all.length; i += IMPORT_BATCH) {
-      if (getActiveSpaceId() !== spaceId) return;
-      await postReviewDecisions(all.slice(i, i + IMPORT_BATCH));
+    const raw = localStorage.getItem(LEGACY + spaceId);
+    if (raw === null) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = undefined;
     }
-    localStorage.removeItem(LEGACY + spaceId);
-    if (all.length > 0) await readAgain(spaceId, qc);
+    if (!Array.isArray(parsed)) {
+      // Not a log at all: kept as it was, aside.
+      setAside(spaceId, [raw]);
+      localStorage.removeItem(LEGACY + spaceId);
+      return;
+    }
+    const rows = legacyRows(parsed, Date.now());
+    let rest = rows.flatMap((r) => (r.input ? [r.input] : []));
+    const changed = rows.some((r) => !r.input || JSON.stringify(asLegacy(r.input)) !== JSON.stringify(r.raw));
+    if (changed) {
+      setAside(spaceId, rows.filter((r) => !r.input).map((r) => r.raw));
+      keepLegacy(spaceId, rest);
+    }
+    let sent = false;
+    while (rest.length > 0) {
+      const batch = rest.slice(0, IMPORT_BATCH);
+      const refused = await sendImports(spaceId, batch);
+      sent ||= refused.length < batch.length;
+      setAside(spaceId, refused.map(asLegacy));
+      rest = rest.slice(batch.length);
+      keepLegacy(spaceId, rest);
+    }
+    if (sent) await readAgain(spaceId, qc);
   } catch {
-    /* kept: tried again on the next visit */
+    /* storage unavailable, or a failure worth trying again: what is left is sent on the next visit */
   } finally {
     importing.delete(spaceId);
   }

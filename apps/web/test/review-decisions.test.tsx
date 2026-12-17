@@ -23,6 +23,7 @@ const SPACE_ID = "00000000-0000-4000-8000-00000000aaaa";
 const OTHER_SPACE = "00000000-0000-4000-8000-00000000bbbb";
 const LEGACY = `polvo.review.decided.v1:${SPACE_ID}`;
 const OUTBOX = `polvo.review.outbox.v1:${SPACE_ID}`;
+const UNSENT = `polvo.review.decided.v1.unsent:${SPACE_ID}`;
 const DAY = 24 * 60 * 60 * 1000;
 const sid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -374,13 +375,17 @@ describe("the decision log on the server", () => {
 });
 
 describe("the import of a browser's old local log", () => {
+  const status = (code: number) =>
+    new Response(JSON.stringify({ error: { code: "x", message: "x" } }), { status: code });
   const legacy = [
     { at: Date.now() - 2 * DAY, kind: "merge", waited: 5_000 },
     { at: Date.now() - DAY, kind: "approval", waited: 7_000 },
     { garbled: true },
   ];
 
-  it("sends the old log once, as imports, then forgets it and reads the server again", async () => {
+  const unsent = () => JSON.parse(localStorage.getItem(UNSENT) ?? "null") as unknown;
+
+  it("sends the old log once, as imports, then forgets it and reads the server again; a row it cannot send is kept aside", async () => {
     localStorage.setItem(LEGACY, JSON.stringify(legacy));
     const state = mount([approval(1, "Send it")]);
     await waitFor(() => expect(state.posts).toHaveLength(1));
@@ -389,6 +394,8 @@ describe("the import of a browser's old local log", () => {
       { source: "import", decidedAt: legacy[1]!.at, kind: "approval", waitedMs: 7_000 },
     ]);
     await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    // The row that is not a decision is not lost: it waits under its own key.
+    expect(unsent()).toEqual([{ garbled: true }]);
     // Read again after the import: the rhythm counts the two days it brought.
     expect(await within(await rhythm()).findByText("2 days in a row")).toBeInTheDocument();
 
@@ -415,11 +422,84 @@ describe("the import of a browser's old local log", () => {
     await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
   });
 
-  it("an old log with nothing worth keeping is forgotten without a request", async () => {
-    localStorage.setItem(LEGACY, JSON.stringify([{ garbled: true }]));
+  it("an old log with nothing to send is set aside without a request", async () => {
+    localStorage.setItem(LEGACY, JSON.stringify([{ garbled: true }, { at: "yesterday", kind: "merge", waited: 1 }]));
     const state = mount([approval(1, "Send it")]);
     await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(unsent()).toEqual([{ garbled: true }, { at: "yesterday", kind: "merge", waited: 1 }]);
     expect(state.posts).toHaveLength(0);
+  });
+
+  it("an old log that is not a list is set aside whole", async () => {
+    localStorage.setItem(LEGACY, "{not json");
+    const state = mount([approval(1, "Send it")]);
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(localStorage.getItem(UNSENT)).toBe(JSON.stringify(["{not json"]));
+    expect(state.posts).toHaveLength(0);
+  });
+
+  it("rows set aside before are kept when more are set aside", async () => {
+    localStorage.setItem(UNSENT, JSON.stringify([{ first: 1 }]));
+    localStorage.setItem(LEGACY, JSON.stringify([{ second: 2 }]));
+    mount([approval(1, "Send it")]);
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(unsent()).toEqual([{ first: 1 }, { second: 2 }]);
+  });
+
+  it("a time ahead of this browser's clock is brought back to now, and sent the same on a retry", async () => {
+    const ahead = { at: Date.now() + 3 * DAY, kind: "merge", waited: 5_000 };
+    localStorage.setItem(LEGACY, JSON.stringify([ahead]));
+    const down = mount([approval(1, "Send it")], { post: () => status(503) });
+    await waitFor(() => expect(down.posts).toHaveLength(1));
+    const sent = down.posts[0]!.decisions[0]!.decidedAt as number;
+    expect(sent).toBeLessThanOrEqual(Date.now());
+    expect(sent).toBeGreaterThan(Date.now() - 60_000);
+    // Kept as sent: the retry carries the same time, so the server keeps it once.
+    expect(JSON.parse(localStorage.getItem(LEGACY)!)).toEqual([{ at: sent, kind: "merge", waited: 5_000 }]);
+
+    unmount();
+    await new Promise((done) => setTimeout(done, 5));
+    const up = mount([approval(1, "Send it")]);
+    await waitFor(() => expect(up.posts).toHaveLength(1));
+    expect(up.posts[0]!.decisions).toEqual([
+      { source: "import", decidedAt: sent, kind: "merge", waitedMs: 5_000 },
+    ]);
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+  });
+
+  it("a batch the server refuses is split: what it takes is kept, what it refuses set aside, and nothing is sent again", async () => {
+    // The server's clock runs behind: it refuses the last hour.
+    const log = [1, 2, 3, 4, 5].map((n) => ({ at: Date.now() - n * DAY, kind: "merge", waited: n }));
+    const recent = { at: Date.now() - 60_000, kind: "approval", waited: 9 };
+    localStorage.setItem(LEGACY, JSON.stringify([...log, recent]));
+    const state = mount([approval(1, "Send it")], {
+      post: (body) =>
+        body.decisions.some((d) => (d.decidedAt as number) > Date.now() - 3_600_000)
+          ? status(400)
+          : new Response(JSON.stringify({ created: body.decisions.length, kept: 0 }), { status: 200 }),
+    });
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(unsent()).toEqual([recent]);
+    const kept = state.saved.filter((d) => d.source === "import");
+    expect(kept.map((d) => d.waitedMs).sort()).toEqual([1, 2, 3, 4, 5]);
+    // Split in halves, not one by one: few requests for one bad row.
+    expect(state.posts.length).toBeLessThanOrEqual(6);
+
+    unmount();
+    const next = mount([approval(1, "Send it")]);
+    await rhythm();
+    await waitFor(() => expect(next.gets).toBeGreaterThan(0));
+    expect(next.posts).toHaveLength(0);
+    expect(unsent()).toEqual([recent]);
+  });
+
+  it("an import the server refuses as not the owner's is set aside, not sent on every visit", async () => {
+    localStorage.setItem(LEGACY, JSON.stringify(legacy));
+    const state = mount([approval(1, "Send it")], { post: () => status(403) });
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(state.posts).toHaveLength(1);
+    expect(unsent()).toEqual([legacy[2], legacy[0], legacy[1]]);
   });
 });
 
