@@ -128,3 +128,33 @@ describe("the chat header's status line", () => {
     expect(where).toMatch(/text-overflow:\s*ellipsis/);
   });
 });
+
+/*
+ * #730: at 360px the bar's avatar and five or six buttons left the agent's name about 36px ("Re…").
+ * Under 400px the chat's bar drops the avatar. Measured in the mock browser (title clientWidth):
+ * Researcher, with the open-chats badge, 36 → 88px at 360 and 66 → 118px at 390, light and dark.
+ */
+describe("the chat header's name on a narrow phone (#730)", () => {
+  it("drops the avatar from the chat's bar under 400px only", () => {
+    const block = css.match(/@media \(max-width: 399px\)\s*\{([\s\S]*?\})\s*\}/)?.[1] ?? "";
+    expect(block).toMatch(
+      /\.thread-screen\s*>\s*\.polvo-screen__bar\s+\.polvo-screen__media\s*\{\s*display:\s*none;?\s*\}/,
+    );
+  });
+  it("still renders the avatar (CSS hides it, the title button keeps the agent's name)", async () => {
+    stubPhone(true);
+    const { container } = renderApp(`/chat/${threadOf(AGENT.polLesson)}`, {
+      spaceId: SPACE.polvera,
+      resume: false,
+    });
+    const bar = await waitFor(
+      () => {
+        const el = container.querySelector<HTMLElement>(".thread-screen > .polvo-screen__bar");
+        expect(el).not.toBeNull();
+        return el!;
+      },
+      { timeout: 3000 },
+    );
+    expect(bar.querySelector(".polvo-screen__media [data-testid='thread-face']")).not.toBeNull();
+  });
+});

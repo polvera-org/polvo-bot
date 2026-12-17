@@ -83,6 +83,14 @@
     display: none;
   }
 }
+/* On the narrowest phones the bar's avatar and its five or six buttons left the agent's name a
+   letter or two (#730). Under 400px the avatar steps aside: the name gets its room back, and the
+   status line under the bar still says what the agent is doing. */
+@media (max-width: 399px) {
+  .thread-screen > .polvo-screen__bar .polvo-screen__media {
+    display: none;
+  }
+}
 
 /* the phone's line under the name: the chat's title, then what the agent is doing, in the
    colour that has that job */
