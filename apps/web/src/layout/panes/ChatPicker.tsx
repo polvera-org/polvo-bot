@@ -218,7 +218,8 @@ const API: StartChatDeps = {
 
 /**
  * The picker's box for a new chat: nothing is made until its first message is sent (`startChat`),
- * then the new chat opens in this pane. A failure keeps the text and says what happened.
+ * then the new chat opens in this pane (in a tab of its own when the pane was filled meanwhile).
+ * A failure keeps the text and says what happened.
  */
 function NewChatBox({ agent, leafId }: { agent: Agent; leafId: string }) {
   const { open } = useStage();
@@ -236,7 +237,8 @@ function NewChatBox({ agent, leafId }: { agent: Agent; leafId: string }) {
     try {
       const { id, unsure } = await startChat(API, agent.id, message);
       void invalidate("threads");
-      open(id, "here", leafId, { keep: true });
+      // The pane may have been filled while the message was on its way: then a tab of its own.
+      open(id, "here", leafId, { keep: true, ifEmpty: true });
       if (unsure) toast({ id: "pane-new-chat-unsure", title: unsure, variant: "warning" });
     } catch (err) {
       if (err instanceof StartChatError && err.left !== null) void invalidate("threads");

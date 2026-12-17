@@ -91,9 +91,16 @@ export interface PaneActions {
    * or `below` beside the active pane, `here` in the pane `hereLeafId` (else the active one); an
    * empty active pane is filled. Already open: focused, or moved here. A refusal (8 panes, no
    * room, 12 tabs) says why in a toast and changes nothing. `keep`: a content open in another tab
-   * stays there too (the empty pane's chat picker, #799); never twice in one group.
+   * stays there too (the empty pane's chat picker, #799); never twice in one group. `ifEmpty`:
+   * the pane is filled only if it is still empty when this runs (read then, not at render: a
+   * picker's new chat comes back after its first message), else the content opens as a tab.
    */
-  open: (content: string, mode: OpenMode, hereLeafId?: string, opts?: { keep?: boolean }) => void;
+  open: (
+    content: string,
+    mode: OpenMode,
+    hereLeafId?: string,
+    opts?: { keep?: boolean; ifEmpty?: boolean },
+  ) => void;
   /**
    * An empty pane right of (`row`) or below (`col`) `leafId`, else the active pane, which becomes
    * the active one. Refused at 8 panes, or when a half would be under 240 x 150 px here.
@@ -218,8 +225,11 @@ export function paneActions(deps: PaneDeps): PaneActions {
       const next = neighbour(layoutRects(tab.root), activeLeafId, dir);
       if (next !== null) focusPane(next);
     },
-    open: (content, mode, hereLeafId, opts) => {
+    open: (content, asked, hereLeafId, opts) => {
       const leafId = hereLeafId ?? activeLeafId;
+      const now = stageTab();
+      const taken = now && leafId !== null ? findLeaf(now.root, leafId)?.c !== null : true;
+      const mode = opts?.ifEmpty && taken ? "tab" : asked;
       const target = stageTabId !== null && leafId !== null ? { tabId: stageTabId, leafId } : null;
       const dir = mode === "below" ? "col" : "row";
       const next = apply(
