@@ -105,7 +105,9 @@ function useSwipe(
     const down = (e: PointerEvent) => {
       const t = e.target;
       const ok =
-        t instanceof Element && picks.current(t) && !t.closest("button, a, input, textarea");
+        t instanceof Element &&
+        picks.current(t) &&
+        !t.closest("a, input, textarea, button:not(.phone-pair)");
       from = ok ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
     };
     const up = (e: PointerEvent) => {
@@ -113,7 +115,14 @@ function useSwipe(
       from = null;
       if (!start || start.id !== e.pointerId) return;
       const asked = swipeStep(e.clientX - start.x, e.clientY - start.y);
-      if (asked !== 0) step.current(asked);
+      if (asked === 0) return;
+      step.current(asked);
+      // a swipe that began on a pair tab is not a tap on it: swallow the click that may follow
+      if (e.target instanceof Element && e.target.closest(".phone-pair")) {
+        const eat = (c: Event) => c.stopPropagation();
+        el.addEventListener("click", eat, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener("click", eat, true), 0);
+      }
     };
     const cancel = () => void (from = null);
     el.addEventListener("pointerdown", down);

@@ -184,6 +184,27 @@ describe("a group on a phone", () => {
     await waitFor(() => expect(path(router)).toBe(`/chat/${REVIEW}`));
   });
 
+  it("a swipe may start on a pair tab; a plain tap on one still selects it", async () => {
+    saveLayout(SPACE.polvera, THREE());
+    const { router } = renderApp(`/chat/${ZINE}`, phone);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    // every pair is a button: the swipe begins on one
+    swipe(pairTab(0), -80);
+    await waitFor(() => expect(path(router)).toBe(`/chat/${REVIEW}`));
+    swipe(pairTab(1), 80);
+    await waitFor(() => expect(path(router)).toBe(`/chat/${ZINE}`));
+    // the click a browser sends right after a swipe that began on a tab is not a tap on it
+    swipe(pairTab(1), -80);
+    fireEvent.click(pairTab(0));
+    await waitFor(() => expect(path(router)).toBe(`/chat/${REVIEW}`));
+    await new Promise((r) => setTimeout(r, 20));
+    // a tap (press and lift in place, then the click) selects the pair it is on
+    pointer(pairTab(0), "pointerdown", 10, 10);
+    pointer(pairTab(0), "pointerup", 12, 10);
+    fireEvent.click(pairTab(0));
+    await waitFor(() => expect(path(router)).toBe(`/chat/${ZINE}`));
+  });
+
   it("a swipe on a pane header goes the same way; a short or a mostly vertical one does not", async () => {
     saveLayout(SPACE.polvera, THREE());
     const { router } = renderApp(`/chat/${ZINE}`, phone);
