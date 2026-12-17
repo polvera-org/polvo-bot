@@ -87,7 +87,7 @@ export function crabagentRecipe(
     // A ~12 MB static binary, plus its ~5 MB archive while it is unpacked.
     sizeMb: 40,
     // clap names the program by how it was started: run as `crab`, `--version` prints
-    // `crab 0.5.0` (the v0.5.0 macOS build, run on 2026-12-17).
+    // `crab 0.5.1` (the v0.5.1 macOS build, run on 2026-12-17).
     versionMatches: (out) => out.trim() === `${BIN} ${v}`,
     async fetch(dir, step) {
       const tgz = path.join(step.work, `${BIN}.tar.gz`);

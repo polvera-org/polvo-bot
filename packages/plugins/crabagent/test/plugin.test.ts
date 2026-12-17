@@ -196,7 +196,7 @@ describe("the manifest", () => {
   it("says the pinned crabagent installs from its page; a path or POLVO_CRABAGENT_BIN still overrides it", () => {
     const { manifest } = crabagentPlugin;
     expect(CRABAGENT_FACTS.needs[0]).toBe(
-      "crab 0.5.0, Sandcrab's agent, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
+      "crab 0.5.1, Sandcrab's agent, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
     );
     expect(manifest.settings!.fields.find((f) => f.key === "binaryPath")!.help).toBe(
       "Absolute path of `crab`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",

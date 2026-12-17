@@ -202,12 +202,12 @@ limits apply on top of it too: a run ends at 320 turns or 2 hours, whatever it s
 
 In the workspace container, **Install crabagent** on the plugin page (or
 `POLVO_HARNESS_AUTO_INSTALL=crabagent`) runs the engine's `HarnessInstaller` with `crabagentRecipe`
-(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.5.0`,
-`crab-0.5.0-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
+(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.5.1`,
+`crab-0.5.1-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
 `https://github.com/polvera-org/sandcrab/releases/download`. The archive's SHA-256 is checked, then
-`crab-0.5.0-<triple>/crab` alone is unpacked (`tar --no-same-owner --no-same-permissions`; not the
+`crab-0.5.1-<triple>/crab` alone is unpacked (`tar --no-same-owner --no-same-permissions`; not the
 `sandcrab-agent` link beside it) and its own SHA-256 checked; only then is it put in place, 0755.
-The installer runs `crab --version` (`crab 0.5.0`) as its check user with the network refused,
+The installer runs `crab --version` (`crab 0.5.1`) as its check user with the network refused,
 and switches `/opt/polvo-harness/crabagent/current` to it (the binary is `current/crab`). That path reaches the plugin as
 `POLVO_CRABAGENT_BIN`; a `POLVO_CRABAGENT_BIN` set in the host's environment, or `binaryPath`,
 wins over it. `/opt/polvo-harness` is mounted read-only in every Sandcrab sandbox, so the same path
@@ -643,6 +643,13 @@ runs as the caller):
   after the run.
 - a `setsid sleep` started by `bash` was still running after the run ended, as Sandcrab says:
   what the run user's sweep and the run's sandbox are for.
+
+### The release install (Sandcrab `v0.5.1`)
+
+17 December 2026, the pin moved to `v0.5.1`. The archive names and layout are the same as 0.5.0's.
+Both archives downloaded from the release; each SHA-256 equals its `.sha256` file, its `SHA256SUMS`
+line and GitHub's asset digest, and the binary digests in `src/pin.ts` were taken from the unpacked
+archives. Neither Linux binary was started; the release's macOS arm64 build prints `crab 0.5.1`.
 
 ### The release install (Sandcrab `v0.5.0`)
 

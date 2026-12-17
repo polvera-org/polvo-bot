@@ -1031,7 +1031,7 @@ describe("crabagent", () => {
     });
     mountApp("/plugins/crabagent");
     expect(
-      await screen.findByText(/crabagent is not installed on this server\. polvo installs version 0\.5\.0/),
+      await screen.findByText(/crabagent is not installed on this server\. polvo installs version 0\.5\.1/),
     ).toBeInTheDocument();
     const missing = (await (
       await server.fetch("/api/plugins/crabagent", { headers })
@@ -1040,7 +1040,7 @@ describe("crabagent", () => {
     expect(missing.status.health.message).toMatch(/Install it on the plugin page/);
     await user.click(screen.getByRole("button", { name: "Install crabagent" }));
     expect(
-      await screen.findByText("crabagent 0.5.0 is installed on this server.", {}, { timeout: 6000 }),
+      await screen.findByText("crabagent 0.5.1 is installed on this server.", {}, { timeout: 6000 }),
     ).toBeInTheDocument();
   }, 15_000);
 });
