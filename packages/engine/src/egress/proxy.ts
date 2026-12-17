@@ -9,6 +9,11 @@
 //   5. The tunnel connects to the first resolved address, by IP. Nothing is resolved again, so a
 //      DNS answer that changes between check and connect (rebinding) cannot reach a private host.
 //
+// A target that is one of the run's trusted hosts (#761, `policy.trusted`, host and port exactly)
+// skips the port rule (2) and the name rule (3), and in step 4 each address must be public or a
+// private-network address listed on that port itself (./policy.ts `coversAddress`). Loopback and
+// link-local stay refused. Unlisted targets go through 1-5 unchanged.
+//
 // Plain HTTP requests are refused (405): everything goes through TLS tunnels it does not open.
 // Revoking a token closes that run's tunnels.
 //
@@ -25,7 +30,7 @@ import type { AddressInfo, Socket } from "node:net";
 import type { Disposable, Logger } from "@polvo/kernel";
 
 import { checkAddress } from "./address.js";
-import { checkHost, normalizeHost } from "./policy.js";
+import { checkHost, coversAddress, normalizeHost, trustedEntry } from "./policy.js";
 import type { EgressPolicy } from "./policy.js";
 
 export type EgressRefusal =
@@ -61,8 +66,13 @@ export interface EgressProxyOptions {
   ports?: readonly number[];
   /** Default: the system resolver, all addresses, in its order. */
   resolve?: Resolver;
-  /** Default: public unicast only. Tests swap it to reach a loopback fixture; nothing else should. */
+  /**
+   * Default: public unicast only. Tests swap it to reach a loopback fixture; nothing else should.
+   * A trusted-host target is judged without it (public, or covered by its entry).
+   */
   addressAllowed?: (ip: string) => boolean;
+  /** Opens the upstream socket to the checked address. Default `net.connect`; tests only. */
+  dial?: (address: string, port: number) => Socket;
   connectTimeoutMs?: number;
   dnsTimeoutMs?: number;
   /** Open tunnels per run token. Default 64. */
@@ -177,6 +187,7 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
   const ports = new Set(o.ports ?? [443]);
   const resolve: Resolver = o.resolve ?? ((host) => lookup(host, { all: true, verbatim: true }));
   const addressAllowed = o.addressAllowed ?? ((ip: string) => checkAddress(ip).ok);
+  const dial = o.dial ?? ((address: string, port: number) => connect({ host: address, port }));
   const connectTimeoutMs = o.connectTimeoutMs ?? 10_000;
   const dnsTimeoutMs = o.dnsTimeoutMs ?? 5_000;
   const maxTunnels = o.maxTunnelsPerRun ?? 64;
@@ -241,9 +252,13 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
     if (!grant) return refuse("auth", null);
     const runId = grant.policy.runId;
     if (!target) return refuse("bad_target", runId);
-    if (!ports.has(target.port)) return refuse("port", runId);
-    const name = checkHost(grant.policy, target.host);
-    if (!name.ok) return refuse(name.reason, runId);
+    const policy = grant.policy;
+    const trusted = trustedEntry(policy, target.host, target.port);
+    if (!trusted) {
+      if (!ports.has(target.port)) return refuse("port", runId);
+      const name = checkHost(policy, target.host);
+      if (!name.ok) return refuse(name.reason, runId);
+    }
     if (grant.clients.size >= maxTunnels) return refuse("limit", runId);
     grant.clients.add(client);
     client.on("close", () => grant.clients.delete(client));
@@ -261,12 +276,16 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
       }
       if (addresses.length === 0) return refuse("dns", runId);
       // Every answer must be public, not only the one used: a mixed answer is a rebinding attempt.
-      const bad = addresses.find((a) => !addressAllowed(a));
+      // A trusted target: public, or a private-network address listed on this port. Never loopback.
+      const allowed = trusted
+        ? (a: string) => checkAddress(a).ok || coversAddress(policy, a, target.port)
+        : addressAllowed;
+      const bad = addresses.find((a) => !allowed(a));
       if (bad !== undefined) return refuse("private_address", runId, bad);
       if (client.destroyed || !grants.has(grant.hash.toString("hex"))) return;
 
       const address = addresses[0]!;
-      const upstream = connect({ host: address, port: target.port });
+      const upstream = dial(address, target.port);
       all.add(upstream);
       grant.upstreams.add(upstream);
       let established = false;

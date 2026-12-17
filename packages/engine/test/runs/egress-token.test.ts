@@ -18,7 +18,7 @@ import { bindLauncher } from "@polvo/kernel/harness";
 
 import { createEgressProxy } from "../../src/index.js";
 import { createRunEnvGuard } from "../../src/runs/autonomy.js";
-import type { EgressProxy } from "../../src/index.js";
+import type { EgressPolicy, EgressProxy, TrustedHost } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -58,12 +58,20 @@ function connectStatus(proxyUrl: string): Promise<number> {
   });
 }
 
+/** `POLVO_EGRESS_TRUSTED_HOSTS` as the API parsed it (#761). */
+const TRUSTED: TrustedHost[] = [
+  { host: "10.0.0.5", port: 22 },
+  { host: "build.example.com", port: 2222 },
+];
+
 describe.skipIf(!reachable)("a run's egress token (#485)", () => {
   let db: TestDb;
   let t: TestEngine;
   let egress: EgressProxy;
   /** Each grant and revoke the engine asked of the egress proxy, in order. */
   const asked: string[] = [];
+  /** The policy of each grant. */
+  const policies: EgressPolicy[] = [];
   let harness: FakeHarness;
   let unbind = () => {};
 
@@ -80,6 +88,7 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
       ...real,
       grant: (token, policy) => {
         asked.push(`grant ${token}`);
+        policies.push(policy);
         return real.grant(token, policy);
       },
       revoke: (token) => {
@@ -102,7 +111,7 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
           pool: { first: RUN_UID, last: RUN_UID },
         },
       }),
-      config: { isolation: "users" },
+      config: { isolation: "users", egressTrusted: TRUSTED },
     });
   });
   afterAll(async () => {
@@ -138,6 +147,8 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(token).not.toBe(mcpToken);
     for (const [k, v] of Object.entries(req.env)) expect(v.includes(mcpToken!), k).toBe(false);
+    // The configured trusted hosts ride on the run's own policy (#761).
+    expect(policies.find((p) => p.runId === started.runId)?.trusted).toEqual(TRUSTED);
   });
 
   /** The egress token in a run's env, and what the engine asked of the proxy for it. */

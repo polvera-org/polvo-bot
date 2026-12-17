@@ -1,14 +1,23 @@
-export { checkAddress, embeddedV4, isPublicAddress } from "./address.js";
+export {
+  canonicalIp,
+  checkAddress,
+  embeddedV4,
+  isListableAddress,
+  isPublicAddress,
+} from "./address.js";
 export type { AddressVerdict } from "./address.js";
 export {
   checkHost,
+  coversAddress,
   egressPolicy,
   hostAllowed,
   isLocalName,
   normalizeHost,
   normalizeHostPattern,
+  parseTrustedHost,
+  trustedEntry,
 } from "./policy.js";
-export type { EgressPolicy, PolicyVerdict } from "./policy.js";
+export type { EgressPolicy, PolicyVerdict, TrustedHost, TrustedHostParse } from "./policy.js";
 export { createEgressProxy } from "./proxy.js";
 export {
   CREDENTIAL_GRANT_MAX_LIFETIME_MS,

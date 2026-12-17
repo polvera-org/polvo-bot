@@ -3,13 +3,31 @@
 //   network on   any public host.
 // Private, loopback and tailnet addresses are refused in both modes (./address.ts), and so are
 // names that only exist inside a LAN or a tailnet.
+//
+// Trusted hosts (#761, `POLVO_EGRESS_TRUSTED_HOSTS`) are the one exception, per exact host and
+// port: such a target may use its port, skips the name checks in both modes, and may reach a
+// private-network address when that address is itself listed on that port. Loopback and
+// link-local never.
 import { isIP } from "node:net";
+
+import { canonicalIp, isListableAddress, isPublicAddress } from "./address.js";
+
+/** One trusted-host entry: a normalized host name or a canonical IP, and its one port. */
+export interface TrustedHost {
+  host: string;
+  port: number;
+}
 
 export interface EgressPolicy {
   runId: string;
   network: "off" | "on";
   /** Host patterns for network off: `api.anthropic.com`, or `*.example.com` for any subdomain. */
   allow: readonly string[];
+  /**
+   * Exact `host:port` targets this run may reach past the port and private-address rules. Absent
+   * or empty: none (the harness sign-in's policy, sandbox steps).
+   */
+  trusted?: readonly TrustedHost[];
 }
 
 /** The policy for one run. */
@@ -18,12 +36,18 @@ export function egressPolicy(o: {
   network: "off" | "on";
   modelHosts: readonly string[];
   extraAllow?: readonly string[];
+  /** `POLVO_EGRESS_TRUSTED_HOSTS`, parsed by `parseTrustedHost`. */
+  trusted?: readonly TrustedHost[];
 }): EgressPolicy {
   const allow = [...o.modelHosts, ...(o.extraAllow ?? [])]
     .map((h) => normalizeHostPattern(h))
     .filter((h): h is string => h !== null);
-  return { runId: o.runId, network: o.network, allow: [...new Set(allow)] };
+  const trusted = (o.trusted ?? []).map((e) => ({ host: canonicalHost(e.host), port: e.port }));
+  return { runId: o.runId, network: o.network, allow: [...new Set(allow)], trusted };
 }
+
+/** An IP in its one spelling (`canonicalIp`), a name as it is. */
+const canonicalHost = (host: string): string => (isIP(host) ? (canonicalIp(host) ?? host) : host);
 
 const LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
 
@@ -82,4 +106,53 @@ export function checkHost(policy: EgressPolicy, host: string): PolicyVerdict {
   if (isLocalName(host)) return { ok: false, reason: "local_name" };
   if (policy.network === "on") return { ok: true };
   return hostAllowed(host, policy.allow) ? { ok: true } : { ok: false, reason: "not_allowlisted" };
+}
+
+export type TrustedHostParse =
+  { ok: true; host: TrustedHost } | { ok: false; why: "host" | "port" | "never" };
+
+/**
+ * One `POLVO_EGRESS_TRUSTED_HOSTS` entry: `host:port` or `[IPv6]:port`, one port from 1 to 65535
+ * (no wildcard, no range), a host name or an IP literal (no `*.domain`). `never`: a loopback,
+ * link-local or other address no run may reach (only public and private-network ones), or a
+ * `localhost` name.
+ */
+export function parseTrustedHost(raw: string): TrustedHostParse {
+  const t = raw.trim();
+  const m = /^(\[[^\]]*\]|[^:]*):([^:]*)$/.exec(t);
+  if (!m) return { ok: false, why: t.includes(":") ? "host" : "port" };
+  const hostPart = m[1]!;
+  const bracketed = hostPart.startsWith("[");
+  const host = normalizeHost(hostPart);
+  if (!host || (bracketed && isIP(host) !== 6)) return { ok: false, why: "host" };
+  const port = /^\d{1,5}$/.test(m[2]!) ? Number(m[2]) : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, why: "port" };
+  if (isIP(host)) {
+    const ip = canonicalIp(host);
+    if (ip === null || !(isPublicAddress(ip) || isListableAddress(ip)))
+      return { ok: false, why: "never" };
+    return { ok: true, host: { host: ip, port } };
+  }
+  if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, why: "never" };
+  return { ok: true, host: { host, port } };
+}
+
+/** The CONNECT target is a trusted-host entry, host and port exactly. */
+export function trustedEntry(policy: EgressPolicy, host: string, port: number): boolean {
+  const h = canonicalHost(host);
+  return (policy.trusted ?? []).some((e) => e.host === h && e.port === port);
+}
+
+/**
+ * A resolved private address the trusted path may connect to: a private-network one
+ * (`isListableAddress`) that is itself listed on this port. Never loopback or link-local, whatever
+ * the list holds.
+ */
+export function coversAddress(policy: EgressPolicy, ip: string, port: number): boolean {
+  const c = canonicalIp(ip);
+  return (
+    c !== null &&
+    isListableAddress(c) &&
+    (policy.trusted ?? []).some((e) => e.host === c && e.port === port)
+  );
 }

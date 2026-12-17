@@ -103,3 +103,45 @@ export function checkAddress(ip: string): AddressVerdict {
 }
 
 export const isPublicAddress = (ip: string): boolean => checkAddress(ip).ok;
+
+// The private networks a trusted-host entry (#761, ./policy.ts) may lift the refusal for: the
+// owner's LAN, a tailnet. Loopback, link-local, "this" network, multicast, documentation and
+// reserved ranges are never listable: the API, its proxies and the database listen on loopback,
+// and link-local holds the cloud metadata service.
+const v4Listable = new BlockList();
+for (const [net, prefix] of [
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+] as const)
+  v4Listable.addSubnet(net, prefix, "ipv4");
+const v6Listable = new BlockList();
+v6Listable.addSubnet("fc00::", 7, "ipv6");
+
+/** A private-network address an entry may name: RFC 1918, CGNAT (tailnet) or unique-local IPv6. */
+export function isListableAddress(ip: string): boolean {
+  const family = isIP(ip);
+  if (family === 4) return v4Listable.check(ip, "ipv4");
+  if (family !== 6) return false;
+  const inner = embeddedV4(ip);
+  if (inner !== null) return isListableAddress(inner);
+  return ip.includes("%") ? false : v6Listable.check(ip, "ipv6");
+}
+
+/**
+ * One spelling per address, so a listed address matches the resolver's answer: IPv4 as given
+ * (`isIP` refuses leading zeros), IPv6 in its compressed lower-case form. Null for anything
+ * else, a zone index included.
+ */
+export function canonicalIp(ip: string): string | null {
+  const family = isIP(ip);
+  if (family === 4) return ip;
+  if (family !== 6 || ip.includes("%")) return null;
+  try {
+    return new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    // ignore: not an address a URL takes, so not one an entry can match
+    return null;
+  }
+}

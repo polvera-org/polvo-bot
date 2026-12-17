@@ -623,6 +623,7 @@ export function createRequestOps(
             // agent's own then has no route out.
             modelHosts: modelProxy && network === "off" ? [] : x.harness.modelHosts,
             extraAllow: config.egressAllow,
+            trusted: config.egressTrusted,
           }),
         );
         proxyUrl = egress.proxyUrl(token);
