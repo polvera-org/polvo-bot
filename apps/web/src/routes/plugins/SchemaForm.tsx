@@ -1,5 +1,5 @@
 import { modelIdsFromSetting, modelPriceLines, providerSettingsKeys } from "@polvo/base";
-import type { SettingsField } from "@polvo/shared";
+import { MODEL_CATALOG_PROVIDERS, type ModelCatalogProvider, type SettingsField } from "@polvo/shared";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { Badge, Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
 import { Fragment, useState, type FormEvent } from "react";
@@ -7,7 +7,7 @@ import { Fragment, useState, type FormEvent } from "react";
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
 import { AdvancedDisclosure, Disclosure } from "../../components/Disclosure";
 import { WarnLine } from "../../components/WarnLine";
-import { useOpenRouterCatalog } from "../../api/plugins";
+import { useModelCatalog } from "../../api/plugins";
 import { AddModel } from "./AddModel";
 import { Rich } from "./model";
 import { changedKeys, type SchemaFormState } from "./formState";
@@ -70,7 +70,13 @@ export function SchemaForm({
       {main.map((f) => (
         <Fragment key={f.key}>
           {f.key === modelKeys.models && hasAddModel && (
-            <CatalogModelField key={provider} form={form} keys={modelKeys} provider={provider} />
+            <CatalogModelField
+              key={provider}
+              plugin={plugin}
+              form={form}
+              keys={modelKeys}
+              provider={provider}
+            />
           )}
           <Field field={f} plugin={plugin} form={form} />
         </Fragment>
@@ -130,17 +136,39 @@ function shownSetting(
   return true;
 }
 
+/** The providers with a model list, by the name the owner knows (#766). */
+const CATALOG_SOURCES: Record<ModelCatalogProvider, string> = {
+  openrouter: "OpenRouter",
+  "opencode-go": "OpenCode Go",
+  opencode: "OpenCode Console",
+  subq: "SubQ",
+  openai: "OpenAI",
+};
+
+function catalogProviderOf(provider: string): ModelCatalogProvider | null {
+  return (MODEL_CATALOG_PROVIDERS as readonly string[]).includes(provider)
+    ? (provider as ModelCatalogProvider)
+    : null;
+}
+
 function CatalogModelField({
+  plugin,
   form,
   keys,
   provider,
 }: {
+  plugin: Plugin;
   form: SchemaFormState;
   keys: { models: string; prices: string };
   provider: string;
 }) {
-  const showCatalog = provider === "openrouter" || provider === "opencode";
-  const catalog = useOpenRouterCatalog(showCatalog);
+  const source = catalogProviderOf(provider);
+  const showCatalog = source !== null;
+  const catalog = useModelCatalog(
+    plugin.id,
+    source,
+    plugin.state.secretsSet.includes(providerSettingsKeys(provider).apiKey),
+  );
   const ids = modelIdsFromSetting(form.values[keys.models]);
   return (
     <AddModel
@@ -151,7 +179,7 @@ function CatalogModelField({
       }
       ids={ids}
       showCatalog={showCatalog}
-      openRouter={provider === "openrouter"}
+      source={source ? CATALOG_SOURCES[source] : ""}
       onAdd={(id, price) => {
         form.setValue(keys.models, [...ids, id].join(", "));
         if (!price) return;

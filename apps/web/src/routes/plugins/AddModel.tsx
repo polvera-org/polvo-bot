@@ -38,13 +38,14 @@ export function matchModels(items: readonly Item[], query: string): Item[] {
 export function AddModel({
   catalog,
   showCatalog = true,
-  openRouter,
+  source,
   ids,
   onAdd,
 }: {
   catalog: ModelCatalog | undefined;
   showCatalog?: boolean;
-  openRouter: boolean;
+  /** Whose model list `catalog` is, as the owner knows it: "OpenRouter", "OpenCode Go". */
+  source: string;
   ids: readonly string[];
   onAdd: (id: string, price?: Item["price"]) => void;
 }) {
@@ -59,20 +60,20 @@ export function AddModel({
   const note = exists
     ? "This model is already listed."
     : id && catalog?.available && !exact && valid
-      ? "Model ID not found on OpenRouter."
+      ? `Model ID not found on ${source}.`
       : catalog?.available === false
-        ? "The OpenRouter catalog is unavailable. Enter a model ID to add it."
+        ? `The ${source} model list is unavailable. Enter a model ID to add it.`
         : showCatalog
           ? "Enter a model ID. Tab fills the first suggestion."
           : "Enter a model ID.";
 
   function add() {
     if (!valid || exists) return;
-    onAdd(id, openRouter ? exact?.price : undefined);
+    onAdd(id, exact?.price);
     setValue("");
     setAdded(
       catalog?.available && !exact
-        ? `Added ${id}. Model ID not found on OpenRouter.`
+        ? `Added ${id}. Model ID not found on ${source}.`
         : `Added ${id}.`,
     );
   }
@@ -109,7 +110,7 @@ export function AddModel({
             </Button>
           </div>
           {suggestions.length > 0 && (
-            <ul className="schema-form__model-suggestions" aria-label="OpenRouter suggestions">
+            <ul className="schema-form__model-suggestions" aria-label={`${source} suggestions`}>
               {suggestions.map((item) => (
                 <li key={item.id}>
                   <Button type="button" variant="ghost" onClick={() => setValue(item.id)}>

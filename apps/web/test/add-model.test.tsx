@@ -15,7 +15,7 @@ const model = {
 
 function open(items = [model], available = true) {
   const add = vi.fn();
-  render(<AddModel catalog={{ items, available }} openRouter ids={[]} onAdd={add} />);
+  render(<AddModel catalog={{ items, available }} source="OpenRouter" ids={[]} onAdd={add} />);
   return { add, input: screen.getByRole("textbox", { name: "Add model" }) };
 }
 
@@ -41,7 +41,7 @@ describe("Add model", () => {
   it("takes an ID when OpenRouter is unavailable", () => {
     const { add, input } = open([], false);
     fireEvent.change(input, { target: { value: "any-valid.id" } });
-    expect(screen.getByText(/catalog is unavailable/)).toBeVisible();
+    expect(screen.getByText("The OpenRouter model list is unavailable. Enter a model ID to add it.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(add).toHaveBeenCalledWith("any-valid.id", undefined);
   });
@@ -77,13 +77,61 @@ describe("harness settings model saves", () => {
   });
 });
 
-it.each(["OpenAI", "SubQ"])(
-  "accepts a custom %s model without OpenRouter suggestions",
-  async (provider) => {
+describe("each provider's own model list (#766)", () => {
+  it("OpenCode Go suggests Go's models, never OpenRouter's, and adds Go's price", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
+    await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenCode Go (not verified)" }));
+    const input = await screen.findByRole("textbox", { name: "Add model" });
+    await user.type(input, "qwen coder");
+    expect(screen.queryByRole("button", { name: /Qwen3 Coder/ })).toBeNull();
+    await user.clear(input);
+    await user.type(input, "glm");
+    const suggestions = await screen.findByRole("list", { name: "OpenCode Go suggestions" });
+    expect(suggestions).toHaveTextContent("GLM-5.4");
+    await user.tab();
+    expect(input).toHaveValue("glm-5.4");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull());
+    const headers = { "x-space-id": SPACE.polvera };
+    const saved = (await (await server.fetch("/api/plugins/crabagent", { headers })).json()) as PluginDto;
+    expect(saved.state.config).toMatchObject({
+      provider: "opencode-go",
+      models_opencode_go: "kimi-k3.1-pro, glm-5.4",
+      modelPrices_opencode_go: "glm-5.4 = 0.2 / 1.2 / 0.02 / 0.25",
+    });
+  });
+
+  it("an id not on the provider's list names that provider", async () => {
     const user = userEvent.setup();
     renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
     await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
-    await user.click(await screen.findByRole("option", { name: provider }));
+    await user.click(await screen.findByRole("option", { name: "SubQ" }));
+    const input = await screen.findByRole("textbox", { name: "Add model" });
+    await user.type(input, "custom-model");
+    expect(await screen.findByText("Model ID not found on SubQ.")).toBeVisible();
+  });
+
+  it("OpenAI's list needs the saved key: none saved, no list, and an id can still be added", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
+    await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenAI" }));
+    const input = await screen.findByRole("textbox", { name: "Add model" });
+    await waitFor(() =>
+      expect(input).toHaveAccessibleDescription("The OpenAI model list is unavailable. Enter a model ID to add it."),
+    );
+    await user.type(input, "custom-model{Enter}");
+    expect(screen.getByText("Added custom-model.")).toBeVisible();
+  });
+
+  it("an OpenAI-compatible server has no list: no suggestions", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
+    await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenAI-compatible" }));
     const input = await screen.findByRole("textbox", { name: "Add model" });
     expect(input).toHaveAccessibleDescription("Enter a model ID.");
     await user.type(input, "qwen coder");
@@ -91,8 +139,8 @@ it.each(["OpenAI", "SubQ"])(
     await user.clear(input);
     await user.type(input, "custom-model{Enter}");
     expect(screen.getByText("Added custom-model.")).toBeVisible();
-  },
-);
+  });
+});
 
 it("keeps the old key bound and saves a new SubQ key in its own slot", async () => {
   const user = userEvent.setup();

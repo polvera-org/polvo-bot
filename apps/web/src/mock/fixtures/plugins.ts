@@ -10,7 +10,8 @@ const CRABAGENT_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   openai: "OpenAI",
   "openai-compatible": "OpenAI-compatible",
   anthropic: "Anthropic",
-  opencode: "OpenCode",
+  opencode: "OpenCode Console",
+  "opencode-go": "OpenCode Go",
   subq: "SubQ",
 };
 
@@ -20,6 +21,7 @@ export const CRABAGENT_MODEL_IDS: Readonly<Record<string, string>> = {
   "openai-compatible": "",
   anthropic: "claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5, claude-fable-5-2",
   opencode: "kimi-k3",
+  "opencode-go": "kimi-k3.1-pro",
   subq: "subq-savant-1.4, subq-savant-latest",
 };
 
@@ -507,14 +509,15 @@ export const pluginManifests: PluginManifest[] = [
           key: "provider",
           kind: "select",
           label: "Model provider",
-          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode Go is the OpenCode subscription: its key must come from a workspace with a Go subscription, else Go refuses it (403). OpenCode Console is OpenCode's pay-as-you-go API. Neither OpenCode option is checked live. OpenRouter, OpenAI, both OpenCode options, SubQ and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
           options: [
             { value: "openrouter", label: "OpenRouter" },
             { value: "openai", label: "OpenAI" },
             { value: "openai-compatible", label: "OpenAI-compatible" },
             { value: "anthropic", label: "Anthropic" },
             { value: "subq", label: "SubQ" },
-            { value: "opencode", label: "OpenCode (not verified)" },
+            { value: "opencode-go", label: "OpenCode Go (not verified)" },
+            { value: "opencode", label: "OpenCode Console (not verified)" },
           ],
           default: "openrouter",
         },
