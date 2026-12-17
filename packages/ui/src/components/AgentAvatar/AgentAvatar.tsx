@@ -54,7 +54,8 @@ export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 
   /**
    * What the agent is doing: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`,
    * `sleeping` or `talking`. Each is a face; above 28px `needs-you`, `done` and `failed` also get a
-   * badge (lime, a check, flame).
+   * badge (lime, a check, flame). `working` gets a turning ring in the working colour at every
+   * size (a whole, still ring under "reduce motion").
    */
   state?: AgentAvatarState;
   /** Resting-face override while `idle` (the other states take precedence). */
@@ -249,6 +250,15 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
         <span
           className="polvo-agent-avatar__picture"
           dangerouslySetInnerHTML={{ __html: picture.markup }}
+        />
+      ) : null}
+      {state === "working" ? (
+        // The working ring: a turning arc in the working colour, so a busy agent reads at a
+        // glance next to an idle one. Still (a whole ring) when motion is off.
+        <span
+          className="polvo-agent-avatar__working"
+          aria-hidden="true"
+          data-motion={motion ? "turning" : "still"}
         />
       ) : null}
       {badge ? <StateBadge badge={badge} /> : null}
