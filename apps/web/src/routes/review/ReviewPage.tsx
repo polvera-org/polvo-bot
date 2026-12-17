@@ -106,7 +106,7 @@ const CHIME_WINDOW_MS = 15_000;
  */
 function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart: number }) {
   const spaceId = useActiveSpaceId();
-  const { log, record } = useDecisionLog(spaceId);
+  const { log, status, retry, record } = useDecisionLog(spaceId);
   const [pulse, setPulse] = useState(0);
   const thisVisit = log.filter((d) => d.at >= visitStart).length;
   const { queue, underWay } = splitQueue(entries);
@@ -136,7 +136,14 @@ function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart
 
   return (
     <div className="review-body">
-      <Rhythm log={log} count={waiting} decidedThisVisit={thisVisit} pulse={pulse} />
+      <Rhythm
+        log={log}
+        status={status}
+        onRetry={retry}
+        count={waiting}
+        decidedThisVisit={thisVisit}
+        pulse={pulse}
+      />
       {capped > 0 ? (
         <p className="review-capped" data-testid="review-daily-cap">
           {capped === 1 ? "1 pull request waits" : `${capped} pull requests wait`} on today's review

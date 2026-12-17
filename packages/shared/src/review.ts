@@ -272,6 +272,22 @@ export const REVIEW_DECISION_ACTIONS = [
 ] as const;
 export type ReviewDecisionAction = (typeof REVIEW_DECISION_ACTIONS)[number];
 
+/**
+ * What the owner can decide on an entry of each kind, as its route takes it: an approval is
+ * allowed or not; a child's merge approved, rejected or sent back; a change proposal approved,
+ * rejected or sent back with changes requested; a pull request ticked off; a GitHub entry answered
+ * or dismissed. A decision recorded with another action is refused.
+ */
+export const REVIEW_DECISION_ACTIONS_BY_KIND: Readonly<
+  Record<QueueKind, readonly ReviewDecisionAction[]>
+> = {
+  approval: ["approve", "deny"],
+  merge: ["approve", "reject", "send_back"],
+  change: ["approve", "reject", "request_changes"],
+  pr_tick: ["done"],
+  github: ["answer", "dismiss"],
+};
+
 export const REVIEW_DECISION_SOURCES = ["review", "import"] as const;
 export type ReviewDecisionSource = (typeof REVIEW_DECISION_SOURCES)[number];
 
@@ -322,9 +338,10 @@ export type ReviewDecisionsList = z.infer<typeof reviewDecisionsList>;
 
 /**
  * One decision to keep. `review`: `id` is the client's (a retry lands once); the entry's kind and
- * id come from `entry`; `note` is the owner's free text, if the action carried one; `choice` the
- * option picked in a GitHub answer (an option's text is its value), on `answer` only. `import`: one
- * item of a browser's old local log, never with a note or a choice.
+ * id come from `entry`, its id `${kind}:${sourceId}` and the action one its kind takes
+ * (`REVIEW_DECISION_ACTIONS_BY_KIND`); `note` is the owner's free text, if the action carried
+ * one; `choice` the option picked in a GitHub answer (an option's text is its value), on `answer`
+ * only. `import`: one item of a browser's old local log, never with a note or a choice.
  */
 export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
   z.object({
@@ -336,10 +353,19 @@ export const reviewDecisionRecordInput = z.discriminatedUnion("source", [
     entry: queueEntrySchema,
     note: z.string().max(REVIEW_DECISION_NOTE_MAX).nullable().optional(),
     choice: z.string().max(REVIEW_DECISION_CHOICE_MAX).nullable().optional(),
-  }).refine((d) => d.choice == null || d.action === "answer", {
-    message: "Only an answer has a choice.",
-    path: ["choice"],
-  }),
+  })
+    .refine((d) => d.choice == null || d.action === "answer", {
+      message: "Only an answer has a choice.",
+      path: ["choice"],
+    })
+    .refine((d) => d.entry.id === `${d.entry.kind}:${d.entry.sourceId}`, {
+      message: "The entry's id is not its kind and source id.",
+      path: ["entry", "id"],
+    })
+    .refine((d) => REVIEW_DECISION_ACTIONS_BY_KIND[d.entry.kind].includes(d.action), {
+      message: "The action is not one the entry's kind takes.",
+      path: ["action"],
+    }),
   z.object({
     source: z.literal("import"),
     decidedAt: decidedAtMs,

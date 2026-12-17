@@ -262,7 +262,7 @@ describe("the Review page", () => {
     await waitingList();
     const total = entries().length;
     const rhythm = screen.getByRole("region", { name: "Your review rhythm" });
-    expect(within(rhythm).getByText("No streak yet")).toBeInTheDocument();
+    expect(await within(rhythm).findByText("No streak yet")).toBeInTheDocument();
     expect(within(rhythm).getByRole("img", { name: /^Last 16 weeks: 0 decisions/ })).toBeVisible();
     expect(within(rhythm).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
     expect(within(rhythm).getByText(`0 of ${total} decided`)).toBeInTheDocument();
@@ -374,6 +374,11 @@ describe("the Review page, entry by entry", () => {
           code = 200;
         } else if (pathname === "/api/agents" || pathname === "/api/threads") {
           body = { items: [] };
+          code = 200;
+        } else if (pathname === "/api/review/decisions") {
+          // An empty log: nothing decided before. What is decided here is counted from the outbox.
+          const n = init.method === "POST" ? (JSON.parse(init.body as string) as { decisions: unknown[] }).decisions.length : 0;
+          body = init.method === "POST" ? { created: n, kept: 0 } : { decisions: [] };
           code = 200;
         } else if (decided && init.method === "POST") {
           state.list = state.list.filter((e) => e.sourceId !== decided[1]);
