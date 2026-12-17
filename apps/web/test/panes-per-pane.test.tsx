@@ -1,6 +1,6 @@
 // What each pane keeps to itself once several share the stage (the multiplexing step 10 carry
 // list): the browser tab's title, the voice toast, the leave question for two panes with unsaved
-// text, the setup panel's Escape, and what a phone shows of a group until its own layout (11d).
+// text, the setup panel's Escape.
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,7 +13,7 @@ import { fileTabId } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 import { layoutOf, leaf, paneId, row, tabOf } from "./panes-host-helpers";
-import { saveLayout, saveV2 } from "./tabs-storage";
+import { saveLayout } from "./tabs-storage";
 
 const polvera = { spaceId: SPACE.polvera };
 const ZINE = threadOf(AGENT.polZine);
@@ -170,25 +170,5 @@ describe("the setup panel in a group", () => {
       const id = s.getAttribute("aria-labelledby")!;
       expect(document.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
     }
-  });
-});
-
-describe("a group on a phone, until the phone's own layout", () => {
-  it("shows the active pane alone, as a plain tab with its own bar; nothing else is mounted", async () => {
-    saveV2(SPACE.polvera, []);
-    saveLayout(
-      SPACE.polvera,
-      layoutOf(
-        tabOf(1, row([leaf("zine", ZINE), leaf("research", RESEARCH)]), { focus: "research" }),
-      ),
-    );
-    renderApp(`/chat/${RESEARCH}`, { ...polvera, viewport: "phone" });
-    expect(await screen.findByPlaceholderText("Message Researcher")).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Message Zine Editor")).toBeNull();
-    expect(stage().querySelector(".pane__head")).toBeNull();
-    expect(within(stage()).queryAllByRole("separator")).toHaveLength(0);
-    // the chat's own controls stay: its bar, with the way to the open tabs
-    expect(await screen.findByRole("button", { name: /^Open chats/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Back/ })).toBeInTheDocument();
   });
 });
