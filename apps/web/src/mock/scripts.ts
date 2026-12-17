@@ -528,11 +528,13 @@ export function buildScript(input: ScriptInput): Script {
         result: "38 lines",
       });
       b.tool("edit_file", "Editing src/lib/dates.ts", {
+        kind: "edit",
         input: { path: "src/lib/dates.ts" },
         progress: ["Applying 1 edit"],
         result: "1 edit",
       });
       b.tool("write_file", "Writing a test", {
+        kind: "edit",
         input: { path: "src/lib/dates.test.ts" },
         result: "New file",
       });

@@ -5,6 +5,7 @@ import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { SquareSplitHorizontalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitHorizontal";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
@@ -12,10 +13,12 @@ import { TerminalWindowIcon } from "@phosphor-icons/react/dist/csr/TerminalWindo
 import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import type { StepKind } from "@polvo/shared";
 import {
+  Button,
   CodeBlock,
   Diff,
   DiffCounts,
   FilePath,
+  Icon,
   ToolRow,
   ToolRows,
   type IconGlyph,
@@ -23,12 +26,15 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useRunImage } from "../../api";
+import { useOpenBeside } from "../../layout/panes/paneContext";
 import { skillTitle } from "../../lib/skills";
+import { changeContentId, DEFAULT_FOLDER } from "../folders/changeUrls";
 import { Picture } from "./cards";
 import { layoutCommand } from "./command";
 import { useChatEnv } from "./env";
 import type { WorkStep } from "./run";
 import {
+  changePathOf,
   diffFiles,
   diffTotals,
   foldMeta,
@@ -238,6 +244,30 @@ function TerminalDetails({ step, state, now }: { step: WorkStep; state: RowState
   );
 }
 
+/**
+ * "Open beside" on an edited file: the chat's change to that file opens to the right of this chat
+ * (a plain tab on a phone). Not drawn outside a pane host, nor for a path the session's diff
+ * cannot list (from a root or outside the folder).
+ */
+function OpenBesideButton({ path }: { path: string }) {
+  const openBeside = useOpenBeside();
+  const { threadId, readOnly } = useChatEnv();
+  const rel = changePathOf(path);
+  if (!openBeside || readOnly || rel === null) return null;
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="tool-diff__open"
+      leadingIcon={<Icon icon={SquareSplitHorizontalIcon} />}
+      aria-label={`Open beside: changes in ${rel}`}
+      onClick={() => openBeside(changeContentId({ threadId, folder: DEFAULT_FOLDER, path: rel }))}
+    >
+      Open beside
+    </Button>
+  );
+}
+
 /** An edit: one diff box per file, or the file it was writing while nothing is said yet. */
 function EditDetails({ step, state, now }: { step: WorkStep; state: RowState; now: number }) {
   const files = step.diff ? diffFiles(step.diff) : [];
@@ -247,18 +277,23 @@ function EditDetails({ step, state, now }: { step: WorkStep; state: RowState; no
       {files.length > 0 ? (
         <div className="tool-diffs">
           {files.map((f) => (
-            <Diff
-              key={f.path}
-              path={f.path}
-              {...(f.hunks ? { hunks: f.hunks } : {})}
-              {...(f.note ? { note: f.note } : {})}
-            />
+            <div key={f.path} className="tool-diff">
+              <Diff
+                path={f.path}
+                {...(f.hunks ? { hunks: f.hunks } : {})}
+                {...(f.note ? { note: f.note } : {})}
+              />
+              <OpenBesideButton path={f.path} />
+            </div>
           ))}
         </div>
       ) : path ? (
-        <Field label="File">
-          <FilePath path={path} />
-        </Field>
+        <>
+          <Field label="File">
+            <FilePath path={path} />
+          </Field>
+          <OpenBesideButton path={path} />
+        </>
       ) : (
         <AskedFor step={step} />
       )}
