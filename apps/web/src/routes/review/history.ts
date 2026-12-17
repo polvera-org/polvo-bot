@@ -27,8 +27,13 @@ import { getActiveSpaceId } from "../../state/activeSpace";
  * server keeps it once whatever the retries. A browser that kept the log locally before
  * (`polvo.review.decided.v1:<spaceId>`) sends it once as an import and then forgets it; the
  * server keeps each imported decision once, whatever the devices or tabs that send it. A row of
- * it that cannot be sent (not a decision, or one the server refuses) is never lost and never sent
- * again: it is set aside under `polvo.review.decided.v1.unsent:<spaceId>`.
+ * it that cannot be sent (not a decision, or one the server refuses alone while it takes others)
+ * is never lost: it is set aside under `polvo.review.decided.v1.unsent:<spaceId>`. Nothing reads
+ * that key again, so a row set aside stays out of the log for good, by design. Two cases put rows
+ * there that would pass later: a 403 (the import is not the owner's to send: if ownership comes
+ * later, those rows are not imported), and a browser clock more than a day ahead of the server's
+ * (its newest rows are refused alone). When the server refuses every row it is sent, the old log
+ * is kept as it is and tried again on the next visit: that is the server, not the rows.
  */
 
 /** One decision: when, on what kind of entry, and how long the entry had waited. */
@@ -52,10 +57,17 @@ const OUTBOX_BATCH = 50;
 const OUTBOX_BATCH_CHARS = 256 * 1024;
 /** An old log in one request at most this long (the old log kept 5000). */
 const IMPORT_BATCH = 5000;
+/** Requests per visit spent finding the rows of the old log the server refuses. */
+const IMPORT_SPLITS = 20;
 const EMPTY: readonly Taken[] = Object.freeze([]);
 const NO_RECORDS: readonly ReviewDecisionRecord[] = Object.freeze([]);
 
 const outboxes = new Map<string, readonly Taken[]>();
+/**
+ * Decisions the server kept while its log was not read (the read failed, or is under way): out of
+ * the outbox, and not in a log read yet. Still counted, until a read lists them.
+ */
+const keptUnread = new Map<string, readonly Taken[]>();
 const listeners = new Set<() => void>();
 /** Spaces whose outbox is being sent, and those to send again once it is done. */
 const sending = new Set<string>();
@@ -193,6 +205,9 @@ async function flush(spaceId: string, qc: QueryClient): Promise<void> {
       const { settled, kept, stop } = await sendBatch(spaceId, batch);
       if (kept.length > 0) {
         const key = decisionsKey(spaceId);
+        // No log read yet to add them to: keep counting them here, whatever the read does.
+        if (qc.getQueryData(key) === undefined)
+          keptUnread.set(spaceId, [...(keptUnread.get(spaceId) ?? EMPTY), ...kept]);
         // A read under way may have missed them: read again. Otherwise add them to what was read.
         if (qc.isFetching({ queryKey: key }) > 0) void readAgain(spaceId, qc);
         else
@@ -252,7 +267,14 @@ function asLegacy(d: ReviewDecisionRecordInput): Decision {
   return { at: i.decidedAt, kind: i.kind, waited: i.waitedMs };
 }
 
-/** Adds rows to what was set aside before; throws when storage cannot keep them. */
+/** The key a row is set aside under: its JSON, so the same row is kept once. */
+const asideKey = (row: unknown): string => JSON.stringify(row) ?? String(row);
+
+/**
+ * Adds rows to what was set aside before, each row once: two tabs importing at once, or a visit
+ * that stopped between setting rows aside and writing the old log back, set the same row aside
+ * again. Throws when storage cannot keep them.
+ */
 function setAside(spaceId: string, rows: readonly unknown[]): void {
   if (rows.length === 0) return;
   const before = localStorage.getItem(UNSENT + spaceId);
@@ -265,7 +287,15 @@ function setAside(spaceId: string, rows: readonly unknown[]): void {
       kept = [before];
     }
   }
-  localStorage.setItem(UNSENT + spaceId, JSON.stringify([...kept, ...rows]));
+  const seen = new Set(kept.map(asideKey));
+  const added = rows.filter((r) => {
+    const key = asideKey(r);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (added.length === 0) return;
+  localStorage.setItem(UNSENT + spaceId, JSON.stringify([...kept, ...added]));
 }
 
 /** What is left of the old log to send; throws when storage cannot keep it. */
@@ -276,43 +306,154 @@ function keepLegacy(spaceId: string, rest: readonly ReviewDecisionRecordInput[])
 
 /** A failure worth trying again on the next visit, or the space no longer the active one. */
 class Later extends Error {}
+/** The import is not the owner's to send (403). */
+class NotOwner extends Error {}
+/**
+ * The server refused every row it was sent this visit, the old log's first row alone included:
+ * the server is the problem (or what every row shares), not the rows. Tried again next visit.
+ */
+class RefusesAll extends Later {}
+
+/** What one visit's import has learned, and the split requests it has left. */
+interface ImportVisit {
+  /** The server took a row this visit: a refusal is about the rows, not the server. */
+  took: boolean;
+  splits: number;
+}
+
+/** What became of a batch of imports the server did not take whole. */
+interface Unsettled {
+  /** Refused alone while the server took others: set aside. */
+  refused: ReviewDecisionRecordInput[];
+  /** Not settled when the split requests ran out: kept in the old log for the next visit. */
+  left: ReviewDecisionRecordInput[];
+}
 
 /**
- * Sends imports and returns those the server refused for good. A batch refused for its content or
- * size (400, 413) is split in halves until the refused ones stand alone, so one bad row costs a few
- * requests, not one per row; one refused as not the owner's (403) is refused whole. Any other
- * failure throws `Later`.
+ * Sends imports: true when the server kept them, false when it refused them for their content or
+ * size (400, 413). A 403 throws `NotOwner`, any other failure `Later`.
+ */
+async function postImports(
+  spaceId: string,
+  items: readonly ReviewDecisionRecordInput[],
+): Promise<boolean> {
+  if (getActiveSpaceId() !== spaceId) throw new Later();
+  try {
+    await postReviewDecisions([...items]);
+    return true;
+  } catch (err) {
+    const status = refusedFor(err);
+    if (status === 403) throw new NotOwner();
+    if (status === null) throw new Later();
+    return false;
+  }
+}
+
+/** Takes one split request from the visit's allowance; false when none is left. */
+function spend(visit: ImportVisit): boolean {
+  if (visit.splits === 0) return false;
+  visit.splits--;
+  return true;
+}
+
+/**
+ * Finds the rows of `items`, which the server refused as a whole, that it refuses alone: halves
+ * are sent until they stand alone. Rows are only refused for themselves once the server took
+ * others this visit. Before that, both halves refused send the first row alone, and that row
+ * refused too means the server refuses everything (`RefusesAll`): nothing is set aside. A row
+ * refused alone before the server took any is the same. That row is always the first of what is
+ * left of the old log. When the visit's split requests run out, what is not settled is `left` for
+ * the next visit.
+ */
+async function isolate(
+  spaceId: string,
+  items: readonly ReviewDecisionRecordInput[],
+  visit: ImportVisit,
+  out: Unsettled,
+): Promise<void> {
+  if (items.length === 1) {
+    if (!visit.took) throw new RefusesAll();
+    out.refused.push(...items);
+    return;
+  }
+  const half = Math.ceil(items.length / 2);
+  let first = items.slice(0, half);
+  const second = items.slice(half);
+  if (!spend(visit)) {
+    out.left.push(...items);
+    return;
+  }
+  if (await postImports(spaceId, first)) {
+    visit.took = true;
+    await isolate(spaceId, second, visit, out);
+    return;
+  }
+  if (!spend(visit)) {
+    out.left.push(...items);
+    return;
+  }
+  if (await postImports(spaceId, second)) {
+    visit.took = true;
+    await isolate(spaceId, first, visit, out);
+    return;
+  }
+  if (!visit.took && first.length > 1) {
+    // Both halves refused and nothing taken yet: one row alone tells bad rows from a server that
+    // refuses everything.
+    if (!spend(visit)) {
+      out.left.push(...items);
+      return;
+    }
+    if (!(await postImports(spaceId, first.slice(0, 1)))) throw new RefusesAll();
+    visit.took = true;
+    first = first.slice(1);
+  }
+  await isolate(spaceId, first, visit, out);
+  await isolate(spaceId, second, visit, out);
+}
+
+/**
+ * Sends a batch of imports. What the server refuses for good is `refused`: rows it refuses alone
+ * while it takes others (400, 413), or the whole batch when it is not the owner's to send (403).
+ * A server that refuses every row throws `Later`, as does any other failure.
  */
 async function sendImports(
   spaceId: string,
   items: readonly ReviewDecisionRecordInput[],
-): Promise<ReviewDecisionRecordInput[]> {
-  if (getActiveSpaceId() !== spaceId) throw new Later();
+  visit: ImportVisit,
+): Promise<Unsettled> {
+  const out: Unsettled = { refused: [], left: [] };
   try {
-    await postReviewDecisions([...items]);
-    return [];
+    if (await postImports(spaceId, items)) {
+      visit.took = true;
+      return out;
+    }
   } catch (err) {
-    const status = refusedFor(err);
-    if (status === null) throw new Later();
-    if (status === 403 || items.length === 1) return [...items];
+    if (err instanceof NotOwner) return { refused: [...items], left: [] };
+    throw err;
   }
-  const half = Math.ceil(items.length / 2);
-  return [
-    ...(await sendImports(spaceId, items.slice(0, half))),
-    ...(await sendImports(spaceId, items.slice(half))),
-  ];
+  try {
+    await isolate(spaceId, items, visit, out);
+  } catch (err) {
+    // Not the owner's halfway through: nothing is settled, try again next visit.
+    throw err instanceof NotOwner ? new Later() : err;
+  }
+  return out;
 }
 
 /**
  * Sends the old local log of the space once, then removes it. First its rows are put right where
  * they can be (a time ahead of now) and the log written back as it will be sent, so a retry sends
- * the same and the server keeps each once; rows that are not decisions are set aside. What the
- * server refuses for good is set aside too, never sent again. A failure worth trying again keeps
- * what is left for the next visit. Storage that cannot be written leaves the log as it was.
+ * the same and the server keeps each once; rows that are not decisions are set aside, and an
+ * empty log is removed. What the server refuses for good (`sendImports`) is set aside too, never
+ * sent again. A failure worth trying again, a server that refuses every row, or the visit's split
+ * requests run out (`IMPORT_SPLITS`) keep what is left for the next visit. Storage that cannot be
+ * written leaves the log as it was.
  */
 async function importLegacy(spaceId: string, qc: QueryClient): Promise<void> {
   if (importing.has(spaceId) || getActiveSpaceId() !== spaceId) return;
   importing.add(spaceId);
+  const visit: ImportVisit = { took: false, splits: IMPORT_SPLITS };
   try {
     const raw = localStorage.getItem(LEGACY + spaceId);
     if (raw === null) return;
@@ -331,25 +472,33 @@ async function importLegacy(spaceId: string, qc: QueryClient): Promise<void> {
     const rows = legacyRows(parsed, Date.now());
     let rest = rows.flatMap((r) => (r.input ? [r.input] : []));
     const changed = rows.some((r) => !r.input || JSON.stringify(asLegacy(r.input)) !== JSON.stringify(r.raw));
-    if (changed) {
+    if (changed || rest.length === 0) {
       setAside(spaceId, rows.filter((r) => !r.input).map((r) => r.raw));
       keepLegacy(spaceId, rest);
     }
-    let sent = false;
     while (rest.length > 0) {
       const batch = rest.slice(0, IMPORT_BATCH);
-      const refused = await sendImports(spaceId, batch);
-      sent ||= refused.length < batch.length;
+      let sent: Unsettled;
+      try {
+        sent = await sendImports(spaceId, batch, visit);
+      } catch (err) {
+        // The server refused every row, the first alone too. The log stays, that row moved last:
+        // the next visit tries another row alone, so a bad first row cannot hold the others back.
+        if (err instanceof RefusesAll && rest.length > 1) keepLegacy(spaceId, [...rest.slice(1), rest[0]!]);
+        throw err;
+      }
+      const { refused, left } = sent;
       setAside(spaceId, refused.map(asLegacy));
-      rest = rest.slice(batch.length);
+      rest = [...left, ...rest.slice(batch.length)];
       keepLegacy(spaceId, rest);
+      if (left.length > 0) break;
     }
-    if (sent) await readAgain(spaceId, qc);
   } catch {
     /* storage unavailable, or a failure worth trying again: what is left is sent on the next visit */
   } finally {
     importing.delete(spaceId);
   }
+  if (visit.took) await readAgain(spaceId, qc);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -409,6 +558,11 @@ export function useDecisionLog(spaceId: string | null): {
     () => (spaceId ? readOutbox(spaceId) : EMPTY),
     () => EMPTY,
   );
+  const unread = useSyncExternalStore(
+    subscribe,
+    () => (spaceId ? (keptUnread.get(spaceId) ?? EMPTY) : EMPTY),
+    () => EMPTY,
+  );
 
   // On each visit: what this browser could not send before, and its old local log.
   useEffect(() => {
@@ -418,7 +572,7 @@ export function useDecisionLog(spaceId: string | null): {
   }, [spaceId, qc]);
 
   const records = saved.data?.decisions ?? NO_RECORDS;
-  const log = useMemo(() => merge(records, pending), [records, pending]);
+  const log = useMemo(() => merge(records, [...unread, ...pending]), [records, unread, pending]);
 
   const record = useCallback(
     (entry: QueueEntry, action: ReviewDecisionAction, text?: DecisionText) => {
@@ -439,13 +593,18 @@ export function useDecisionLog(spaceId: string | null): {
     },
     [spaceId, qc],
   );
+  // A read again after a failure (Try again) is `loading`: with no log read, the query is pending
+  // again while it reads.
   const status: DecisionLogStatus = saved.data ? "ready" : saved.isError ? "error" : "loading";
   const { refetch } = saved;
   const retry = useCallback(() => void refetch(), [refetch]);
   return { log, status, retry, record };
 }
 
-/** The server's log and the outbox as one log, oldest first; a decision in both counts once. */
+/**
+ * The server's log and the decisions it does not list yet (the outbox, and those kept while it
+ * was not read) as one log, oldest first; a decision in both counts once.
+ */
 export function merge(
   records: readonly ReviewDecisionRecord[],
   pending: readonly Taken[],
@@ -462,6 +621,7 @@ export function merge(
 /** Test seam: forget what was read and sent, so the next read goes to storage again. */
 export function resetDecisionCache(): void {
   outboxes.clear();
+  keptUnread.clear();
   sending.clear();
   again.clear();
   importing.clear();

@@ -199,6 +199,45 @@ describe("the decision log on the server", () => {
     expect(within(r).queryByText("Couldn't read your decisions.")).toBeNull();
   });
 
+  it("Try again says the log is being read while it is, with no Try again to press twice", async () => {
+    const u = user();
+    let answer: (r: Response) => void = () => {};
+    mount([approval(1, "Send it")], {
+      saved: [record(Date.now() - 1000)],
+      get: (n) =>
+        n === 1
+          ? new Response("{}", { status: 500 })
+          : new Promise<Response>((done) => {
+              answer = done;
+            }),
+    });
+    const r = await rhythm();
+    await u.click(await within(r).findByRole("button", { name: "Try again" }));
+    expect(await within(r).findByText("Reading your decisions…")).toBeInTheDocument();
+    expect(within(r).queryByText("Couldn't read your decisions.")).toBeNull();
+    expect(within(r).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(r).getByRole("img", { name: "Your decisions are being read." })).toBeVisible();
+    answer(new Response(JSON.stringify({ decisions: [record(Date.now() - 1000)] }), { status: 200 }));
+    expect(await within(r).findByText("1 day in a row")).toBeInTheDocument();
+  });
+
+  it("a decision kept while the log could not be read still counts in this visit's progress", async () => {
+    const u = user();
+    const state = mount([approval(1, "Send it"), approval(2, "Keep it")], {
+      get: () => new Response("{}", { status: 500 }),
+    });
+    const r = await rhythm();
+    await within(r).findByText("Couldn't read your decisions.");
+    await waitFor(() => expect(waiting()).toHaveLength(2));
+    await u.click(within(waiting()[0]!).getByRole("button", { name: "Allow" }));
+    // Kept by the server, so out of the outbox; the log it would join was never read.
+    await waitFor(() => expect(state.posts).toHaveLength(1));
+    await waitFor(() => expect(outbox()).toHaveLength(0));
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(r.querySelector("#review-rail-label")).toHaveTextContent("This visit · 1 of 2 decided");
+  });
+
   it("a log read once stays shown when a later read fails", async () => {
     mount([approval(1, "Send it")], {
       saved: [record(Date.now() - 1000)],
@@ -500,6 +539,142 @@ describe("the import of a browser's old local log", () => {
     await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
     expect(state.posts).toHaveLength(1);
     expect(unsent()).toEqual([legacy[2], legacy[0], legacy[1]]);
+  });
+
+  /** `n` rows of an old log, oldest first; a row's `waited` is its number, so a row is known by it. */
+  const oldLog = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ at: Date.now() - (n - i) * 60_000, kind: "merge", waited: i }));
+  /** A server that refuses a batch holding a row `bad` names (by its `waitedMs`), and keeps the rest. */
+  const refusing = (bad: (waited: number) => boolean) => (body: Posted) =>
+    body.decisions.some((d) => bad(d.waitedMs as number))
+      ? status(400)
+      : new Response(JSON.stringify({ created: body.decisions.length, kept: 0 }), { status: 200 });
+  /** The rows a mount's server kept, by `waited`, each once (the stub server keeps a retry twice). */
+  const keptBy = (state: { saved: ReviewDecisionRecord[] }) =>
+    [...new Set(state.saved.filter((d) => d.source === "import").map((d) => d.waitedMs))].sort((a, b) => a - b);
+  const legacyLeft = () => JSON.parse(localStorage.getItem(LEGACY) ?? "[]") as { waited: number }[];
+  /** Lets an import that has stopped show it has: no request leaves after `ms`. */
+  const settled = async (state: { posts: Posted[] }, ms = 100) => {
+    for (;;) {
+      const before = state.posts.length;
+      await new Promise((done) => setTimeout(done, ms));
+      if (state.posts.length === before) return;
+    }
+  };
+
+  it("a server that refuses every row keeps the old log as it is, after a few requests, and sets nothing aside", async () => {
+    const log = oldLog(300);
+    localStorage.setItem(LEGACY, JSON.stringify(log));
+    const down = mount([approval(1, "Send it")], { post: () => status(400) });
+    await waitFor(() => expect(down.posts.length).toBeGreaterThan(0));
+    await settled(down);
+    // The whole log, each half, and one row alone: the server, not the rows.
+    expect(down.posts.map((p) => p.decisions.length)).toEqual([300, 150, 150, 1]);
+    expect(down.posts[3]!.decisions[0]!.waitedMs).toBe(0);
+    // Every row kept; the one tried alone moved last, so the next visit tries another.
+    expect(JSON.parse(localStorage.getItem(LEGACY)!)).toEqual([...log.slice(1), log[0]]);
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+
+    // Once the server takes them, the next visit imports every row.
+    unmount();
+    const up = mount([approval(1, "Send it")]);
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(up.posts).toHaveLength(1);
+    expect(keptBy(up)).toHaveLength(300);
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+  });
+
+  it("a one-row log the server refuses is kept, not set aside", async () => {
+    const log = oldLog(1);
+    localStorage.setItem(LEGACY, JSON.stringify(log));
+    const down = mount([approval(1, "Send it")], { post: () => status(400) });
+    await waitFor(() => expect(down.posts).toHaveLength(1));
+    await settled(down);
+    expect(JSON.parse(localStorage.getItem(LEGACY)!)).toEqual(log);
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+  });
+
+  it("bad rows in both halves are still found once one row alone is taken", async () => {
+    localStorage.setItem(LEGACY, JSON.stringify(oldLog(16)));
+    const state = mount([approval(1, "Send it")], { post: refusing((w) => w === 3 || w === 12) });
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(unsent()).toEqual([
+      expect.objectContaining({ waited: 3 }),
+      expect.objectContaining({ waited: 12 }),
+    ]);
+    expect(keptBy(state)).toEqual(Array.from({ length: 16 }, (_, i) => i).filter((w) => w !== 3 && w !== 12));
+  });
+
+  it("a bad first row does not hold the others back: it is moved last, and the next visit takes the rest", async () => {
+    const bad = (w: number) => w === 0 || w === 3;
+    localStorage.setItem(LEGACY, JSON.stringify(oldLog(4)));
+    const first = mount([approval(1, "Send it")], { post: refusing(bad) });
+    await waitFor(() => expect(first.posts.length).toBeGreaterThan(0));
+    await settled(first);
+    expect(legacyLeft().map((r) => r.waited)).toEqual([1, 2, 3, 0]);
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+
+    unmount();
+    const next = mount([approval(1, "Send it")], { post: refusing(bad) });
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(keptBy(next)).toEqual([1, 2]);
+    expect(unsent()).toEqual([expect.objectContaining({ waited: 3 }), expect.objectContaining({ waited: 0 })]);
+  });
+
+  it("finding the refused rows costs at most 20 requests a visit; the next visit goes on, and no row is lost or set aside twice", async () => {
+    const bad = (w: number) => w % 10 === 9;
+    const log = oldLog(400);
+    localStorage.setItem(LEGACY, JSON.stringify(log));
+    const kept = new Set<number>();
+    let visits = 0;
+    const onlyBadLeft = () => legacyLeft().every((r) => bad(r.waited));
+    while (!onlyBadLeft() && visits < 40) {
+      visits++;
+      const visit = mount([approval(1, "Send it")], { post: refusing(bad) });
+      await waitFor(() => expect(visit.posts.length).toBeGreaterThan(0));
+      await settled(visit, 30);
+      // The whole log, then at most 20 more.
+      expect(visit.posts.length).toBeLessThanOrEqual(21);
+      for (const w of keptBy(visit)) kept.add(w);
+      // Every row is somewhere: kept by the server, still in the old log, or set aside; once.
+      const aside = ((unsent() ?? []) as { waited: number }[]).map((r) => r.waited);
+      expect(new Set(aside).size).toBe(aside.length);
+      expect(aside.every(bad)).toBe(true);
+      const left = legacyLeft().map((r) => r.waited);
+      const all = [...kept, ...left, ...aside].sort((a, b) => a - b);
+      expect([...new Set(all)]).toEqual(log.map((r) => r.waited));
+      unmount();
+    }
+    // More than one visit, each going on from the last, until every row the server takes is in.
+    expect(visits).toBeGreaterThan(1);
+    expect(visits).toBeLessThan(40);
+    expect([...kept].sort((a, b) => a - b)).toEqual(log.map((r) => r.waited).filter((w) => !bad(w)));
+    // The refused rows: set aside, or (refused alone in a visit that took nothing) still in the
+    // old log, tried again; each once.
+    const aside = ((unsent() ?? []) as { waited: number }[]).map((r) => r.waited);
+    const left = legacyLeft().map((r) => r.waited);
+    expect([...aside, ...left].sort((a, b) => a - b)).toEqual(log.map((r) => r.waited).filter(bad));
+  });
+
+  it("an empty old log is removed, without a request", async () => {
+    localStorage.setItem(LEGACY, "[]");
+    const state = mount([approval(1, "Send it")]);
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    await rhythm();
+    await waitFor(() => expect(state.gets).toBeGreaterThan(0));
+    expect(state.posts).toHaveLength(0);
+    expect(localStorage.getItem(UNSENT)).toBeNull();
+  });
+
+  it("a row set aside before, by a visit that stopped halfway or another tab, is not set aside twice", async () => {
+    const log = oldLog(6);
+    const recent = log[5]!;
+    // A visit set the refused row aside, then stopped before writing the old log back.
+    localStorage.setItem(UNSENT, JSON.stringify([{ garbled: true }, recent]));
+    localStorage.setItem(LEGACY, JSON.stringify([...log, { garbled: true }]));
+    mount([approval(1, "Send it")], { post: refusing((w) => w === 5) });
+    await waitFor(() => expect(localStorage.getItem(LEGACY)).toBeNull());
+    expect(unsent()).toEqual([{ garbled: true }, recent]);
   });
 });
 
