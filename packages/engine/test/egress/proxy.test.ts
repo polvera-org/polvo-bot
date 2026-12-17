@@ -302,6 +302,7 @@ describe("egress proxy, trusted hosts", () => {
     localhost: ["127.0.0.1"],
     "meta.test": ["169.254.169.254"],
     "unlisted.test": ["10.0.0.5"],
+    "nas.example": ["10.0.0.5"],
   };
   const trusted = [
     { host: "10.0.0.5", port: 22 },
@@ -311,6 +312,7 @@ describe("egress proxy, trusted hosts", () => {
     { host: "public.test", port: 22 },
     { host: "mixed.test", port: 22 },
     { host: "loopy.test", port: 22 },
+    { host: "nas.example", port: 22 },
     { host: "fd7a:115c:a1e0::1", port: 22 },
     // A tailnet machine by its CGNAT address: tailnet names may not resolve where the proxy runs.
     { host: "100.101.102.103", port: 22 },
@@ -346,12 +348,7 @@ describe("egress proxy, trusted hosts", () => {
     const addr = await start();
     for (const network of ["off", "on"] as const) {
       const t = grant(network);
-      for (const target of [
-        "10.0.0.5:22",
-        "listed.test:22",
-        "[fd7a:115c:a1e0::1]:22",
-        "100.101.102.103:22",
-      ]) {
+      for (const target of ["10.0.0.5:22", "[fd7a:115c:a1e0::1]:22", "100.101.102.103:22"]) {
         const res = await connectThrough(addr, target, basic(t));
         expect(res.status, `${network} ${target}`).toBe(200);
         expect(await roundTrip(res.socket, "ssh-2.0")).toBe("ssh-2.0");
@@ -360,33 +357,36 @@ describe("egress proxy, trusted hosts", () => {
     }
     expect(dialled).toEqual([
       "10.0.0.5:22",
-      "10.0.0.5:22",
       "fd7a:115c:a1e0::1:22",
       "100.101.102.103:22",
-      "10.0.0.5:22",
       "10.0.0.5:22",
       "fd7a:115c:a1e0::1:22",
       "100.101.102.103:22",
     ]);
     expect(decisions.filter((d) => d.allowed)).toContainEqual({
       runId: "r",
-      host: "listed.test",
+      host: "10.0.0.5",
       port: 22,
       allowed: true,
       address: "10.0.0.5",
     });
   });
 
-  it("lifts the local-name refusal and the port for a listed name, and a public answer passes", async () => {
+  it("lets a listed name use its port and reach its public answers only", async () => {
     const addr = await start();
     const t = grant("off");
-    // build.lan's answer 192.168.1.20 is listed on 22 too.
-    const lan = await connectThrough(addr, "build.lan:22", basic(t));
-    expect(lan.status).toBe(200);
-    lan.socket.destroy();
     const pub = await connectThrough(addr, "public.test:22", basic(t));
     expect(pub.status).toBe(200);
     pub.socket.destroy();
+    // A private answer is refused even when that address is listed on the port too: only a
+    // CONNECT to the listed IP literal itself reaches it. The local-name check was lifted, so
+    // the refusal is the address.
+    for (const target of ["nas.example:22", "build.lan:22", "listed.test:22"]) {
+      const res = await connectThrough(addr, target, basic(t));
+      expect(res.status, target).toBe(403);
+      expect(res.head, target).toContain("X-Polvo-Egress: private_address");
+    }
+    expect(dialled).toEqual(["93.184.216.34:22"]);
   });
 
   it("refuses the same host on an unlisted port", async () => {
@@ -470,8 +470,8 @@ describe("egress proxy, trusted hosts", () => {
     const loopy = await connectThrough(addr, "loopy.test:22", basic(t));
     expect(loopy.head).toContain("X-Polvo-Egress: private_address");
     expect(decisions.filter((d) => !d.allowed).map((d) => d.address)).toEqual([
-      "10.0.0.9",
-      "127.0.0.1",
+      "10.0.0.5",
+      "10.0.0.5",
     ]);
     expect(dialled).toEqual([]);
   });

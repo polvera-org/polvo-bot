@@ -113,10 +113,15 @@ export type TrustedHostParse =
 
 /**
  * One `POLVO_EGRESS_TRUSTED_HOSTS` entry: `host:port` or `[IPv6]:port`, one port from 1 to 65535
- * (no wildcard, no range), a host name or an IP literal (no `*.domain`). `never`: a loopback,
+ * (no wildcard, no range), a host name or an IP literal (no `*.domain`). A name whose last label
+ * is a number (`2130706433`, `0x7f.1`, `0`, `1.2.3.256`) is refused as `host`: URL parsers and
+ * resolvers read it as an IPv4 address, so it could never connect as a name. `never`: a loopback,
  * link-local or other address no run may reach (only public and private-network ones), or a
  * `localhost` name.
  */
+/** A decimal, octal or `0x` hex number: the last label of a name an IPv4 parser takes for an address. */
+const NUMERIC_LABEL = /^(?:\d+|0x[0-9a-f]*)$/i;
+
 export function parseTrustedHost(raw: string): TrustedHostParse {
   const t = raw.trim();
   const m = /^(\[[^\]]*\]|[^:]*):([^:]*)$/.exec(t);
@@ -133,6 +138,7 @@ export function parseTrustedHost(raw: string): TrustedHostParse {
       return { ok: false, why: "never" };
     return { ok: true, host: { host: ip, port } };
   }
+  if (NUMERIC_LABEL.test(host.slice(host.lastIndexOf(".") + 1))) return { ok: false, why: "host" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, why: "never" };
   return { ok: true, host: { host, port } };
 }
@@ -144,14 +150,22 @@ export function trustedEntry(policy: EgressPolicy, host: string, port: number): 
 }
 
 /**
- * A resolved private address the trusted path may connect to: a private-network one
- * (`isListableAddress`) that is itself listed on this port. Never loopback or link-local, whatever
- * the list holds.
+ * A resolved private address the trusted path may connect to: only when the CONNECT target is
+ * itself that IP literal, listed on this port, and a private-network address (`isListableAddress`).
+ * A listed name reaches its public answers only, whatever else the list holds. Never loopback or
+ * link-local, whatever the list holds.
  */
-export function coversAddress(policy: EgressPolicy, ip: string, port: number): boolean {
+export function coversAddress(
+  policy: EgressPolicy,
+  target: string,
+  ip: string,
+  port: number,
+): boolean {
   const c = canonicalIp(ip);
   return (
     c !== null &&
+    isIP(target) !== 0 &&
+    canonicalIp(target) === c &&
     isListableAddress(c) &&
     (policy.trusted ?? []).some((e) => e.host === c && e.port === port)
   );

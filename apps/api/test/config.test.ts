@@ -494,7 +494,7 @@ describe("loadConfig: rules across variables", () => {
   it("POLVO_EGRESS_TRUSTED_HOSTS: host:port entries, each bad one a warning and ignored", () => {
     const got = load({
       POLVO_EGRESS_TRUSTED_HOSTS:
-        "10.0.0.5:22 [FD7A:115C:A1E0::1]:22,box.tail1234.ts.net:22 100.101.102.103:22 10.0.0.5:22 *.lan:22 nas.lan:* 127.0.0.1:5432 169.254.169.254:80 localhost:22",
+        "10.0.0.5:22 [FD7A:115C:A1E0::1]:22,box.tail1234.ts.net:22 100.101.102.103:22 10.0.0.5:22 *.lan:22 nas.lan:* 0x7f.1:22 127.0.0.1:5432 169.254.169.254:80 localhost:22",
     });
     if (!("config" in got)) throw new Error(got.problems.join("\n"));
     expect(got.config.egressTrusted).toEqual([
@@ -506,6 +506,7 @@ describe("loadConfig: rules across variables", () => {
     expect(got.config.warnings).toEqual([
       'POLVO_EGRESS_TRUSTED_HOSTS holds "*.lan:22", which is not a host name or an IP address (no *.domain; IPv6 in brackets, as [fd7a::1]:22); it is ignored.',
       'POLVO_EGRESS_TRUSTED_HOSTS holds "nas.lan:*", which has no port from 1 to 65535 (host:port, one port per entry); it is ignored.',
+      'POLVO_EGRESS_TRUSTED_HOSTS holds "0x7f.1:22", which is not a host name or an IP address (no *.domain; IPv6 in brackets, as [fd7a::1]:22); it is ignored.',
       'POLVO_EGRESS_TRUSTED_HOSTS holds "127.0.0.1:5432", which is loopback, link-local or another address no run may reach; it is ignored.',
       'POLVO_EGRESS_TRUSTED_HOSTS holds "169.254.169.254:80", which is loopback, link-local or another address no run may reach; it is ignored.',
       'POLVO_EGRESS_TRUSTED_HOSTS holds "localhost:22", which is loopback, link-local or another address no run may reach; it is ignored.',

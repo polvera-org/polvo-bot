@@ -18,6 +18,10 @@ describe("parseTrustedHost", () => {
     [" Build.Example.COM.:2222 ", { host: "build.example.com", port: 2222 }],
     ["nas.lan:443", { host: "nas.lan", port: 443 }],
     ["box:22", { host: "box", port: 22 }],
+    // A number inside a name is fine; only a numeric last label reads as an address.
+    ["build-01.example.com:22", { host: "build-01.example.com", port: 22 }],
+    ["1password.example:443", { host: "1password.example", port: 443 }],
+    ["host.123abc:22", { host: "host.123abc", port: 22 }],
     ["[fd7a:115c:a1e0:0:0:0:0:1]:22", { host: "fd7a:115c:a1e0::1", port: 22 }],
     ["100.101.102.103:8080", { host: "100.101.102.103", port: 8080 }],
     // A public host on another port is fine too.
@@ -37,6 +41,13 @@ describe("parseTrustedHost", () => {
     ["bad host!:22", "host"],
     ["fd7a::1:22", "host"], // IPv6 needs brackets
     ["ssh://box:22", "host"],
+    // Names a URL parser or resolver reads as an IPv4 address: they can never connect as names.
+    ["2130706433:22", "host"],
+    ["0x7f.1:22", "host"],
+    ["0:22", "host"],
+    ["10.0.0.0999:22", "host"],
+    ["box.0x1f:22", "host"],
+    ["1.2.3.256:22", "host"],
     ["127.0.0.1:22", "never"],
     ["127.1.2.3:5432", "never"],
     ["[::1]:22", "never"],
@@ -103,19 +114,33 @@ describe("trusted entries in a run's policy", () => {
     expect(trustedEntry(p, "x.build.lan", 22)).toBe(false);
   });
 
-  it("covers an address only when that address and port are listed, and it is listable", () => {
+  it("covers a private address only when the target is that listed IP literal, and it is listable", () => {
     const p = egressPolicy({
       runId: "r",
       network: "on",
       modelHosts: [],
       trusted: [...trusted, { host: "127.0.0.1", port: 22 }],
     });
-    expect(coversAddress(p, "10.0.0.5", 22)).toBe(true);
-    expect(coversAddress(p, "10.0.0.5", 23)).toBe(false);
-    expect(coversAddress(p, "10.0.0.9", 22)).toBe(false);
-    expect(coversAddress(p, "fd7a:115c:a1e0:0:0:0:0:1", 2222)).toBe(true);
+    expect(coversAddress(p, "10.0.0.5", "10.0.0.5", 22)).toBe(true);
+    expect(coversAddress(p, "10.0.0.5", "10.0.0.5", 23)).toBe(false);
+    expect(coversAddress(p, "10.0.0.9", "10.0.0.9", 22)).toBe(false);
+    expect(coversAddress(p, "FD7A:115c:a1e0::1", "fd7a:115c:a1e0:0:0:0:0:1", 2222)).toBe(true);
+    // A listed name never covers a private answer, even one listed itself on the port.
+    expect(coversAddress(p, "build.lan", "10.0.0.5", 22)).toBe(false);
+    // Nor does one listed IP cover another listed one.
+    const two = egressPolicy({
+      runId: "r",
+      network: "on",
+      modelHosts: [],
+      trusted: [
+        { host: "10.0.0.5", port: 22 },
+        { host: "10.0.0.9", port: 22 },
+      ],
+    });
+    expect(coversAddress(two, "10.0.0.5", "10.0.0.9", 22)).toBe(false);
+    expect(coversAddress(two, "10.0.0.9", "10.0.0.9", 22)).toBe(true);
     // Even if an entry slipped past the parser, loopback is never covered.
-    expect(coversAddress(p, "127.0.0.1", 22)).toBe(false);
+    expect(coversAddress(p, "127.0.0.1", "127.0.0.1", 22)).toBe(false);
   });
 
   it("leaves the name check of unlisted hosts as it was", () => {

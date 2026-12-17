@@ -286,8 +286,9 @@ allowed or refused, with the run id and never the token.
 
 Trusted hosts (`policy.trusted`, from `POLVO_EGRESS_TRUSTED_HOSTS`, #761): a CONNECT whose host
 and port match an entry exactly skips the port and name rules, and each resolved address must be
-public or a private-network address (RFC 1918, CGNAT, unique-local IPv6; `isListableAddress`)
-listed on that port itself (`coversAddress`). Loopback and link-local are never covered. Only
+public, or the target must be a listed private-network IP literal itself (RFC 1918, CGNAT,
+unique-local IPv6; `isListableAddress`, `coversAddress`): a listed name reaches its public answers
+only. Loopback and link-local are never covered. Only
 trusted working runs get them (`config.egressTrusted`, in `buildRequest`); untrusted-mode runs,
 short asks and summaries, sandbox steps and the harness sign-in do not.
 `dial` (default `net.connect`) is a test seam: it opens the upstream to the checked address.

@@ -10,9 +10,9 @@
 //      DNS answer that changes between check and connect (rebinding) cannot reach a private host.
 //
 // A target that is one of the run's trusted hosts (#761, `policy.trusted`, host and port exactly)
-// skips the port rule (2) and the name rule (3), and in step 4 each address must be public or a
-// private-network address listed on that port itself (./policy.ts `coversAddress`). Loopback and
-// link-local stay refused. Unlisted targets go through 1-5 unchanged.
+// skips the port rule (2) and the name rule (3). In step 4 each address must be public, or the
+// target must be a listed private-network IP literal itself (./policy.ts `coversAddress`): a
+// listed name reaches its public answers only. Loopback and link-local stay refused. Unlisted targets go through 1-5 unchanged.
 //
 // Plain HTTP requests are refused (405): everything goes through TLS tunnels it does not open.
 // Revoking a token closes that run's tunnels.
@@ -276,9 +276,9 @@ export function createEgressProxy(o: EgressProxyOptions = {}): EgressProxy {
       }
       if (addresses.length === 0) return refuse("dns", runId);
       // Every answer must be public, not only the one used: a mixed answer is a rebinding attempt.
-      // A trusted target: public, or a private-network address listed on this port. Never loopback.
+      // A trusted target: public, or the listed private IP literal itself. Never loopback.
       const allowed = trusted
-        ? (a: string) => checkAddress(a).ok || coversAddress(policy, a, target.port)
+        ? (a: string) => checkAddress(a).ok || coversAddress(policy, target.host, a, target.port)
         : addressAllowed;
       const bad = addresses.find((a) => !allowed(a));
       if (bad !== undefined) return refuse("private_address", runId, bad);
