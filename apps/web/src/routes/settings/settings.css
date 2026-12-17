@@ -320,8 +320,10 @@
 .set-limit__label {
   font-weight: var(--polvo-weight-medium);
 }
+/* hugs its options like any segmented control; the grid would stretch the track across the column */
 .set-limit .polvo-segmented {
-  max-width: 100%;
+  justify-self: start;
+  max-width: min(100%, var(--polvo-reading-max));
   overflow-x: auto;
 }
 .set-advanced {
