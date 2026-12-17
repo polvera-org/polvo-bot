@@ -910,6 +910,31 @@ describe("keepalive and pushes share one registry of requests out", () => {
 });
 
 describe("a refused document", () => {
+  it("an accepted document is no longer refused: after an edit there and back, it goes again", async () => {
+    const server = fakeServer({ rev: 1, layout: plainLayout(["a"], 1) });
+    const storage = memoryStorage();
+    // The page before had [a, b] refused; this page starts with it, dirty, and gives it one more try.
+    saveV2(S, ["a", "b"], { storage, rev: 1, seed: 1, dirty: true });
+    const ab = plainLayout(["a", "b"], 1);
+    let kept: readonly string[] = [hashOfLayout(ab)];
+    const refusedMemory = { get: () => kept, set: (k: readonly string[]) => void (kept = k) };
+    const d = started(device(server, { storage, refusedMemory }));
+    await tick();
+    await tick();
+    expect(server.puts).toHaveLength(1);
+    expect(kept).toEqual([]);
+    // Away from [a, b] and back to the very same document: sent each time, not blocked.
+    d.store.change(S, (l) => closeTab(l, l.tabs[1]!.id));
+    await tick(PUSH_DEBOUNCE_MS);
+    await tick();
+    d.store.change(S, () => ab);
+    await tick(PUSH_DEBOUNCE_MS);
+    await tick();
+    expect(server.puts).toHaveLength(3);
+    expect(contents(server.layout!)).toEqual(["a", "b"]);
+    expect(d.state().dirty).toBe(false);
+  });
+
   it("a device that never synced keeps its refused tabs when another device saves later", async () => {
     const server = fakeServer({ rev: 0, layout: null });
     const d = device(server);

@@ -215,6 +215,7 @@ const MUTANTS = [
     "  ![401, 403, 408, 429].includes(err.status);",
     "  ![401, 403].includes(err.status);",
   ],
+  ["an accepted document stays refused", SYNC, "      own = own.filter((h) => h !== hash);\n", ""],
   [
     "refusal said every time",
     SYNC,

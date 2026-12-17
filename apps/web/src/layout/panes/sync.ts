@@ -38,9 +38,13 @@ import type { TabLayout } from "./tree";
  *   few at a time; the set is the page's, through `refusedMemory`, so a sync after a space switch
  *   knows it too), this device keeps its tabs, and the owner is told once while refusals are
  *   remembered (`refusedMemory` keeps them for the tab's session; a success forgets only its own
- *   document). 401 and 403
- *   refuse no document: the cache stays dirty and goes again when a pull works. 408, 429, 5xx, a
- *   lost answer and a keepalive the browser will not send are failures with an unknown fate.
+ *   document). A refused document gets one more try on a later page (the server may take it by
+ *   then), never two on one page. 401 and 403 refuse no document: the cache stays dirty and goes
+ *   again when a pull works. 408, 429, 5xx, a lost answer and a keepalive the browser will not send
+ *   are failures with an unknown fate.
+ * - Known limit: the refusal memory is per tab (`sessionStorage`). A second tab that never heard a
+ *   refusal, on a device whose first-ever sync got a 400 for exactly its never-synced tabs, may take
+ *   the server's tabs over them (as any never-synced device does).
  * - Focus, the window coming back into view, and every 20 s while in view: `GET`.
  * - `pagehide`: the page may be going for good, so one request that outlives it. Browsers cap a
  *   keepalive body at about 64 KB: a layout over it (the largest valid one is about 98 KB, a real
