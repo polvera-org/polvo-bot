@@ -247,13 +247,14 @@ export function useStage(): Stage {
     }
   };
 
-  const panes = usePaneActions(activeTab?.id ?? null);
+  const activeLeafId = activeTab ? (place?.leafId ?? null) : null;
+  const panes = usePaneActions(activeTab?.id ?? null, activeLeafId);
 
   return {
     ...panes,
     tabs,
     activeTab,
-    activeLeafId: activeTab ? (place?.leafId ?? null) : null,
+    activeLeafId,
     selectTab,
     closeTab: close,
     closeOthers: (tabId) => store.change((l) => closeOtherTabs(l, tabId)),

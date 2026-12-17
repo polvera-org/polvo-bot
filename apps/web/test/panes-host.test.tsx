@@ -10,7 +10,7 @@ import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
 import { fileTabId } from "../src/routes/folders/urls";
 import { renderApp } from "./helpers";
 import { col, layoutOf, leaf, paneId, row, tabOf } from "./panes-host-helpers";
-import { saveLayout } from "./tabs-storage";
+import { saveLayout, storedLayout } from "./tabs-storage";
 
 const polvera = { spaceId: SPACE.polvera };
 const ZINE = threadOf(AGENT.polZine);
@@ -108,5 +108,61 @@ describe("the pane host", () => {
     expect(screen.getByPlaceholderText("Message Zine Editor")).toBe(box);
     expect(box).toHaveValue("half a thought");
     expect(document.activeElement).toBe(box);
+  });
+});
+
+describe("pane headers and the active pane", () => {
+  it("each pane of a group has a header with its name; the one the address names is active", async () => {
+    saveLayout(SPACE.polvera, tabsRefactor());
+    renderApp(`/chat/${RESEARCH}`, polvera);
+    await composer("Researcher");
+    const panes = await waitFor(() => {
+      const all = [...stage().querySelectorAll<HTMLElement>(".pane--group")];
+      expect(all).toHaveLength(3);
+      return all;
+    });
+    const heads = panes.map((p) => p.querySelector(".pane__head")?.textContent);
+    expect(heads).toEqual(["Zine Editor", "package.jsonbook", "Researcher"]);
+    const active = stage().querySelectorAll(".pane--active");
+    expect(active).toHaveLength(1);
+    expect(active[0]).toHaveAttribute("data-leaf", paneId("research"));
+    expect(active[0]).toHaveAttribute("aria-current", "true");
+  });
+
+  it("a press in another pane makes it active: the address is its content, replaced", async () => {
+    saveLayout(SPACE.polvera, tabsRefactor());
+    const { router } = renderApp(`/chat/${RESEARCH}`, polvera);
+    await composer("Researcher");
+    const zine = stage().querySelector<HTMLElement>(`[data-leaf="${paneId("zine")}"]`)!;
+    fireEvent.pointerDown(zine.querySelector(".pane__body")!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${ZINE}`));
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(zine).toHaveClass("pane--active");
+    // the file pane by keyboard: a focus inside it is enough
+    const pkg = stage().querySelector<HTMLElement>(`[data-leaf="${paneId("pkg")}"]`)!;
+    await waitFor(() => expect(pkg.querySelector("button")).not.toBeNull());
+    act(() => pkg.querySelector("button")!.focus());
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/folders/${WORKSPACE.polBook}/package.json`),
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+    // the layout keeps the focus pane for the next time the tab is selected
+    expect(storedLayout(SPACE.polvera).tabs[0]!.focus).toBe(paneId("pkg"));
+  });
+
+  it("the top bar holds the active pane's controls only", async () => {
+    saveLayout(SPACE.polvera, tabsRefactor());
+    const { router } = renderApp(`/chat/${RESEARCH}`, polvera);
+    await composer("Researcher");
+    const bar = () => document.querySelector<HTMLElement>(".shell-bar__context")!;
+    await waitFor(() => expect(bar().childElementCount).toBeGreaterThan(0));
+    const before = bar().innerHTML;
+    fireEvent.pointerDown(stage().querySelector(`[data-leaf="${paneId("pkg")}"] .pane__body`)!);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/folders/${WORKSPACE.polBook}/package.json`),
+    );
+    await waitFor(() => expect(bar().innerHTML).not.toBe(before));
+    // one screen's controls at a time
+    expect(bar().querySelectorAll('[aria-label="Refresh"]').length).toBeLessThanOrEqual(1);
   });
 });

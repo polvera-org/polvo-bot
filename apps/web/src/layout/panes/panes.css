@@ -29,3 +29,48 @@
   container-type: inline-size;
   background-color: var(--polvo-bg);
 }
+
+/* ---- a pane's header, in a group: 34 px, the band's sunken tone; the active pane's is paper with
+   ink words and a 2 px ink rule on top (the mockup's `.pane__head`) ---- */
+.pane__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  height: 34px;
+  padding: 0 var(--polvo-space-1) 0 var(--polvo-space-3);
+  overflow: hidden;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+  user-select: none;
+}
+.pane--active > .pane__head {
+  color: var(--polvo-text);
+  background-color: var(--polvo-bg);
+  box-shadow: inset 0 2px 0 var(--polvo-text);
+}
+.pane__media {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.pane__title {
+  min-width: 3ch;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pane__detail {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pane__gap {
+  flex: 1 1 0;
+}

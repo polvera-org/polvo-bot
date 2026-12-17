@@ -21,19 +21,23 @@ import { layoutRects } from "./panes/geometry";
 import { useStage, type StagePane, type StageTab } from "./panes/useStage";
 import type { OpenChat } from "./useTabThreads";
 
-/** A tab's 24px face: the agent's, a routine's bolt, a file's icon (a space file: its root's avatar or glyph), nothing while the chat is read. */
-export function TabMedia({ chat }: { chat: OpenChat }) {
+/**
+ * A tab's face, 24px (20px in a pane header): the agent's, a routine's bolt, a file's icon (a space
+ * file: its root's avatar or glyph), nothing while the chat is read.
+ */
+export function TabMedia({ chat, size = 24 }: { chat: OpenChat; size?: 20 | 24 }) {
+  const icon = size === 24 ? 20 : 16;
   if (chat.kind === "loading") return null;
-  if (chat.kind === "file") return <Icon icon={fileIconOf(chat.label)} size={20} />;
+  if (chat.kind === "file") return <Icon icon={fileIconOf(chat.label)} size={icon} />;
   if (chat.kind === "space") {
     return chat.spaceRoot ? (
       <SpaceRootMedia root={chat.spaceRoot} />
     ) : (
-      <Icon icon={fileIconOf(chat.label)} size={20} />
+      <Icon icon={fileIconOf(chat.label)} size={icon} />
     );
   }
   if (chat.kind === "routine") return <RoutineMark size="sm" />;
-  return <AgentAvatar seed={chat.seed} size={24} state={chat.face} />;
+  return <AgentAvatar seed={chat.seed} size={size} state={chat.face} />;
 }
 
 /**
