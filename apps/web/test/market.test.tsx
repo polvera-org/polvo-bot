@@ -37,7 +37,7 @@ describe("marketplace", () => {
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
     expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
-    expect(within(groups).getByRole("radio", { name: /Skills 21/ })).toBeInTheDocument();
+    expect(within(groups).getByRole("radio", { name: /Skills 22/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
     // eleven agents: a search box earns its place; see the skills group for a long one
     // (the page's own: the settings sidebar beside it has one too)

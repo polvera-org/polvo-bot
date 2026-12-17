@@ -53,7 +53,7 @@ const names = async (s: Server, what: "agents" | "skills") =>
 afterEach(() => undefined);
 
 describe("market mock: the catalog", () => {
-  it("lists the real catalog: 9 agents (the main agent first), 20 skills, 6 automations, and what plugins ship", async () => {
+  it("lists the real catalog: 9 agents (the main agent first), 21 skills, 6 automations, and what plugins ship", async () => {
     const s = server();
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
@@ -68,7 +68,7 @@ describe("market mock: the catalog", () => {
       "Pixel",
       "Sweep",
     ]);
-    expect(core.filter((e) => e.kind === "skill")).toHaveLength(20);
+    expect(core.filter((e) => e.kind === "skill")).toHaveLength(21);
     expect(core.filter((e) => e.kind === "automation")).toHaveLength(6);
     expect(all.filter((e) => !e.id.startsWith("core/")).map((e) => e.id)).toEqual([
       "agent.researcher",
@@ -177,7 +177,7 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(35);
+    expect(catalog.listings).toHaveLength(36);
     expect({ ...marketLead }).toEqual({
       entryId: catalog.lead.agent,
       blurb: catalog.lead.blurb,
