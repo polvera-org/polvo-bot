@@ -10,7 +10,7 @@ import { Markdown } from "@polvo/ui";
 <Markdown compact>{message.text}</Markdown>;
 ```
 
-Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from `--polvo-*` tokens, including `--polvo-syntax-*` for code, so a CSS override file can restyle everything.
+Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from `--polvo-*` tokens, including `--polvo-code-*` for code, so a CSS override file can restyle everything.
 
 ## Props
 
