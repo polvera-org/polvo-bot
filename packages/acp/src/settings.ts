@@ -19,7 +19,7 @@ export function approvalsSettingsField(help?: string): SettingsField {
       { value: "auto", label: "Approve automatically" },
     ],
     default: "ask",
-    // Under Advanced, never out of sight: the AI connection page names "auto" in words.
+    // Under Advanced, never out of sight: its card on Plugins names "auto" in words.
     advanced: true,
   };
 }
