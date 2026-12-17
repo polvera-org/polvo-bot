@@ -35,6 +35,34 @@
     overflow: visible;
   }
 
+  /* working: a ring in the working colour behind the drawing, with a bright arc that turns once
+     a second over a faint track. Motion off (`data-motion="still"`): the whole ring, solid. */
+  .polvo-agent-avatar--working {
+    isolation: isolate;
+  }
+  .polvo-agent-avatar__working {
+    --_c: var(--polvo-presence-working);
+    --_track: color-mix(in srgb, var(--_c) 22%, transparent);
+    --_w: clamp(2px, 13%, 5px);
+    position: absolute;
+    z-index: -1;
+    inset: -6%;
+    border-radius: 50%;
+    pointer-events: none;
+    background: conic-gradient(var(--_track) 0 45%, var(--_c) 100%);
+    mask: radial-gradient(closest-side, transparent calc(100% - var(--_w)), #000 calc(100% - var(--_w)));
+    animation: polvo-agent-avatar-working 1s linear infinite;
+  }
+  .polvo-agent-avatar__working[data-motion="still"] {
+    background: var(--_c);
+    animation: none;
+  }
+  @keyframes polvo-agent-avatar-working {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
   /* AgentCharacter: a live character in a square the size of the prop */
   .polvo-agent-character {
     display: inline-block;
