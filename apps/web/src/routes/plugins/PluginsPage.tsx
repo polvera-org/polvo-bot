@@ -149,8 +149,9 @@ function CheckHarnessesAgain({ on }: { on: Plugin[] }) {
  * marketplace of ready-made agents, skills and routines. Installed has two parts: the harnesses
  * first (the programs agents think with, `isProgramPlugin`, as setup reads them), with Check again
  * for the ones that are on; then every other plugin. A harness that is not ready is marked on its
- * card, and its gear opens its page, where it is installed and signed in. A link that opens a group of the shelf
- * (`?show=agents`) scrolls down to it once both have loaded, so nothing moves it after.
+ * card, and its gear opens its page, where it is installed and signed in. A link that opens a
+ * group of the shelf (`?show=agents`) scrolls down to it once both have loaded, so nothing moves
+ * it after.
  */
 export function PluginsPage() {
   const plugins = usePlugins();

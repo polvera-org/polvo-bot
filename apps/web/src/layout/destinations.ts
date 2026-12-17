@@ -19,12 +19,13 @@ import type { IconGlyph } from "@polvo/ui";
 import { house } from "./glyph";
 
 /**
- * Everything tucked into Settings, in the words of docs/plans/settings-simplify.md (section 3);
- * the order is the owner's later one: what Polvo is connected to, then the system's own settings
- * (once "Basics"), the team, and the rest. Settings home draws `SETTINGS_GROUPS`, the Advanced
- * page draws `ADVANCED_GROUP`, and the jump sheet searches both, so a page behind Advanced is
- * still found by its name. One list, so the three never disagree. Each label is what the owner would call it; the gloss says
- * what they get. Old names stay in `keywords`, so the words people learned still find the page.
+ * Everything tucked into Settings. The groups started in docs/plans/settings-simplify.md
+ * (section 3); the order is the owner's later one: what Polvo is connected to, then the system's
+ * own settings (once "Basics"), the team, and the rest. Settings home draws `SETTINGS_GROUPS`, the
+ * Advanced page draws `ADVANCED_GROUP`, and the jump sheet searches both, so a page behind Advanced
+ * is still found by its name. One list, so the three never disagree. Each label is what the owner
+ * would call it; the gloss says what they get. Old names stay in `keywords`, so the words people
+ * learned still find the page.
  */
 
 /**
