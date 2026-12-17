@@ -255,7 +255,7 @@ steps:
       - packages/db/test/repos.test.ts
       - packages/shared/test/schemas.test.ts
     done_when:
-      - "Next-free Postgres and SQLite space migrations create machines (with partial UNIQUE on credential_id), agent_machines, and runs.origin_trusted (DEFAULT false)"
+      - "Next-free Postgres and SQLite space migrations create machines (with partial UNIQUE on credential_id), agent_machines, runs.origin_trusted (DEFAULT false), and nullable gh_prs.author_id (BIGINT Postgres / INTEGER SQLite)"
       - "CREDENTIAL_TYPES in packages/shared/src/credentials.ts stays restricted to user-created types (ssh_key is NOT accepted by POST /api/credentials; machines repo binds exclusively to type=\"ssh_key\")"
       - "Agent schemas and repos carry machineIds assignments; runs repo persists and reads origin_trusted"
       - "migrate.test.ts, parity.test.ts, repos.test.ts and schemas.test.ts pass on SQLite; repo-wide pnpm typecheck and pnpm lint:root pass"
@@ -479,11 +479,16 @@ steps:
     phase: implement
     agent: ayan
     size: L
-    title: "T8d GitHub trusted authors: owner-only setting, verified origin trust, stranger-comment filtering and PR head-branch push lock"
-    depends_on: [t8a]
+    title: "T8d GitHub trusted authors: owner-only ID-resolved setting, verified origin trust, host-prompt filtering and /git/ accidental-push branch guard"
+    depends_on: [t8a, t8c]
     files:
       - packages/kernel/src/services.ts
+      - packages/shared/src/github/nodes.ts
+      - packages/db/src/repos/github.ts
+      - packages/db/src/repos/github-rows.ts
       - packages/plugins/github/src/trusted.ts
+      - packages/plugins/github/src/api.ts
+      - packages/plugins/github/src/control.ts
       - packages/plugins/github/src/plugin.ts
       - packages/plugins/github/src/context.ts
       - packages/plugins/github/src/questions.ts
@@ -502,11 +507,11 @@ steps:
       - packages/engine/test/runs/github-trusted-origin.test.ts
       - apps/api/test/github-trusted-authors.test.ts
     done_when:
-      - "Owner-only GitHub plugin setting trustedAuthors (GITHUB_TRUSTED_AUTHORS_KEY in packages/plugins/github/src/trusted.ts, listed in plugin.ts manifest.settings.fields) is validated against GitHub login syntax (400 on invalid login) and audit-logged ({ added, removed }) in plugins.routes.ts behind requireSpaceOwner; Polvo's connected gh_identity.login is always implicitly trusted and never listed"
-      - "GithubTriggerTrust kernel service (packages/kernel/src/services.ts, provided by github plugin, read in engine/src/compose/index.ts) verifies payload with githubPullRequestPayload, refuses fromFork=true, checks verified GitHub pull.user.login (never git commit author/committer metadata) and answered resolver/comment logins against trustedAuthors union { ghIdentity.login }, and fails closed on any missing data or error"
-      - "isTrustedGithubRoutineRun (capabilities.ts + start.ts) accepts active owner-authored/enabled github.pull_request routines (isOwnerAuthoredRun; sourcePlugin may be null, bundles or github; non-GitHub plugin triggers remain excluded) fired by trigger or owner when GithubTriggerTrust passes; discussionOf, contextOf/issueOf and answerOf strip non-trusted comments and linked issues on trusted PRs (ignoring isInsider and unlisted answerers)"
-      - "For trusted GitHub PR runs (and delegated children re-derived across restarts via rootSession.originRef), issueBrokerToken narrows BrokerGrant.repos to [payload.repo] and sets BrokerGrant.allowedBranch = payload.headRef; broker.ts:handleGit enforces refs/heads/<headRef> and refuses other branches, tags and branch deletes with 403"
-      - "Named tests (trusted-authors.test.ts, github-trusted-origin.test.ts, github-trusted-authors.test.ts) prove: stranger comment on owner PR is omitted from a trusted run prompt, stranger comment in owner-resolved thread is stripped, stranger-resolved answered thread downgrades to !originTrusted, fork PR from trusted author is never trusted, spoofed git commit author metadata never grants trust, Polvo bot PR and HMAC-marked own commit are trusted by default, and /git/ allowedBranch blocks main/tags/deletes; repo-wide pnpm typecheck and pnpm lint:root pass alone"
+      - "Owner-only GitHub plugin setting trustedAuthors (GITHUB_TRUSTED_AUTHORS_KEY in packages/plugins/github/src/trusted.ts, listed in plugin.ts manifest.settings.fields with help text stating that allowedBranch guards accidental git pushes while GitHub rulesets bound gh writes and merges) resolves each login to its numeric GitHub user id via GitHubControl.resolveUsers (GET /users/{login} in api.ts, 400 on invalid/unknown login), strips client-forged trustedAuthorEntries, stores resolved { id, login }[] in config.trustedAuthorEntries, and audit-logs ({ added, removed } with id + login) in plugins.routes.ts behind requireSpaceOwner; Polvo's connected gh_identity.userId is always implicitly trusted by numeric id and never listed"
+      - "gh_prs maps author_id (backfilled on poll via seenOf), githubPullRequestPayload carries authorId, and AnswerComment carries authorId/inApp; GithubTriggerTrust (packages/kernel/src/services.ts, provided by github plugin, read in engine/src/compose/index.ts) verifies payload with githubPullRequestPayload, refuses fromFork=true, compares numeric user ids only (payload.authorId and answered resolver/comment ids against trustedAuthorEntries union { ghIdentity.userId }; never login strings, never git commit author/committer metadata, never isOwnCommit), and fails closed on any missing id or error"
+      - "isTrustedGithubRoutineRun (capabilities.ts + start.ts) accepts active owner-authored/enabled github.pull_request routines (isOwnerAuthoredRun; sourcePlugin may be null, bundles or github; non-GitHub plugin triggers remain excluded) fired by trigger or owner when GithubTriggerTrust passes; discussionOf, contextOf/issueOf and answerOf filter by numeric user id to strip non-trusted comments and linked issues from the host-built prompt block (ignoring isInsider and unlisted answerers)"
+      - "For trusted GitHub PR runs (and delegated children re-derived across restarts via rootSession.originRef), issueBrokerToken narrows BrokerGrant.repos to [payload.repo] and sets BrokerGrant.allowedBranch = payload.headRef; broker.ts:handleGit enforces refs/heads/<headRef> to prevent accidental git push to other branches, tags or branch deletes (403) — gh-policy.ts adds no branch or merge rules (GitHub branch rulesets remain the wall for gh api, GraphQL and gh pr merge)"
+      - "Named tests (trusted-authors.test.ts, github-trusted-origin.test.ts, github-trusted-authors.test.ts) prove: member PUT of trustedAuthors is refused (403) and POST /api/github/pause preserves stored entries behind requireSpaceOwner, unknown login save returns 400, login-matches-but-id-differs PR or comment is NOT trusted, stranger comment on owner PR is omitted from the host-built prompt block, stranger comment in owner-resolved thread is stripped, stranger-resolved answered thread downgrades to !originTrusted, fork PR from trusted author is never trusted, spoofed git commit author metadata never grants trust, Polvo bot PR is trusted by numeric userId by default, and /git/ allowedBranch refuses accidental git pushes to main/tags/deletes; repo-wide pnpm typecheck and pnpm lint:root pass alone"
     status: todo
 
   - id: t11
@@ -523,6 +528,7 @@ steps:
       - apps/web/src/layout/destinations.ts
       - apps/web/src/api/chat.ts
       - apps/web/src/api/review.ts
+      - apps/web/src/api/sse.ts
       - apps/web/src/api/threads.ts
       - apps/web/src/api/agentProfile.ts
       - apps/web/src/lib/children.ts
@@ -597,7 +603,7 @@ steps:
       - apps/web/test/shell.test.tsx
       - apps/web/test/wire-orch.test.tsx
     done_when:
-      - "ApprovalCard, CallBar/controller approval state, Work without asking, usePrograms worksWithoutAsking, openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines/mergeMaxFiles sliders, plugin Approvals controls, /api/approvals/* callers, destinations.ts:72 Cursor keyword and live Cursor UI copy/icons are deleted (orphaned Cursor credentials remain deletable in CredentialsSettings; NotificationsSettings relabels push_prefs.approvals to \"Decisions & items waiting on you\")"
+      - "ApprovalCard, CallBar/controller/sse.ts:150 CALL_EVENT_TYPES approval state, Work without asking, usePrograms worksWithoutAsking, openPrsUnasked, workspaces.network, protectProduction, mergeMaxLines/mergeMaxFiles sliders, plugin Approvals controls, /api/approvals/* callers, destinations.ts:72 Cursor keyword and live Cursor UI copy/icons are deleted (orphaned Cursor credentials remain deletable in CredentialsSettings; NotificationsSettings relabels push_prefs.approvals to \"Decisions & items waiting on you\")"
       - "All waitingFor readers (StepCard.tsx, Flow.tsx, Editor.tsx, StepPanel.tsx, automations/words.ts, chat/cards.tsx) handle waitingFor=\"decision\" (\"Waiting for your decision\"); automation editor lists core.wait_decision and renders saved core.wait_approval nodes cleanly"
       - "Settings > Security and Plugins > GitHub render the flat non-blocking lime warning banner (no mascot) whenever any connected repo reports no branch ruleset on its default branch"
       - "All listed web tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800; repo-wide pnpm typecheck and pnpm lint:root pass"
@@ -708,8 +714,11 @@ steps:
   - id: t8b2
     phase: implement
     agent: ayan
-    size: L
-    title: "T8b2 Delete approvals subsystem, permission tool/rules, confirm(), kernel Approvals key and remaining mocks"
+    size: XL
+    # Kept as one atomic deletion step (110 files) rather than splitting: removing the kernel
+    # Approvals service key, WaitRef "approval", ToolDef.confirm(), and QUEUE_KINDS "approval"
+    # must land together so repo-wide pnpm typecheck stays green; expect a longer review.
+    title: "T8b2 Delete approvals subsystem, permission tool/rules, confirm(), kernel Approvals key and remaining mocks (XL atomic deletion)"
     depends_on: [t8b1, t8b3]
     files:
       - packages/engine/src/approvals/
@@ -933,7 +942,7 @@ steps:
     depends_on: [t11b, t13]
     done_when:
       - "Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)"
-      - "Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569) while accepting new branches on repos with historical .key files, !originTrusted isolation (scratch-only checkout Q3 A, no open 443, RunNetwork.network()===\"off\", no memory Q1 A, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), verified Slack owner trusted under Q4 A, GitHub trusted-author PR run (stranger comment omitted, fork refused, /git/ allowedBranch locked to PR head branch, Polvo bot PR trusted by default), blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate"
+      - "Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset + ACTIONS_ADMIN/ADMIN/SECRETS refusal, broker receive-pack refusal of added secret files under --no-verify (#569) while accepting new branches on repos with historical .key files, !originTrusted isolation (scratch-only checkout Q3 A, no open 443, RunNetwork.network()===\"off\", no memory Q1 A, no slack_post, no Codex/Antigravity ownLogin, no broker/machines/keys), verified Slack owner trusted under Q4 A, GitHub trusted-author PR run (numeric user id matching, login-mismatch refused, stranger comment omitted from host-built prompt, fork refused, /git/ allowedBranch guards accidental git push off PR head branch while rulesets bound gh, Polvo bot PR trusted by userId), blocking & non-blocking decisions + restart survival + scorecard raised/agreementRate"
       - "Live Machines check proves: adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart via host-only egress grant (Q2 A), unassigned agents and proxy-off runs (incl. POLVO_ISOLATION=none) fail closed, unassigning mid-run aborts active SSH, machine_copy reads 0600 run-owned files and resists symlink swaps, connections log in run_egress, and grepping sandbox fs, child env dump and run_events for the generated ssh_key private key's first base64 body line returns zero matches"
       - "Upgrade test from v0.5.5 DB with in-flight core.wait_approval/core.call_tool/channelSendNode waits and removed POLVO_* env vars resumes all automations cleanly (including from the run page), warns on retired vars and null-authored outward routines without crashing, opens zero private hosts from .env, and shows the non-blocking ruleset warning banner on an unprotected repo"
     status: todo
@@ -977,7 +986,7 @@ steps:
       - apps/web/src/routes/settings/DESIGN.md
       - changes/762-trust-the-agents.md
     done_when:
-      - "docs/security.md documents the new bounded-not-gated threat model, Origin Classification & Origin x Resource table, GitHub trustedAuthors (incl. polling pusher residual and stranger-comment omission), operator ruleset upgrade checklist, Machines host-only egress model, receive-pack accidents-only scope, owner-authored automation outward-node rule + residuals, hired-agent prompt-free note, and Codex/Antigravity own-login boundary"
+      - "docs/security.md documents the new bounded-not-gated threat model, Origin Classification & Origin x Resource table, GitHub trustedAuthors (numeric IDs, push-rights trust rule, accidental-push allowedBranch vs GitHub rulesets for gh, host-prompt-only omission and all 4 unfiltered surfaces), operator ruleset upgrade checklist, Machines host-only egress model, receive-pack accidents-only scope, owner-authored automation outward-node rule + residuals, hired-agent prompt-free note, and Codex/Antigravity own-login boundary"
       - "Remaining Cursor mentions in apps/www landing page, README.md, CONTRIBUTING.md, SECURITY.md, bug_report.md and package READMEs are cleaned up (no workflow files touched); apps/www tests pass"
       - "docs/orchestration.md removes retired child_merge/mergeMaxLines/mergeMaxFiles prose; retired env vars removed from env.example and README; changelog fragments pass node scripts/changelog.mjs check"
       - "v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closing #230, #455, #537, #569 and updating remaining scope); repo-wide pnpm typecheck and pnpm lint:root pass"
