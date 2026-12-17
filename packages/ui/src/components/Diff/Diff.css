@@ -93,6 +93,63 @@
   .polvo-diff__line[data-kind="removed"] > .polvo-diff__sign {
     color: var(--polvo-diff-del);
   }
+
+  /* line numbers (showNumbers): two columns before the sign, as wide as the widest number */
+  .polvo-diff__lines[data-numbers] > .polvo-diff__hunk > .polvo-diff__line {
+    grid-template-columns:
+      calc(var(--polvo-diff-no-chars) * 1ch + 12px) calc(var(--polvo-diff-no-chars) * 1ch + 12px)
+      24px auto;
+  }
+  .polvo-diff__no {
+    padding-right: 8px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--polvo-text-subtle);
+    user-select: none;
+  }
+
+  /* notes (notes): a row as wide as what shows of the box (100cqi of the box, which is a
+     container only then), held at the left edge while the lines scroll sideways */
+  .polvo-diff__box[data-notes] {
+    container-type: inline-size;
+  }
+  .polvo-diff__note-row {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100cqi;
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    line-height: var(--polvo-leading-normal);
+    white-space: normal;
+    color: var(--polvo-text);
+  }
+
+  /* code colours (highlight): the same --polvo-code-* tokens as fenced code in Markdown */
+  .polvo-code--comment {
+    color: var(--polvo-code-comment);
+    font-style: italic;
+  }
+  .polvo-code--keyword {
+    color: var(--polvo-code-keyword);
+  }
+  .polvo-code--string {
+    color: var(--polvo-code-string);
+  }
+  .polvo-code--number {
+    color: var(--polvo-code-number);
+  }
+  .polvo-code--fn {
+    color: var(--polvo-code-fn);
+  }
+  .polvo-code--attr {
+    color: var(--polvo-code-attr);
+  }
+  .polvo-code--variable {
+    color: var(--polvo-code-variable);
+  }
+
   .polvo-diff__note {
     margin: 0;
     font-size: var(--polvo-text-sm);

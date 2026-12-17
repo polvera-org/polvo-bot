@@ -92,6 +92,7 @@ function contrast(a: Rgb, b: Rgb): number {
 
 const SURFACES = ["bg", "surface", "surface-2", "raised", "sidebar-bg"] as const;
 const TEXT = ["text", "text-muted", "text-subtle", "accent", "danger", "success", "warning"];
+const CODE_TOKENS = ["comment", "keyword", "string", "number", "fn", "attr", "variable"] as const;
 const STATES = [
   ["rest", undefined],
   ["hover", "hover-overlay"],
@@ -176,6 +177,11 @@ function pairs(dark: boolean): Pair[] {
   // code blocks sit on surface-2
   for (const s of ["comment", "keyword", "string", "number", "title", "attr", "variable"]) {
     add(`syntax-${s}`, "surface-2", 4.5);
+  }
+  // code in a diff and in fenced code: every colour holds 5.2:1 on the sunken tone and on both
+  // line tints, so a keyword on an added line reads as well as on a kept one
+  for (const s of CODE_TOKENS) {
+    for (const bg of ["surface-2", "diff-add-bg", "diff-del-bg"]) add(`code-${s}`, bg, 5.2);
   }
   // functional boundaries and focus: 3:1 against what they sit on
   for (const bg of ["bg", "surface-2", "raised"]) {
@@ -273,6 +279,21 @@ describe("polvera theme contrast", () => {
     expect(resolve(dark, "--polvo-text")).toBe("#f4f5f3");
     for (const fill of ["sky", "lime", "flame"]) {
       expect(resolve(dark, `--polvo-${fill}`)).toBe(resolve(light, `--polvo-${fill}`));
+    }
+  });
+
+  it("defines the code and severity colours in both themes", () => {
+    for (const dark of [false, true]) {
+      const vars = themeVars(dark);
+      for (const s of CODE_TOKENS) expect(resolve(vars, `--polvo-code-${s}`)).toMatch(/^#/);
+      // attr and variable reuse keyword and number, so a theme sets five colours, not seven
+      expect(resolve(vars, "--polvo-code-attr")).toBe(resolve(vars, "--polvo-code-keyword"));
+      expect(resolve(vars, "--polvo-code-variable")).toBe(resolve(vars, "--polvo-code-number"));
+      // a finding's dot: needs a person is lime (your turn), held by lime's rim
+      expect(resolve(vars, "--polvo-sev-minor")).toMatch(/^#/);
+      expect(resolve(vars, "--polvo-sev-major")).toBe(resolve(vars, "--polvo-flame"));
+      expect(resolve(vars, "--polvo-sev-human")).toBe(resolve(vars, "--polvo-lime"));
+      expect(resolve(vars, "--polvo-sev-human-rim")).toBe(resolve(vars, "--polvo-lime-line"));
     }
   });
 

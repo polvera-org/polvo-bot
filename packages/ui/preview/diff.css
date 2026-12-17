@@ -1,0 +1,16 @@
+/* diff.html only: a review note as a screen would draw one. Every colour is a theme token. */
+.diff-panes {
+  max-width: 880px;
+}
+.diff-note {
+  display: grid;
+  gap: 4px;
+  max-width: 640px;
+  padding: 10px 12px;
+  border-radius: var(--polvo-radius-control);
+  background: var(--polvo-bg);
+  box-shadow: 0 0 0 1px var(--polvo-border-strong);
+}
+.diff-note p {
+  margin: 0;
+}
