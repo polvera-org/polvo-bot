@@ -3,6 +3,7 @@ import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import type {
   FolderDiskEntryDto,
   FolderDiskTreeDto,
@@ -10,20 +11,21 @@ import type {
   FolderSourceDto,
   FolderTreeDto,
 } from "@polvo/shared";
-import { Icon, TreeView, useToast, type TreeItem } from "@polvo/ui";
+import { Icon, IconButton, Menu, TreeView, useToast, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { reasonOf } from "../../api/client";
 import { diskTreeQuery, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
 import { folderTreeQuery } from "../../api/folders";
 import type { Workspace } from "../../api";
+import { OpenItems, useOpenChoices } from "../../layout/panes/OpenItems";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { fileIconOf } from "./fileKind";
 import { AheadBehind, ChangesCount, GitMark, statusWords } from "./GitMark";
 import { folderKey, rootKey, type TreeState } from "./treeState";
-import { fileUrl } from "./urls";
+import { fileTabId, fileUrl } from "./urls";
 
 import "./folders-sidebar.css";
 
@@ -98,10 +100,13 @@ interface BuildInput {
   source: FolderSourceDto | undefined;
   /** The listings by path, as far as they are asked for. */
   lists: ReadonlyMap<string, UseQueryResult<Listing>>;
+  /** A file row's menu (open it in a new tab or a split, #631); none when missing or null. */
+  actionsOf?: (e: Entry) => ReactNode;
 }
 
 /** The folder's visible rows: its root, and under it whatever is open. */
-export function buildFolderItems({ ws, open, selected, source, lists }: BuildInput): TreeItem[] {
+export function buildFolderItems(input: BuildInput): TreeItem[] {
+  const { ws, open, selected, source, lists, actionsOf } = input;
   const id = rootKey(ws.id);
   const label = sourceLabel(source, ws.defaultBranch);
   if (ws.status === "cloning") {
@@ -245,6 +250,7 @@ export function buildFolderItems({ ws, open, selected, source, lists }: BuildInp
       selected: key === selected,
       disabled: e.kind !== "file",
       trailing: e.kind === "file" ? <GitMark status={e.status} /> : undefined,
+      actions: e.kind === "file" ? actionsOf?.(e) : undefined,
     });
   };
 
@@ -351,7 +357,29 @@ export function FolderTree({
     if (ready) refreshNow();
   }, [refreshSignal, ready, refreshNow]);
 
-  const items = buildFolderItems({ ws, open, selected, source: sourceQ.data, lists });
+  const choices = useOpenChoices();
+  const actionsOf = choices
+    ? (e: Entry) => (
+        <Menu
+          aria-label={`${e.name} actions`}
+          trigger={(p) => (
+            <IconButton
+              {...p}
+              tabIndex={-1}
+              size="sm"
+              icon={<Icon icon={DotsThreeIcon} />}
+              aria-label={`More actions for ${e.name}`}
+            />
+          )}
+        >
+          <OpenItems
+            full={choices.full}
+            onOpen={(mode) => choices.open(fileTabId(ws.id, e.path), mode)}
+          />
+        </Menu>
+      )
+    : undefined;
+  const items = buildFolderItems({ ws, open, selected, source: sourceQ.data, lists, actionsOf });
 
   const onActivate = (id: string) => {
     if (id.startsWith("~settings:")) {

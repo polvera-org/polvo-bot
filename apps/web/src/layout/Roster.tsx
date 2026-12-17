@@ -10,13 +10,16 @@ import {
   Icon,
   Reorderable,
   SkeletonList,
+  useToast,
   type ChatRowProps,
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
 import {
+  errorMessage,
   holdThreadsPoll,
   lastChatOf,
+  useOpenAgentChat,
   useAgents,
   useReview,
   useThread,
@@ -32,6 +35,12 @@ import { chatTime } from "../lib/dates";
 import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
 import { AgentChatsFold, FoldCaret } from "./AgentChatsFold";
+import {
+  useOpenChoices,
+  useOpenOnRightClick,
+  type OpenChoice,
+  type OpenChoices,
+} from "./panes/OpenItems";
 import { subjectOf } from "./places";
 import { orderRows } from "./roster-order";
 import { SlotMeter } from "./SlotMeter";
@@ -207,6 +216,32 @@ function ThreadRow({
 }
 
 /**
+ * Opens an agent into a new tab or a split (#631): its main chat, as the empty pane's picker lists
+ * it first (#799), kept where else it is open. An agent with no main chat yet gets one, as a click
+ * on its row would; a refusal is said in a toast.
+ */
+function useOpenAgent(choices: OpenChoices | null) {
+  const { mutateAsync } = useOpenAgentChat();
+  const { toast } = useToast();
+  return (agentId: string, mainId: string | null, mode: OpenChoice) => {
+    if (!choices) return;
+    const go = (id: string) => choices.open(id, mode, undefined, { keep: true });
+    if (mainId !== null) {
+      go(mainId);
+      return;
+    }
+    void mutateAsync(agentId).then(
+      (t) => go(t.id),
+      (err: unknown) =>
+        toast({
+          title: errorMessage(err, "Couldn't open the chat. Try again."),
+          variant: "danger",
+        }),
+    );
+  };
+}
+
+/**
  * One agent in the list: its row opens the chat the owner was last active in (its main chat when
  * it has no other); the caret beside it opens its chats (main chat first, the latest other ones,
  * "See all chats"). Closed, the row still says when one of them is busy or needs you.
@@ -220,6 +255,7 @@ function AgentGroup({
   agentSelected,
   open,
   onToggle,
+  choices,
 }: {
   main: Thread;
   others: Thread[];
@@ -230,7 +266,13 @@ function AgentGroup({
   /** The agent's chats are showing. */
   open: boolean;
   onToggle: (open: boolean) => void;
+  /** Its right-click menu's open choices (#631), or null for none. */
+  choices: OpenChoices | null;
 }) {
+  const openAgent = useOpenAgent(choices);
+  const { onContextMenu, menu } = useOpenOnRightClick(choices, `Open ${main.title}`, (mode) =>
+    openAgent(main.agentId ?? "", main.id, mode),
+  );
   const foldable = !main.agentDeleted && main.agentId != null;
   // The list carries the five other chats the owner last wrote in plus any busy one; the default
   // chat's `otherChats` counts them all.
@@ -243,7 +285,7 @@ function AgentGroup({
       className={`roster-agent__body${foldable ? " roster-agent__body--foldable" : ""}`}
       data-testid="roster-agent"
     >
-      <ul className="roster-agent__rows" role="list">
+      <ul className="roster-agent__rows" role="list" onContextMenu={onContextMenu}>
         <ThreadRow
           thread={main}
           agent={agent}
@@ -254,6 +296,7 @@ function AgentGroup({
           {...(last ? { last } : {})}
         />
       </ul>
+      {menu}
       {foldable ? (
         <FoldCaret
           agentName={main.title}
@@ -283,17 +326,24 @@ function NewAgentRow({
   agent,
   paused,
   selected,
+  choices,
 }: {
   agent: Agent;
   paused: boolean;
   /** Its page is open. */
   selected: boolean;
+  /** Its right-click menu's open choices (#631), or null for none. */
+  choices: OpenChoices | null;
 }) {
+  const openAgent = useOpenAgent(choices);
+  const { onContextMenu, menu } = useOpenOnRightClick(choices, `Open ${agent.name}`, (mode) =>
+    openAgent(agent.id, null, mode),
+  );
   const href = useHref(`/agents/${agent.id}`);
   const { onLinkClick } = useMessageAgent();
   return (
     <div className="roster-agent__body" data-testid="roster-agent">
-      <ul className="roster-agent__rows" role="list">
+      <ul className="roster-agent__rows" role="list" onContextMenu={onContextMenu}>
         <ChatRow
           name={agent.name}
           avatar={
@@ -307,6 +357,7 @@ function NewAgentRow({
           actionLabel={paused ? `${agent.name}, paused` : agent.name}
         />
       </ul>
+      {menu}
     </div>
   );
 }
@@ -368,6 +419,7 @@ export function Roster() {
   const subject = subjectOf(pathname);
   const openAgentId = useOpenAgentId(threads.data, subject.threadId);
   const { agentOrder, agentOpen, save } = useNavPrefs();
+  const choices = useOpenChoices();
   // Open by default for the agent whose chat is on show; a saved choice wins, on any device.
   const isOpen = (agentId: string, active: boolean) =>
     agentOpen.find((o) => o.agentId === agentId)?.open ?? active;
@@ -450,7 +502,14 @@ export function Roster() {
             const row = rows.find((r) => r.id === id)!;
             if (!row.main) {
               const a = row.agent!;
-              return <NewAgentRow agent={a} paused={paused.has(a.id)} selected={a.id === subject.agentId} />;
+              return (
+                <NewAgentRow
+                  agent={a}
+                  paused={paused.has(a.id)}
+                  selected={a.id === subject.agentId}
+                  choices={choices}
+                />
+              );
             }
             const agentId = row.main.agentId ?? "";
             const active = agentId !== "" && (agentId === subject.agentId || agentId === openAgentId);
@@ -464,6 +523,7 @@ export function Roster() {
                 agentSelected={active}
                 open={isOpen(agentId, active)}
                 onToggle={(open) => toggle(agentId, open)}
+                choices={choices}
               />
             );
           }}
