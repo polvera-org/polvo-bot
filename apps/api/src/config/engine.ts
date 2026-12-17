@@ -62,6 +62,7 @@ export function engineConfigOf(c: ApiConfig, dataDir: string, over: Partial<Engi
     maxRuns: c.maxRuns,
     mcpPort: c.ports.mcp,
     egressAllow: c.egressAllow,
+    egressTrusted: c.egressTrusted,
     toolTimeoutMs: TOOL_TIMEOUT_MS,
     harnessUser: c.isolation === "none" ? c.hostEnv.user : null,
     githubGitBase: c.github.gitBase,

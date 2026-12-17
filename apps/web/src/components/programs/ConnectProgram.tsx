@@ -26,9 +26,9 @@ const ACCOUNT: Record<string, string> = { claude: "Claude", codex: "ChatGPT", an
 
 /**
  * Connecting one program the agents think with: install it, then sign it in, one thing at a
- * time, in order. Setup's Connect step and Settings > AI connection draw this same piece. It
- * arranges what the plugin page already has (`HarnessInstall`, `HarnessSignIn`) and draws no
- * face: a key may be pasted here, so it is words, fields and buttons only.
+ * time, in order. Setup's Connect step draws it. It arranges what a program's plugin page already
+ * has (`HarnessInstall`, `HarnessSignIn`) and draws no face: a key may be pasted here, so it is
+ * words, fields and buttons only.
  *
  * Where the server cannot install or sign in (the owner installs the program by hand, as on a
  * development machine) it says what to do in one line, the program's own check, with Check again.

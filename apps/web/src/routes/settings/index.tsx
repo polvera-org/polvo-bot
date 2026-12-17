@@ -1,9 +1,8 @@
-import type { RouteObject } from "react-router";
+import { Navigate, type RouteObject } from "react-router";
 
 import { AboutSettings } from "./AboutSettings";
 import { AccountSettings } from "./AccountSettings";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { AiSettings } from "./AiSettings";
 import { BudgetSettings } from "./BudgetSettings";
 import { CredentialsSettings } from "./CredentialsSettings";
 import { GeneralSettings } from "./GeneralSettings";
@@ -31,7 +30,8 @@ export const settingsRoutes: RouteObject[] = [
   { path: "settings/notifications", element: <NotificationsSettings /> },
   { path: "settings/leads", element: <LeadsSettings /> },
   { path: "settings/security", element: <SecuritySettings /> },
-  { path: "settings/ai", element: <AiSettings /> },
+  // The AI connection page is gone: its programs are the Harnesses on Plugins. Old links land there.
+  { path: "settings/ai", element: <Navigate to="/plugins" replace /> },
   { path: "settings/account", element: <AccountSettings /> },
   { path: "settings/advanced", element: <AdvancedSettings /> },
 ];

@@ -12,3 +12,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A page of Settings takes the kit's `stepped` column, up to 1100px on a big screen, so its lists,
+   row groups and grids use the room. A form field does not: a line to type in stays at the reading
+   width (720px), whatever the column. A field laid out as a row (label, then a switch at the end)
+   is one of a row group's rows and keeps the whole row. */
+.page-settings
+  :is(.polvo-form-field--stack, .polvo-field, .polvo-input, .polvo-textarea, .polvo-select) {
+  max-width: var(--polvo-reading-max);
+}

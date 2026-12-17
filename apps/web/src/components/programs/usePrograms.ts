@@ -1,10 +1,11 @@
 import { usePlugins, type Plugin } from "../../api";
+import { joinNames } from "../../routes/plugins/model";
 
 /**
  * The programs agents think with, as this space has them: one per plugin that provides a
  * `harness`. Read from `GET /api/plugins` each time, never stored: whether a program is ready is
  * the server's answer, so a reload, a second device or an install that never finished all see
- * the same thing. Setup's Connect step and Settings > AI connection both read it.
+ * the same thing. Setup's Connect step and the Harnesses list on Settings, Plugins both read it.
  */
 
 /** A program in one word: what the owner has to do about it, if anything. */
@@ -60,6 +61,17 @@ export function programsOf(plugins: Plugin[]): ProgramState[] {
     ...programs.filter((p) => p.plugin.state.enabled),
     ...programs.filter((p) => !p.plugin.state.enabled),
   ];
+}
+
+/**
+ * Settings' value for the Plugins row: "Claude Code, ready", or that nothing is. Not ready is the
+ * one thing Settings warns about (a lime dot in its sidebar, "Not connected" on its home).
+ */
+export function connectionValue(programs: ProgramState[]): { ready: boolean; words: string } {
+  const ready = programs.filter((p) => p.status === "ready");
+  if (ready.length > 0)
+    return { ready: true, words: `${joinNames(ready.map((p) => p.plugin.name))}, ready` };
+  return { ready: false, words: "Not connected" };
 }
 
 /** The space's program plugins and whether any is ready, from `GET /api/plugins`. */

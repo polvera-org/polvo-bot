@@ -12,6 +12,7 @@ import {
   workspacePatchInput,
   type AboutDto,
   type IsolationReportDto,
+  type TrustedHostsDto,
   type BudgetDto,
   type CredentialProxyConfig,
   type HarnessCheck,
@@ -294,6 +295,9 @@ export const routes = [
     computerLines: [],
     computerOn: false,
   })),
+
+  // The demo's configuration names no trusted host.
+  route("GET", "/space/trusted-hosts", (): TrustedHostsDto => ({ items: [] })),
 
   route("GET", "/workspaces", (ctx) =>
     items(inSpace<WorkspaceRow>(ctx, T.workspaces).sort((a, b) => a.name.localeCompare(b.name))),

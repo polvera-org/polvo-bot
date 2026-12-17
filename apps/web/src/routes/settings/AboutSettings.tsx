@@ -21,7 +21,7 @@ export function safetyText(about: About | undefined): string {
 
 /**
  * Route `/settings/about`: the version, where polvo runs and what that means for safety, and this
- * app's own copy. The account went to Settings › Your account, the programs to AI connection and
+ * app's own copy. The account went to Settings › Your account, the programs to Plugins (its Harnesses) and
  * the two hard deletes to Your account and Advanced. The no-isolation banner stays here, one tap
  * from the home: a risky setting is never out of sight.
  */

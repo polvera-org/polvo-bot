@@ -1,7 +1,10 @@
 // The crabagent profile: Sandcrab's own coding agent, one native binary speaking ACP v1 on stdio.
 // A profile is data and pure functions: it never spawns and never reads the disk. Two ways to run:
 //
-// `polvo` (the default, #295): `crabagent acp --host-sandbox`. Its tools run in its own process,
+// The binary is `crab` since Sandcrab 0.5.0 (#766); the plugin, harness and settings keep the id
+// `crabagent`. Every variable it reads is `SANDCRAB_AGENT_*`: 0.5.0 reads no `CRABAGENT_*` one.
+//
+// `polvo` (the default, #295): `crab acp --host-sandbox`. Its tools run in its own process,
 // so polvo's per-run isolation is its whole boundary: like any other agent CLI the process starts
 // on the run launcher (no `placement`), as the space's run user under POLVO_ISOLATION=users or in
 // the run's Sandcrab sandbox under POLVO_ISOLATION=sandcrab. What crabagent cannot enforce there,
@@ -26,7 +29,7 @@
 //   harness root, where the recipe installs it.
 //
 // `libkrun` and `docker` (for a computer one person owns, POLVO_ISOLATION=none):
-// `crabagent --template <template> acp`. The agent's process runs none of the run's work. Each
+// `crab --template <template> acp`. The agent's process runs none of the run's work. Each
 // session gets a Sandcrab sandbox the agent creates itself, with the session's folders mounted
 // at their own paths, and every file and command tool runs there. So:
 // - `placement: "host"`: the process starts on the host as the space's run user even when harness
@@ -44,14 +47,14 @@
 // index of them to the instructions; the folder is a session folder, read-only and an allowed
 // root. Since Sandcrab 0.4.0 crabagent also loads `.agents/skills` from every session folder
 // itself, which would list each staged skill twice; `SANDCRAB_AGENT_HOST_OWNED=skills`
-// (`CRABAGENT_HOST_OWNED`) tells it polvo owns skills, so it loads none. That switch turns off
+// (`CRABAGENT_HOST_OWNED`, the constant) tells it polvo owns skills, so it loads none. That switch turns off
 // crabagent's skill loading and nothing else (Sandcrab v0.4.2, `host_mode.rs`; `acp/server.rs`
 // reads `skills` only to skip loading and the resume note). `CRABAGENT_SKILLS` and
 // `CRABAGENT_HOST_OWNED` change together.
 //
 // Everything reaches the agent through the environment (no `.env` file is read in ACP mode, no
 // secret on argv):
-//   CRABAGENT_PROVIDER, CRABAGENT_BASE_URL, CRABAGENT_MODEL     the model provider (the base URL
+//   SANDCRAB_AGENT_PROVIDER, _BASE_URL, _MODEL                  the model provider (the base URL
 //                                                               is the model proxy's when routed)
 //   <the provider's key variable>                               the model proxy's token, else the key
 //   SANDCRAB_BACKEND                                            docker | libkrun (not for polvo)
@@ -59,10 +62,10 @@
 //   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings;
 //                                                               for polvo, SANDCRAB_HOME is per run
 // and one path on argv, `--templates-dir <dir>`, when the setting names one (not for polvo).
-//   CRABAGENT_SESSIONS_DIR                                      the session journals (resume)
-//   CRABAGENT_ACP_MODE, CRABAGENT_PERMISSION_TIMEOUT_SECS       ask; how long a request may wait
-//   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
-//   CRABAGENT_ALLOWED_ROOTS                                     the session's folders, nothing else
+//   SANDCRAB_AGENT_SESSIONS_DIR                                 the session journals (resume)
+//   SANDCRAB_AGENT_ACP_MODE, _PERMISSION_TIMEOUT_SECS           ask; how long a request may wait
+//   SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS                        longer than polvo holds a tool call
+//   SANDCRAB_AGENT_ALLOWED_ROOTS                                the session's folders, nothing else
 //   SANDCRAB_AGENT_CONTEXT_WINDOW                               the model's window, when known
 //   SANDCRAB_AGENT_COMPACT_AT                                   the compaction target, always
 //   SANDCRAB_AGENT_HOST_OWNED                                   `skills`: polvo gives the skills
@@ -77,6 +80,8 @@ import { CRABAGENT_DEFAULT_COMPACT_AT, CRABAGENT_PROVIDER_MODELS, compactAtPct, 
 export const CRABAGENT_HARNESS_ID = "crabagent";
 /** The `bins` key of the binary, and the recipe id (`POLVO_CRABAGENT_BIN`). */
 export const CRABAGENT_BIN = "crabagent";
+/** The command when no path is set: the binary's own name since Sandcrab 0.5.0. */
+export const CRAB_COMMAND = "crab";
 
 /** Both run kinds use `ask`: polvo's read/edit is enforced by the host's answers. */
 export const CRABAGENT_MODES = { read: "ask", edit: "ask" } as const;
@@ -93,10 +98,15 @@ export const CRABAGENT_STATE_DIR = "sandcrab-home";
 
 export const CRABAGENT_DEFAULT_TEMPLATE = "ts-dev";
 
-/** The variable each provider's key is read from (crabagent's defaults; `CRABAGENT_API_KEY_ENV` stays unset). */
+/**
+ * The variable each provider's key is read from (crab's defaults; `SANDCRAB_AGENT_API_KEY_ENV`
+ * stays unset). `opencode` and `subq` run on the `openai-compatible` client (`modelClientEnv`),
+ * which reads `OPENAI_API_KEY`.
+ */
 export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
-  opencode: "OPENCODE_API_KEY",
+  opencode: "OPENAI_API_KEY",
+  "opencode-go": "OPENCODE_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
   "openai-compatible": "OPENAI_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -107,6 +117,7 @@ export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
 export const CRABAGENT_PROVIDER_HOSTS: Record<CrabagentProvider, string[]> = {
   anthropic: ["api.anthropic.com"],
   opencode: ["opencode.ai"],
+  "opencode-go": ["opencode.ai"],
   openrouter: ["openrouter.ai"],
   "openai-compatible": [],
   openai: ["api.openai.com"],
@@ -118,15 +129,18 @@ export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
 /**
  * How the engine's model proxy reaches a provider with a fixed address, so the run holds a per-run
  * token and the key stays host-side. The upstreams and routes are the ones pi's providers use
- * (`@polvo/plugin-pi`, `providers.ts`). What crabagent sends (`crates/sandcrab-agent/src/llm/`):
- *   anthropic   <ANTHROPIC_BASE_URL>/v1/messages      x-api-key: <token>
- *   openrouter  <CRABAGENT_BASE_URL>/chat/completions authorization: Bearer <token>
- *   opencode    <CRABAGENT_BASE_URL>/chat/completions authorization: Bearer <token>
- *   openai      <CRABAGENT_BASE_URL>/responses        authorization: Bearer <token>
+ * (`@polvo/plugin-pi`, `providers.ts`). What crab sends (`crates/sandcrab-agent/src/llm/`):
+ *   anthropic   <ANTHROPIC_BASE_URL>/v1/messages           x-api-key: <token>
+ *   openrouter  <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ *   opencode    <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ *   opencode-go <SANDCRAB_AGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ * crab sends `x-opencode-session` to Go on each request; the proxy forwards it (it drops only
+ * credential and hop-by-hop headers).
+ *   openai      <SANDCRAB_AGENT_BASE_URL>/responses        authorization: Bearer <token>
  * The run's base URL is the proxy's plus `proxyPath`, so the path lands on the one route.
  */
 export interface CrabagentUpstream {
-  /** crabagent's own default base URL for the provider (`llm/provider.rs`). */
+  /** The provider's fixed base URL: crab's own default for a preset (`llm/provider.rs`). */
   defaultBaseUrl: string;
   /** What the proxy forwards to. */
   baseUrl: string;
@@ -159,6 +173,14 @@ export const CRABAGENT_UPSTREAMS: Readonly<Partial<Record<CrabagentProvider, Cra
   opencode: {
     defaultBaseUrl: "https://opencode.ai/inference/openai/v1",
     baseUrl: "https://opencode.ai/inference/openai",
+    routes: ["POST /v1/chat/completions"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
+  // OpenCode Go, the subscription (crab's `opencode-go` preset, Sandcrab 0.5.0 `docs/crab.md`).
+  "opencode-go": {
+    defaultBaseUrl: "https://opencode.ai/inference/go/openai/v1",
+    baseUrl: "https://opencode.ai/inference/go/openai",
     routes: ["POST /v1/chat/completions"],
     proxyPath: "/v1",
     headers: bearer,
@@ -205,7 +227,7 @@ export const NO_RUN_USER =
   "crabagent's tools run in its own process with polvo's isolation, and this install runs agents as polvo's own user (POLVO_ISOLATION=none): nothing would keep its commands out of the read-only folders or end what they leave running. Choose libkrun or docker as the Sandcrab backend under Advanced on the crabagent plugin page.";
 
 export const UNROUTABLE_PROVIDER =
-  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode, SubQ or Anthropic, with no base URL, on the crabagent plugin page.";
+  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode Go, OpenCode Console, SubQ or Anthropic, with no base URL, on the crabagent plugin page.";
 /**
  * A routed run the engine gave no proxy token. The profile sees only `req.modelProxy`, not why it
  * is missing: no API key saved (the upstream auth gave none), the proxy off or down, or a failed
@@ -216,7 +238,7 @@ export const NO_MODEL_PROXY =
 
 /**
  * The owner's rule for crabagent (#291): where its tools run in its own process (polvo's isolation,
- * `crabagent acp --host-sandbox`), a command running as the same user could read the process's
+ * `crab acp --host-sandbox`), a command running as the same user could read the process's
  * environment, so the process never holds a real key. Only a provider the proxy routes, on a run
  * the engine granted the proxy, starts there. In crabagent's own sandbox (docker, libkrun) no tool
  * runs beside the key, and an unroutable provider keeps it in the process's environment.
@@ -254,7 +276,7 @@ export const crabagentSettleMs = (backend: CrabagentBackend | null): number | un
  */
 export const CRABAGENT_TOOL_CALL_HOLD_MS = 180_000;
 /**
- * `CRABAGENT_MCP_CALL_TIMEOUT_SECS`: how long crabagent waits for one MCP call (its default is
+ * `SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS`: how long crabagent waits for one MCP call (its default is
  * 120). The longer of the two, by a minute: polvo always answers by the hold above, so the agent
  * never gives up (`mcp_timeout`) on a call polvo is still holding for the owner.
  */
@@ -262,14 +284,13 @@ export const CRABAGENT_MCP_CALL_TIMEOUT_SECS = CRABAGENT_TOOL_CALL_HOLD_MS / 100
 
 /**
  * `SANDCRAB_AGENT_MAX_TURNS`: the most model requests crabagent makes in one turn of its own
- * (`--max-turns`; `CRABAGENT_MAX_TURNS` is its legacy alias, never written here). Beyond it
+ * (`--max-turns`). Beyond it
  * crabagent stops the turn with `max_turn_requests` and says so; polvo's own run limits
  * (`DEFAULT_RUN_LIMITS`: 320 turns, 2 h) still end the run on top.
  */
 export const CRABAGENT_MAX_TURNS_ENV = "SANDCRAB_AGENT_MAX_TURNS";
 /**
  * `SANDCRAB_AGENT_CONTEXT_WINDOW` (`--context-window`): the model's window in tokens.
- * `CRABAGENT_CONTEXT_WINDOW` is its legacy alias, never written here.
  */
 export const CRABAGENT_CONTEXT_WINDOW_ENV = "SANDCRAB_AGENT_CONTEXT_WINDOW";
 /**
@@ -389,7 +410,7 @@ export function crabagentHomes(req: RunRequest, backend: CrabagentBackend | null
   // removed with the run, so it holds no key `/login` saved; never the owner's, never HOME's.
   const stateRoot = backend === "polvo" ? join(req.runDir, CRABAGENT_STATE_DIR) : null;
   return {
-    env: { CRABAGENT_SESSIONS_DIR: join(own, "sessions"), ...(stateRoot ? { SANDCRAB_HOME: stateRoot } : {}) },
+    env: { SANDCRAB_AGENT_SESSIONS_DIR: join(own, "sessions"), ...(stateRoot ? { SANDCRAB_HOME: stateRoot } : {}) },
     args: [],
     make: req.stateDir ? [own] : [],
     perRun: [...(req.stateDir ? [] : [own]), ...(stateRoot ? [stateRoot] : [])],
@@ -436,7 +457,7 @@ export function crabagentSessionDirs(req: RunRequest): string[] {
 }
 
 /**
- * `CRABAGENT_ALLOWED_ROOTS`: every folder the session is given, so crabagent itself refuses any
+ * `SANDCRAB_AGENT_ALLOWED_ROOTS`: every folder the session is given, so crabagent itself refuses any
  * other (`directory_not_allowed`), whatever a later request asks for. Null when a path cannot be
  * written in a `:`-separated list or is not absolute: then the variable stays unset, and the
  * session's own list is the bound as before. The skills folder (`crabagentSkillsRoot`) is one.
@@ -621,7 +642,7 @@ const NO_PROXY = "127.0.0.1,localhost";
 /**
  * A run through the model proxy: its URL and the per-run token in the key's place, never the key.
  * Anthropic's base URL is `ANTHROPIC_BASE_URL` (crabagent's own reading for that provider); the
- * others' is `CRABAGENT_BASE_URL`. Null: the provider has no route.
+ * others' is `SANDCRAB_AGENT_BASE_URL`. Null: the provider has no route.
  */
 export function crabagentProxyEnv(
   o: Pick<CrabagentProfileOptions, "provider" | "baseUrl">,
@@ -630,7 +651,7 @@ export function crabagentProxyEnv(
   const up = crabagentRouteOf(o);
   if (!up) return null;
   const url = `${proxy.url.replace(/\/+$/, "")}${up.proxyPath}`;
-  const baseVar = o.provider === "anthropic" ? "ANTHROPIC_BASE_URL" : "CRABAGENT_BASE_URL";
+  const baseVar = o.provider === "anthropic" ? "ANTHROPIC_BASE_URL" : "SANDCRAB_AGENT_BASE_URL";
   return { [baseVar]: url, [CRABAGENT_KEY_ENV[o.provider]]: proxy.token, NO_PROXY, no_proxy: NO_PROXY };
 }
 
@@ -678,12 +699,21 @@ export function crabagentProxyKeyVars(o: Pick<CrabagentProfileOptions, "provider
   return [...new Set(vars)].filter((v) => v !== own && isCredentialProxyToken(env[v])).sort();
 }
 
-/** Only SubQ needs both a preset address and a different client. */
+/**
+ * The providers polvo runs on crab's `openai-compatible` client with a fixed address. SubQ: polvo
+ * keeps its own preset. `opencode` is the OpenCode Console (pay as you go): crab 0.5.0 reads
+ * `--provider opencode` as `opencode-go`, the subscription, and its docs name this client and
+ * address for the Console.
+ */
+const ON_COMPATIBLE_CLIENT: ReadonlySet<CrabagentProvider> = new Set(["subq", "opencode"]);
+
+/** The client crab runs, and its base URL when the model proxy does not give one. */
 function modelClientEnv(o: CrabagentProfileOptions, proxied: boolean): Record<string, string> {
   const route = crabagentRouteOf(o);
-  const provider = o.provider === "subq" ? "openai-compatible" : o.provider;
-  const baseUrl = route ? (o.provider === "subq" && !proxied ? route.defaultBaseUrl : null) : o.baseUrl;
-  return { CRABAGENT_PROVIDER: provider, ...(baseUrl ? { CRABAGENT_BASE_URL: baseUrl } : {}) };
+  const compatible = ON_COMPATIBLE_CLIENT.has(o.provider);
+  const provider = compatible ? "openai-compatible" : o.provider;
+  const baseUrl = route ? (compatible && !proxied ? route.defaultBaseUrl : null) : o.baseUrl;
+  return { SANDCRAB_AGENT_PROVIDER: provider, ...(baseUrl ? { SANDCRAB_AGENT_BASE_URL: baseUrl } : {}) };
 }
 
 /**
@@ -719,17 +749,17 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   // Only polvo's isolation: crabagent's own sandbox passes its commands nothing (`--env` never given).
   const proxyKeys = o.backend === "polvo" ? crabagentProxyKeyVars(o, req.env) : [];
   return {
-    argv: argvOf(o, bins[CRABAGENT_BIN] ?? CRABAGENT_BIN),
+    argv: argvOf(o, bins[CRABAGENT_BIN] ?? CRAB_COMMAND),
     env: {
       ...modelClientEnv(o, req.modelProxy != null),
-      ...(model ? { CRABAGENT_MODEL: model } : {}),
+      ...(model ? { SANDCRAB_AGENT_MODEL: model } : {}),
       ...sandcrabEnv(o),
       ...(proxyKeys.length > 0 ? { SANDCRAB_HOST_PROXY_KEY_VARS: proxyKeys.join(",") } : {}),
       // The mode a session starts in; hardening sets it again and checks the report.
-      CRABAGENT_ACP_MODE: CRABAGENT_MODES.read,
-      CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
-      CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
-      ...(roots ? { CRABAGENT_ALLOWED_ROOTS: roots } : {}),
+      SANDCRAB_AGENT_ACP_MODE: CRABAGENT_MODES.read,
+      SANDCRAB_AGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
+      SANDCRAB_AGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
+      ...(roots ? { SANDCRAB_AGENT_ALLOWED_ROOTS: roots } : {}),
       ...crabagentContextEnv(o, model, req.compactAtPct),
       ...(o.maxTurns ? { [CRABAGENT_MAX_TURNS_ENV]: String(o.maxTurns) } : {}),
       SANDCRAB_AGENT_HOST_OWNED: CRABAGENT_HOST_OWNED,

@@ -87,7 +87,7 @@ describe("GitHub on the review page", () => {
 
   it("answers a question here: the recommended option chosen, a note, sent once", async () => {
     const user = userEvent.setup();
-    renderApp("/review", mavu);
+    const { server } = renderApp("/review", mavu);
     await screen.findAllByTestId("review-entry");
     const question = entryOf("Question for you");
     const options = within(question).getByRole("radiogroup", { name: "Your answer" });
@@ -100,6 +100,13 @@ describe("GitHub on the review page", () => {
     // It leaves the queue: the poll would see it answered.
     await waitFor(() => expect(github().some((e) => e.textContent?.includes("Question for you"))).toBe(false));
     expect(github()).toHaveLength(9);
+    // The Review page's decision log keeps the note with the answer (#754).
+    await waitFor(() =>
+      expect(
+        server.db.table<{ id: string; action: string; note?: string | null; choice?: string | null }>("reviewDecisions").all(),
+      ).toContainEqual(expect.objectContaining({ action: "answer", choice: "Per account", note: "Sync them later." }),
+      ),
+    );
   });
 
   const waitingList = () => screen.getByRole("list", { name: "Waiting for your decision" });

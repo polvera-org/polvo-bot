@@ -204,3 +204,25 @@ export type ChangeProposalState = typeof CHANGE_PROPOSAL_STATES[number];
 /** Where a saved system prompt came from: the first snapshot, an owner edit, an approved proposal or a rollback. */
 export const PROMPT_VERSION_SOURCES = ["initial", "owner", "proposal", "rollback"] as const;
 export type PromptVersionSource = (typeof PROMPT_VERSION_SOURCES)[number];
+
+/**
+ * The Review page's decision log (`review_decisions`, #754). `REVIEW_DECISION_KINDS`: the queue
+ * entry kinds, as `@polvo/shared`'s `QUEUE_KINDS`. `REVIEW_DECISION_ACTIONS`: the buttons that
+ * decide an entry, whatever its kind. `REVIEW_DECISION_SOURCES`: `review`, taken on the page;
+ * `import`, read once from a browser's old local log (no entry id, action or snapshot).
+ */
+export const REVIEW_DECISION_KINDS = ["approval", "merge", "change", "pr_tick", "github"] as const;
+export type ReviewDecisionKind = (typeof REVIEW_DECISION_KINDS)[number];
+export const REVIEW_DECISION_ACTIONS = [
+  "approve",
+  "deny",
+  "reject",
+  "send_back",
+  "request_changes",
+  "done",
+  "answer",
+  "dismiss",
+] as const;
+export type ReviewDecisionAction = (typeof REVIEW_DECISION_ACTIONS)[number];
+export const REVIEW_DECISION_SOURCES = ["review", "import"] as const;
+export type ReviewDecisionSource = (typeof REVIEW_DECISION_SOURCES)[number];

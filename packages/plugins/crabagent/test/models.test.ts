@@ -36,7 +36,8 @@ describe("list prices", () => {
           });
           continue;
         }
-        expect(m.price!.pricedAt).toBe(CRABAGENT_PRICED_AT);
+        // Go's price is read from its own model list, on its own date (#766).
+        expect(m.price!.pricedAt).toBe(provider === "opencode-go" ? "2026-12-17" : CRABAGENT_PRICED_AT);
         expect(m.price!.cacheReadMicrousdPerMTok, m.id).toBeLessThan(m.price!.inputMicrousdPerMTok);
       }
     }
@@ -50,6 +51,22 @@ describe("list prices", () => {
       cacheReadMicrousdPerMTok: usd(0.1),
       cacheWriteMicrousdPerMTok: usd(2.5),
       pricedAt: CRABAGENT_PRICED_AT,
+    });
+  });
+
+  it("OpenCode Go lists crab's default model, at the price and window of Go's own model list (#766)", () => {
+    const [first, ...rest] = modelsFromSetting("", "opencode-go");
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({
+      id: "kimi-k3.1-pro",
+      contextWindowTokens: 1_048_576,
+      price: {
+        inputMicrousdPerMTok: 2_000_000,
+        outputMicrousdPerMTok: 10_000_000,
+        cacheReadMicrousdPerMTok: 200_000,
+        cacheWriteMicrousdPerMTok: 2_000_000,
+        pricedAt: "2026-12-17",
+      },
     });
   });
 

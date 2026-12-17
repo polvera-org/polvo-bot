@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
 import { LinkRow } from "../../components/LinkRow";
-import { useProgramPlugins } from "../../components/programs/usePrograms";
+import { connectionValue, useProgramPlugins } from "../../components/programs/usePrograms";
 import {
   ACCOUNT_DESTINATION,
   ADVANCED_GROUP,
@@ -14,7 +14,6 @@ import {
 } from "../../layout/destinations";
 import { matchesQuery } from "../../layout/JumpSheet";
 import { useActiveSpace } from "../../state/useActiveSpace";
-import { connectionValue } from "./AiSettings";
 import { currentSetting } from "./nav";
 
 import "./settings-sidebar.css";
@@ -43,7 +42,7 @@ function useGroups(searching: boolean): DestinationGroup[] {
  * in the groups and words of Settings home, with the open one lit, so moving between sections
  * takes one click and no back arrow. A field on top narrows the list by the same words the jump
  * sheet knows; while it has words, the pages behind Advanced are listed too. The one thing it
- * says beyond names: a lime dot on "AI connection" while no program is ready.
+ * says beyond names: a lime dot on "Plugins" while no program (harness) is ready.
  */
 export function SettingsSidebar() {
   const { pathname } = useLocation();
@@ -60,7 +59,7 @@ export function SettingsSidebar() {
   const notReady = !programs.isPending && !connectionValue(programs.programs).ready;
   const trailing: Record<string, ReactNode> = notReady
     ? {
-        "/settings/ai": (
+        "/plugins": (
           <CountBadge dot tone="warning" label="Not connected" className="settings-side__needs" />
         ),
       }

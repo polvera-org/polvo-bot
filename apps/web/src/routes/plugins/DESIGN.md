@@ -36,9 +36,18 @@ column, no tile), the name, then at the end the two things you can do with it: a
 Needs attention, Off: a dot and the words) then what it adds, or, when it needs attention, the reason ("Claude Code
 is installed but not signed in."). The mark starts the line so the words keep the full width on a phone.
 
-Order: a plugin that needs attention first, then the ones that are on, then the rest. A banner on top says so when
-one needs attention. A switched-off card's icon and name go muted. No version numbers. One column on a phone; as
-many as fit (at least 20rem each) on a wider screen. Under the cards comes the second section, **Marketplace**: the
+Installed has two parts, each under a small mono label: **Harnesses** first, the programs agents think with (every
+plugin that provides a `harness`, `isProgramPlugin` in `components/programs/usePrograms.ts`, the same test setup
+uses), then **Other** for the rest. The Harnesses label carries _Check again_ at its end while any harness is on: it
+checks each one that is on and toasts "Checked again" (or "Couldn't check. Try again."). With none on, one line says
+the agents cannot answer yet. A harness whose approvals are on "Approve automatically" says "Works without asking you
+first" in flame on its card, ready or not. A harness that is not ready is marked on its card like any plugin; its
+gear opens its page, where it is installed and signed in. This replaced the AI connection page (`/settings/ai` now
+lands here).
+
+Order, in each part: a plugin that needs attention first, then the ones that are on, then the rest. A banner on top
+says so when one needs attention. A switched-off card's icon and name go muted. No version numbers. One column on a
+phone; as many as fit (at least 18rem each) on a wider screen: three across from a 960px column. Under the cards comes the second section, **Marketplace**: the
 catalog of ready-made agents, skills and routines (`Catalog` from `../market/`, see its DESIGN). There is no other
 way in to it: Settings has one row, _Plugins_, for both.
 
@@ -78,7 +87,7 @@ changed" disclosure (the count is of fields with a default that differ from it, 
 "Changed" badge), which opens (and stays open) the first time a problem is inside it. Each program plugin (Claude Code,
 Cursor, Codex, Antigravity) tucks its program's path there, and some
 more of what an engineer sets; the install and sign-in steps (`components/programs/HarnessInstall`, `HarnessSignIn`) are shared
-with Settings › AI connection and setup's Connect step.
+with setup's Connect step.
 Secrets: a saved one says "Saved" on the page (a check, the words, no box) with Replace, never the value; an unsaved one is a masked paste box; a required
 key not yet saved says so on the field even when the status line already says it. The footer appears only with
 unsaved changes (Discard, Save settings); leaving with them asks. Server problems (`validation_error` with

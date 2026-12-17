@@ -14,8 +14,8 @@ import {
   formatWait,
   levelOf,
   MATRIX_WEEKS,
+  merge,
   recentCounts,
-  recordDecision,
   resetDecisionCache,
   streakOf,
   type Decision,
@@ -196,19 +196,32 @@ describe("the decision log", () => {
     ]);
   });
 
-  it("keeps the log per space in this browser, and in memory when storage fails", () => {
-    recordDecision("space-1", { at: Date.now(), kind: "merge", waited: 5 });
-    const saved = JSON.parse(localStorage.getItem("polvo.review.decided.v1:space-1")!) as unknown[];
-    expect(saved).toHaveLength(1);
-    expect(localStorage.getItem("polvo.review.decided.v1:space-2")).toBeNull();
-
-    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("full");
+  it("counts the server's log and what this browser has not sent yet, each decision once", () => {
+    const server = {
+      id: "11111111-1111-4111-8111-111111111111",
+      decidedAt: new Date(at(1)).toISOString(),
+      kind: "merge" as const,
+      entryId: null,
+      action: null,
+      waitedMs: 5,
+      source: "import" as const,
+    };
+    const sent = { ...server, id: "22222222-2222-4222-8222-222222222222", decidedAt: new Date(at(0)).toISOString() };
+    const pending = (id: string, daysBack: number) => ({
+      source: "review" as const,
+      id,
+      decidedAt: at(daysBack),
+      action: "approve" as const,
+      waitedMs: 7,
+      entry: entry({ id: "approval:x" }),
     });
-    expect(() =>
-      recordDecision("space-1", { at: Date.now(), kind: "merge", waited: 5 }),
-    ).not.toThrow();
-    set.mockRestore();
+    expect(
+      merge([sent, server], [pending(sent.id, 0), pending("33333333-3333-4333-8333-333333333333", 2)]),
+    ).toEqual([
+      { at: at(2), kind: "approval", waited: 7 },
+      { at: at(1), kind: "merge", waited: 5 },
+      { at: at(0), kind: "merge", waited: 5 },
+    ]);
   });
 });
 
@@ -249,7 +262,7 @@ describe("the Review page", () => {
     await waitingList();
     const total = entries().length;
     const rhythm = screen.getByRole("region", { name: "Your review rhythm" });
-    expect(within(rhythm).getByText("No streak yet")).toBeInTheDocument();
+    expect(await within(rhythm).findByText("No streak yet")).toBeInTheDocument();
     expect(within(rhythm).getByRole("img", { name: /^Last 16 weeks: 0 decisions/ })).toBeVisible();
     expect(within(rhythm).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
     expect(within(rhythm).getByText(`0 of ${total} decided`)).toBeInTheDocument();
@@ -361,6 +374,11 @@ describe("the Review page, entry by entry", () => {
           code = 200;
         } else if (pathname === "/api/agents" || pathname === "/api/threads") {
           body = { items: [] };
+          code = 200;
+        } else if (pathname === "/api/review/decisions") {
+          // An empty log: nothing decided before. What is decided here is counted from the outbox.
+          const n = init.method === "POST" ? (JSON.parse(init.body as string) as { decisions: unknown[] }).decisions.length : 0;
+          body = init.method === "POST" ? { created: n, kept: 0 } : { decisions: [] };
           code = 200;
         } else if (decided && init.method === "POST") {
           state.list = state.list.filter((e) => e.sourceId !== decided[1]);

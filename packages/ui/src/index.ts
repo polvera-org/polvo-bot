@@ -285,6 +285,13 @@ export {
   Diff,
   DiffCounts,
   FilePath,
+  HIGHLIGHT_MAX_CHARS,
+  HLJS_KINDS,
+  highlightLines,
+  languageForPath,
+  type CodeToken,
+  type CodeTokenKind,
+  type DiffLang,
   type DiffLine,
   type DiffProps,
 } from "./components/Diff/index.js";

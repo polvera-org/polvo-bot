@@ -28,8 +28,8 @@ sections instead of the agents, a split of list and page like a desktop app's se
   arrow to that section.
 - **Search settings** narrows the rows by the words the jump sheet knows (old names included);
   while it has words, the pages behind Advanced are listed too. Nothing matching says so in words.
-- **The one warning it carries:** a lime dot on "AI connection" while no program is ready, read out
-  as "Not connected". The other values (counts, this month's spend) stay on the home.
+- **The one warning it carries:** a lime dot on "Plugins" while no program (harness) is ready, read
+  out as "Not connected". The other values (counts, this month's spend) stay on the home.
 - **`/settings` stays the overview** at every width: the rows with their values. Each section is
   still its own address, so a link, a reload or turning a tablet lands on the same page.
 - **Phone, and a tablet screen that took the whole width:** no sidebar beside the page; the home
@@ -43,8 +43,8 @@ sections instead of the agents, a split of list and page like a desktop app's se
 
 | Route | First thing seen | Primary action | Tucked away |
 | --- | --- | --- | --- |
-| `/settings` | "Your account" on top, the current space only when there is more than one, then four calm groups: Basics, Your team, Connections, More | none (it is a menu) | nothing; "AI connection" says "Not connected" in words when no program is ready |
-| `/settings/ai` ("AI connection") | each program switched on in this space, with its state in words; one that is not ready shows the connect piece in place (the same as setup's) | none; each row acts on itself | the programs switched off are one row away ("Use another program", Plugins); a program whose approvals are on "Approve automatically" says "Works without asking you first" on its row |
+| `/settings` | "Your account" on top, the current space only when there is more than one, then four calm groups: Connections, System, Your team, More | none (it is a menu) | nothing; "Plugins" says "Not connected" in words when no program is ready |
+| `/settings/ai` | gone: an old link lands on Plugins, whose Harnesses part lists the programs (see `../plugins/DESIGN.md`) | | |
 | `/settings/account` ("Your account") | who is signed in | none; Change password and Sign out are quiet rows | "Delete account" last, in flame (the same dialog as before); Change password opens a small sheet (current password, new one with setup's "8 characters or more." hint); a wrong current password is said under its field, success is a toast that says other devices were signed out |
 | `/settings/general` | Appearance: three big choices that preview at once | none (theme applies instantly); "Save" only for the space name and time zone | demo reset on the mock only |
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | per folder, one "Advanced · N changed": target branch, check command, "Open pull requests without asking" (switching it on asks first; while on, the folder's row says so outside the disclosure) |

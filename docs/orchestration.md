@@ -297,10 +297,31 @@ How the page reads:
 - **Your rhythm**, at the top: a streak (days in a row with a decision; today without one yet does
   not break it), decisions today and in the last 7 days, the average wait before you answered, a
   matrix of the last 16 weeks (a column a week, darker for more decisions; point at a square, or
-  use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). The server
-  keeps no history of decisions the web can read, so these count only decisions taken on this
-  page **in this browser**, kept per space in its local storage for about 17 weeks, and the page
-  says so.
+  use the arrow keys, to read its day), and this visit's progress ("3 of 5 decided"). These count
+  the decisions taken on this page, kept in the space's database (`review_decisions`, #754) and
+  the same on every device: the page reads the last 17 weeks, and no decision is ever removed.
+  Until that read is back the rhythm shows no streak or count (zeros would read as real); if it
+  fails it says so, with **Try again**.
+  Each row keeps the button pressed, the entry as you saw it, any note you wrote with it and the
+  option you picked in a GitHub answer. A decision the server could not take waits in the browser
+  (`polvo.review.outbox.v1:<spaceId>`) and is sent again on the next visit, in requests of at most
+  50 decisions and 256 KB; a request refused for its content or size (400, 413) is sent again one
+  decision at a time, so only a decision refused on its own is dropped. A browser that kept the log locally before (`polvo.review.decided.v1:<spaceId>`) sends it
+  once as an import, then removes it. A time ahead of the browser's clock is brought back to now
+  first, and the log written back as it is sent, so a retry sends the same rows. A row that is not
+  a decision is set aside at once. When the server refuses the log, it is split in halves to find
+  the rows it refuses, but only once the server has taken some rows in that visit: if both halves
+  and then the first row alone are refused, the server is the problem (a web and API mismatch, a
+  validation bug), so the whole log stays as it is and is tried again on the next visit, with that
+  first row moved last. That costs four requests, whatever the log's length. Finding refused rows
+  costs at most 20 requests a visit; what is not settled then waits for the next visit. A row the
+  server refuses alone while it takes others is kept as it was under
+  `polvo.review.decided.v1.unsent:<spaceId>`, once each, even when two tabs import at once.
+  Nothing reads that key again: a row set aside there is out of the log for good. Two cases put
+  rows there that would pass later, by design: a 403 (the import is not the owner's to send; if
+  ownership comes later, those rows are not imported), and a browser clock more than a day ahead
+  of the server's (the newest rows are refused alone). Decisions in a chat's card or a
+  notification are not counted yet.
 - **Sound.** A short tone when you decide, a tick on Skip, and a chime when nothing is left. On by
   default; the **Sound** switch turns it off, remembered in this browser, and every open tab
   follows. Nothing plays before you touched the page.
@@ -648,6 +669,8 @@ a deleted agent are never listed as an asker.
 | `GET /api/sessions/:id/work/diff` | A Work row's View changes: the branch's base to tip from the host's mirror, redacted and capped |
 | `GET /api/runs/:id/egress`, `GET /api/space/egress?days=7&refused=true` | A run's network log; the space's hosts over 1 to 30 days |
 | `POST /api/review/:id/decision` | `{ decision: "approve" \| "reject" \| "send_back" \| "done", note? }`. Owner only |
+| `GET /api/review/decisions?since=<ms>` | The Review page's decision log (#754, `review_decisions`), oldest first: `since` defaults to 17 weeks ago, at most the newest 10,000. Without the entry snapshots, notes and choices. Owner only |
+| `POST /api/review/decisions` | `{ decisions }`: one decision taken on the Review page (`source: "review"`, the client's `id`, `action`, `waitedMs`, the `entry` as shown, the owner's `note?` up to 20,000 characters, and on an `answer` the option picked, `choice?`, up to 200) or a batch of up to 5,000 (`source: "import"`, a browser's old local log: `decidedAt`, `kind`, `waitedMs`; no note or choice). A decision's `entry.id` must be `${kind}:${sourceId}` and its `action` one its kind takes (approval `approve`/`deny`; merge `approve`/`reject`/`send_back`; change `approve`/`reject`/`request_changes`; pr_tick `done`; github `answer`/`dismiss`), else 400. All or none; a retry or a re-import adds nothing (`{ created, kept }`). Rows are never removed. Owner only |
 | `GET /api/agents/:id/threads` | One agent's chats, a page at a time (`archived`, `children`, `before`, `limit`) |
 | `POST /api/agents/:id/threads` | New chat |
 | `PATCH /api/threads/:id` | Also `title` and `archived` |

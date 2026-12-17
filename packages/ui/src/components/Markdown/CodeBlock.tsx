@@ -13,7 +13,7 @@ export interface CodeBlockProps {
   children: ReactNode;
 }
 
-/** Fenced code: language label, Copy button, themed scroll. Colors come from `--polvo-syntax-*`. */
+/** Fenced code: language label, Copy button, themed scroll. Colors come from `--polvo-code-*`. */
 export function CodeBlock({ language, text, children }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

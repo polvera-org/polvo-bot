@@ -5,6 +5,7 @@ import {
   type HarnessDto,
   type HarnessInstallDto,
   type HarnessSignInDto,
+  type ModelCatalog,
   harnessSignInCancelInput,
   harnessSignInCodeInput,
   type PluginActionResult,
@@ -97,8 +98,8 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
   },
   crabagent: {
     name: "crabagent",
-    version: "0.4.2",
-    bytes: 5_982_633,
+    version: "0.5.1",
+    bytes: 6_104_959,
     host: "github.com",
   },
   pi: {
@@ -396,11 +397,64 @@ function programHealth(
   };
 }
 
+/** The mock's model lists, by provider: a few entries in each provider's own form. */
+const MODEL_CATALOGS: Record<string, ModelCatalog["items"]> = {
+  openrouter: [
+    {
+      id: "openai/gpt-5.4-nano",
+      name: "OpenAI GPT-5.4 nano",
+      price: { inputMicrousdPerMTok: 200_000, outputMicrousdPerMTok: 1_250_000 },
+    },
+    {
+      id: "qwen/qwen3-coder",
+      name: "Qwen3 Coder",
+      price: { inputMicrousdPerMTok: 220_000, outputMicrousdPerMTok: 950_000 },
+    },
+  ],
+  "opencode-go": [
+    {
+      id: "kimi-k3.1-pro",
+      name: "Kimi K3.1 Pro",
+      price: {
+        inputMicrousdPerMTok: 2_000_000,
+        outputMicrousdPerMTok: 10_000_000,
+        cacheReadMicrousdPerMTok: 200_000,
+        cacheWriteMicrousdPerMTok: 2_000_000,
+      },
+    },
+    {
+      id: "glm-5.4",
+      name: "GLM-5.4",
+      price: {
+        inputMicrousdPerMTok: 200_000,
+        outputMicrousdPerMTok: 1_200_000,
+        cacheReadMicrousdPerMTok: 20_000,
+        cacheWriteMicrousdPerMTok: 250_000,
+      },
+    },
+  ],
+  opencode: [
+    {
+      id: "kimi-k3",
+      name: "Kimi K3",
+      price: {
+        inputMicrousdPerMTok: 3_000_000,
+        outputMicrousdPerMTok: 15_000_000,
+        cacheReadMicrousdPerMTok: 300_000,
+        cacheWriteMicrousdPerMTok: 3_000_000,
+      },
+    },
+  ],
+  subq: [{ id: "subq-savant-1.4", name: "SubQ Savant 1.4" }],
+  openai: [{ id: "gpt-6.2-sol", name: "gpt-6.2-sol" }],
+};
+
 /** crabagent's own default base URL of each provider polvo's model proxy routes (profile.ts `CRABAGENT_UPSTREAMS`). */
 const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
   anthropic: "https://api.anthropic.com",
   openrouter: "https://openrouter.ai/api/v1",
   opencode: "https://opencode.ai/inference/openai/v1",
+  "opencode-go": "https://opencode.ai/inference/go/openai/v1",
   subq: "https://api.subq.ai/v1",
   openai: "https://api.openai.com/v1",
 };
@@ -472,7 +526,7 @@ function crabagentHealth(
   if (rt.scenario === "not_installed" || rt.scenario === "install_fails")
     return {
       status: "unavailable",
-      message: `The pinned crabagent (/opt/polvo-harness/crabagent/current/crabagent) is missing. Install it on the plugin page. ${note}`,
+      message: `The pinned crabagent (/opt/polvo-harness/crabagent/current/crab) is missing. Install it on the plugin page. ${note}`,
       checks: [
         check("installed", "Installed on this machine", "problem", "Not found"),
         check("signed-in", "Signed in", "unknown"),
@@ -1081,21 +1135,15 @@ async function runAction(
 
 /** Plugins: host-level manifests joined with this space's enablement. Harnesses come from them. */
 export const routes = [
-  route("GET", "/model-catalog/openrouter", () => ({
-    available: true,
-    items: [
-      {
-        id: "openai/gpt-5.4-nano",
-        name: "OpenAI GPT-5.4 nano",
-        price: { inputMicrousdPerMTok: 200_000, outputMicrousdPerMTok: 1_250_000 },
-      },
-      {
-        id: "qwen/qwen3-coder",
-        name: "Qwen3 Coder",
-        price: { inputMicrousdPerMTok: 220_000, outputMicrousdPerMTok: 950_000 },
-      },
-    ],
-  })),
+  // Each provider's own list (#766); OpenAI's only with its key saved, as the API reads it.
+  route("GET", "/plugins/:id/model-catalog/:provider", (ctx) => {
+    const provider = ctx.params.provider ?? "";
+    const keyed = provider === "openai";
+    const items = MODEL_CATALOGS[provider];
+    if (!items || (keyed && !runtimeOf(ctx, ctx.params.id ?? "").secretsSet.includes("apiKey_openai")))
+      return { available: false, items: [] };
+    return { available: true, items };
+  }),
 
   route("GET", "/plugins", (ctx) => ({ items: pluginManifests.map((m) => toDto(ctx, m.id)) })),
 

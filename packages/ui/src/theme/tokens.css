@@ -126,6 +126,24 @@
     --polvo-syntax-title: var(--polvo-text);
     --polvo-syntax-attr: var(--polvo-sky-text);
     --polvo-syntax-variable: var(--polvo-text-muted);
+    /* code in a diff and in fenced code (docs/design/mockups/review.html): each colour holds
+       5.2:1 or better on surface-2 and on both diff line tints, where the syntax colours above
+       do not (syntax-keyword is near 4:1 on diff-add-bg). attr and variable reuse two of the
+       five, so a theme sets five. Number is a step darker than the mockup's #9c2f0f: the tree's
+       diff-add-bg is lighter than the mockup's, and #9c2f0f holds only 5.17:1 there. */
+    --polvo-code-comment: #52554f;
+    --polvo-code-keyword: #095c6e;
+    --polvo-code-string: #4a5a17;
+    --polvo-code-number: #9a2e0e;
+    --polvo-code-fn: #54439a;
+    --polvo-code-attr: var(--polvo-code-keyword);
+    --polvo-code-variable: var(--polvo-code-number);
+    /* a review finding's severity dot, always beside its word. Needs a person is lime: your
+       turn, held on paper by lime's rim. */
+    --polvo-sev-minor: #cfa75a;
+    --polvo-sev-major: var(--polvo-flame);
+    --polvo-sev-human: var(--polvo-lime);
+    --polvo-sev-human-rim: var(--polvo-lime-line);
 
     /* chat. Your messages sit in a sunken bubble; an agent's are printed on the page, so the
        agent "bubble" is the page itself. muted = the time and meta line, link = a link inside. */
@@ -405,6 +423,11 @@
       --polvo-diff-del: #f2a08a;
       --polvo-diff-add-bg: #364038;
       --polvo-diff-del-bg: #432b23;
+      --polvo-code-comment: #b0b6ae;
+      --polvo-code-keyword: #48cae4;
+      --polvo-code-string: #d9ed92;
+      --polvo-code-number: #ff9a76;
+      --polvo-code-fn: #b9b0f7;
       --polvo-rule-strength: 45%;
       --polvo-hover-overlay: rgb(244 245 243 / 0.06);
       --polvo-active-overlay: rgb(244 245 243 / 0.11);
@@ -463,6 +486,11 @@
     --polvo-diff-del: #f2a08a;
     --polvo-diff-add-bg: #364038;
     --polvo-diff-del-bg: #432b23;
+    --polvo-code-comment: #b0b6ae;
+    --polvo-code-keyword: #48cae4;
+    --polvo-code-string: #d9ed92;
+    --polvo-code-number: #ff9a76;
+    --polvo-code-fn: #b9b0f7;
     --polvo-rule-strength: 45%;
     --polvo-hover-overlay: rgb(244 245 243 / 0.06);
     --polvo-active-overlay: rgb(244 245 243 / 0.11);

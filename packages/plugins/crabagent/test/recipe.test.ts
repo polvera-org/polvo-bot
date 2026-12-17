@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,17 +48,18 @@ const TRIPLE: Record<Arch, string> = {
   arm64: "aarch64-unknown-linux-musl",
 };
 
-/** A tarball laid out as Sandcrab's release: `crabagent-<v>-<triple>/{crabagent,LICENSE}`. */
+/** A tarball laid out as Sandcrab's release: `crab-<v>-<triple>/{crab,sandcrab-agent -> crab,LICENSE}`. */
 async function tarball(
   arch: Arch,
-  folder = `crabagent-0.4.2-${TRIPLE[arch]}`,
+  folder = `crab-0.5.1-${TRIPLE[arch]}`,
 ): Promise<{ file: string; binary: string }> {
   const src = mkdtempSync(join(root, "src-"));
   mkdirSync(join(src, folder));
-  const binary = `#!/bin/sh\necho crabagent 0.4.2 ${arch}\n`;
-  writeFileSync(join(src, folder, "crabagent"), binary, { mode: 0o600 });
+  const binary = `#!/bin/sh\necho crab 0.5.1 ${arch}\n`;
+  writeFileSync(join(src, folder, "crab"), binary, { mode: 0o600 });
+  symlinkSync("crab", join(src, folder, "sandcrab-agent"));
   writeFileSync(join(src, folder, "LICENSE"), "license\n");
-  const file = join(src, "crabagent.tar.gz");
+  const file = join(src, "crab.tar.gz");
   const r = await execCapture("tar", ["-czf", file, "-C", src, folder], {
     env: { PATH: "/usr/bin:/bin" },
   });
@@ -91,8 +93,8 @@ function pinFor(arch: Arch, file: string, binary: string): CrabagentPin {
 }
 
 describe("crabagent pin", () => {
-  it("is Sandcrab v0.4.2's static musl build, with a distinct digest per archive and per binary", () => {
-    expect(CRABAGENT_CLI_PIN.version).toBe("0.4.2");
+  it("is Sandcrab v0.5.1's static musl build, with a distinct digest per archive and per binary", () => {
+    expect(CRABAGENT_CLI_PIN.version).toBe("0.5.1");
     const all = [
       CRABAGENT_CLI_PIN.sha256.x64,
       CRABAGENT_CLI_PIN.sha256.arm64,
@@ -108,35 +110,36 @@ describe("crabagentRecipe", () => {
   it("builds the release download URLs for x64 and arm64", () => {
     expect(CRABAGENT_DOWNLOADS).toBe("https://github.com/polvera-org/sandcrab/releases/download");
     expect(crabagentUrl(CRABAGENT_CLI_PIN, "x64")).toBe(
-      "https://github.com/polvera-org/sandcrab/releases/download/v0.4.2/crabagent-0.4.2-x86_64-unknown-linux-musl.tar.gz",
+      "https://github.com/polvera-org/sandcrab/releases/download/v0.5.1/crab-0.5.1-x86_64-unknown-linux-musl.tar.gz",
     );
     expect(crabagentUrl(CRABAGENT_CLI_PIN, "arm64")).toBe(
-      "https://github.com/polvera-org/sandcrab/releases/download/v0.4.2/crabagent-0.4.2-aarch64-unknown-linux-musl.tar.gz",
+      "https://github.com/polvera-org/sandcrab/releases/download/v0.5.1/crab-0.5.1-aarch64-unknown-linux-musl.tar.gz",
     );
     expect(crabagentUrl(CRABAGENT_CLI_PIN, "x64", "https://example.invalid/rel//")).toBe(
-      "https://example.invalid/rel/v0.4.2/crabagent-0.4.2-x86_64-unknown-linux-musl.tar.gz",
+      "https://example.invalid/rel/v0.5.1/crab-0.5.1-x86_64-unknown-linux-musl.tar.gz",
     );
   });
 
-  it("is the engine's recipe shape for plugin crabagent; --version prints `crabagent <version>`", () => {
+  it("is the engine's recipe shape for plugin crabagent; the binary is `crab`, --version prints `crab <version>`", () => {
     const r = crabagentRecipe(CRABAGENT_CLI_PIN, { failure });
     expect(r).toMatchObject({
       id: "crabagent",
       plugin: "crabagent",
       name: "crabagent",
-      version: "0.4.2",
-      bin: "crabagent",
+      version: "0.5.1",
+      bin: "crab",
       sizeMb: 40,
     });
-    expect(r.versionMatches("crabagent 0.4.2\n")).toBe(true);
-    expect(r.versionMatches("crabagent 0.4.1\n")).toBe(false);
-    expect(r.versionMatches("sandcrab-agent 0.4.2\n")).toBe(false);
-    expect(r.versionMatches("0.4.2\n")).toBe(false);
-    expect(r.versionMatches("crabagent 0.4.2-dev\n")).toBe(false);
+    expect(r.versionMatches("crab 0.5.1\n")).toBe(true);
+    expect(r.versionMatches("crab 0.4.2\n")).toBe(false);
+    expect(r.versionMatches("crabagent 0.5.1\n")).toBe(false);
+    expect(r.versionMatches("sandcrab-agent 0.5.1\n")).toBe(false);
+    expect(r.versionMatches("0.5.1\n")).toBe(false);
+    expect(r.versionMatches("crab 0.5.1-dev\n")).toBe(false);
   });
 
   for (const arch of ["x64", "arm64"] as const) {
-    it(`installs the checked ${arch} binary as crabagent, 0755, and nothing else`, async () => {
+    it(`installs the checked ${arch} binary as crab, 0755, and nothing else (no sandcrab-agent link)`, async () => {
       const { file, binary } = await tarball(arch);
       const dir = mkdtempSync(join(root, "pkg-"));
       const calls: { url: string; maxBytes: number }[] = [];
@@ -146,13 +149,13 @@ describe("crabagentRecipe", () => {
       }).fetch(dir, step(file, arch, calls));
       expect(calls).toEqual([
         {
-          url: `https://example.invalid/rel/v0.4.2/crabagent-0.4.2-${TRIPLE[arch]}.tar.gz`,
+          url: `https://example.invalid/rel/v0.5.1/crab-0.5.1-${TRIPLE[arch]}.tar.gz`,
           maxBytes: 50 * MB,
         },
       ]);
-      expect(readdirSync(dir)).toEqual(["crabagent"]);
-      expect(readFileSync(join(dir, "crabagent"), "utf8")).toBe(binary);
-      expect(statSync(join(dir, "crabagent")).mode & 0o777).toBe(0o755);
+      expect(readdirSync(dir)).toEqual(["crab"]);
+      expect(readFileSync(join(dir, "crab"), "utf8")).toBe(binary);
+      expect(statSync(join(dir, "crab")).mode & 0o777).toBe(0o755);
     });
   }
 
@@ -164,10 +167,10 @@ describe("crabagentRecipe", () => {
     const s = step(file, "x64", []);
     await expect(crabagentRecipe(wrongTar, { failure }).fetch(dir, s)).rejects.toMatchObject({
       kind: "integrity",
-      message: expect.stringContaining("does not match the checksum pinned for 0.4.2"),
+      message: expect.stringContaining("does not match the checksum pinned for 0.5.1"),
     });
     expect(readdirSync(dir)).toEqual([]);
-    expect(readdirSync(s.work)).toEqual(["crabagent.tar.gz"]);
+    expect(readdirSync(s.work)).toEqual(["crab.tar.gz"]);
   });
 
   it("refuses a binary that is not the pinned one, and does not put it in place", async () => {
@@ -182,18 +185,18 @@ describe("crabagentRecipe", () => {
       crabagentRecipe(wrongBin, { failure }).fetch(dir, step(file, "x64", [])),
     ).rejects.toMatchObject({
       kind: "integrity",
-      message: expect.stringContaining("does not match the checksum pinned for 0.4.2"),
+      message: expect.stringContaining("does not match the checksum pinned for 0.5.1"),
     });
     expect(readdirSync(dir)).toEqual([]);
   });
 
   it("uses the pinned arch's folder: a pinned archive without it fails and installs nothing", async () => {
     // The archive's digest is pinned, so only a wrong pin could get here; tar names what is missing.
-    const { file, binary } = await tarball("x64", "crabagent-0.4.2-aarch64-unknown-linux-musl");
+    const { file, binary } = await tarball("x64", "crab-0.5.1-aarch64-unknown-linux-musl");
     const dir = mkdtempSync(join(root, "pkg-"));
     await expect(
       crabagentRecipe(pinFor("x64", file, binary), { failure }).fetch(dir, step(file, "x64", [])),
-    ).rejects.toThrow(/tar: .*crabagent-0\.4\.2-x86_64-unknown-linux-musl\/crabagent/);
+    ).rejects.toThrow(/tar: .*crab-0\.5\.1-x86_64-unknown-linux-musl\/crab/);
     expect(readdirSync(dir)).toEqual([]);
   });
 });

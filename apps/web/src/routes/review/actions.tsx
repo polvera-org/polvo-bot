@@ -16,7 +16,9 @@ import {
   useDecideReview,
   useInvalidateSpace,
   type QueueEntry,
+  type ReviewDecisionAction,
 } from "../../api";
+import type { DecisionText } from "./history";
 import {
   retryGithubAnswerPost,
   useAnswerGithubQuestion,
@@ -33,7 +35,7 @@ import { mergeOutcomeWords, refusalWords } from "../../lib/children";
  */
 
 /** The entry's buttons, wired to the route of its kind. */
-export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void }) {
   if (entry.actions.length === 0) return null;
   switch (entry.kind) {
     case "approval":
@@ -54,11 +56,11 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
 }
 
 /** Allow / Not now, as the approval card in a chat (`POST /api/approvals/:id/decision`). */
-function ApprovalActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+function ApprovalActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void }) {
   const decide = useDecideApproval();
   const invalidate = useInvalidateSpace();
   const { toast } = useToast();
-  const answered = (status: ApprovalStatus) => {
+  const answered = (status: ApprovalStatus, decision: "approve" | "deny") => {
     // Too late is not a decision: nothing is counted, and the queue read again drops the entry.
     if (status === "expired") {
       toast({ title: "Too late: nobody answered in time, so it was not done.", variant: "info" });
@@ -66,13 +68,13 @@ function ApprovalActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: 
     }
     if (status === "approved") toast({ title: "Allowed.", variant: "success" });
     else if (status === "denied") toast({ title: "Not done.", variant: "info" });
-    onDecided?.();
+    onDecided?.(decision);
   };
   const answer = (decision: "approve" | "deny") =>
     decide.mutate(
       { id: entry.sourceId, decision },
       {
-        onSuccess: (res) => answered(res.status),
+        onSuccess: (res) => answered(res.status, decision),
         onError: (err) => {
           const already = approvalAnsweredOf(err);
           if (already) {
@@ -118,7 +120,7 @@ function ApprovalActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: 
  * A review item: approve, send back with a note, or reject a child's merge; tick off a pull
  * request with done (`POST /api/review/:id/decision`).
  */
-function ReviewActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+function ReviewActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void }) {
   const decide = useDecideReview();
   const { toast } = useToast();
   const look = useAgentLook();
@@ -138,7 +140,7 @@ function ReviewActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: ()
               ? mergeOutcomeWords(res.outcome)
               : { title: done, variant: "success" },
           );
-          onDecided?.();
+          onDecided?.(decision);
         },
         onError: (err) =>
           toast({
@@ -204,7 +206,7 @@ function ReviewActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: ()
                   title: name === UNKNOWN_AGENT.name ? "Sent back." : `Sent back to ${name}.`,
                   variant: "success",
                 });
-                onDecided?.();
+                onDecided?.("send_back", { note });
               },
               onError: (err) => toast({ title: sendBackRefusal(err, helper), variant: "danger" }),
             },
@@ -283,7 +285,7 @@ function SendBack({
  * polvo then says it in the thread on GitHub and resolves it. When that post fails, the answer
  * stays and the toast offers to try again.
  */
-function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void }) {
   const q = entry.question;
   const options = q?.options ?? [];
   const [choice, setChoice] = useState(q?.recommended ?? options[0] ?? "");
@@ -326,7 +328,10 @@ function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () 
           if (res.posted)
             toast({ title: "Answered. The fix starts from your answer.", variant: "success" });
           else notPosted(res.message);
-          onDecided?.();
+          onDecided?.("answer", {
+            ...(choice ? { choice } : {}),
+            ...(note.trim() ? { note: note.trim() } : {}),
+          });
         },
         onError: (err) => {
           if (err instanceof ApiError && err.status === 409)
@@ -381,7 +386,7 @@ function GithubAnswer({ entry, onDecided }: { entry: QueueEntry; onDecided?: () 
  * one that failed to start, says why and the entry stays. "Dismiss" takes the entry off the queue
  * until a new run on the pull request: a decision, so one by one moves on.
  */
-function GithubActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
+function GithubActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (action: ReviewDecisionAction, text?: DecisionText) => void }) {
   const again = useReviewGithubPullAgain();
   const dismiss = useDismissGithubRun();
   const { toast } = useToast();
@@ -420,7 +425,7 @@ function GithubActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: ()
             dismiss.mutate(entry.sourceId, {
               onSuccess: () => {
                 toast({ title: "Dismissed.", variant: "info" });
-                onDecided?.();
+                onDecided?.("dismiss");
               },
               onError: (err) =>
                 toast({ title: errorMessage(err, "Couldn't dismiss it. Try again."), variant: "danger" }),

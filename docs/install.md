@@ -548,11 +548,12 @@ from a harness's page go into `/opt/polvo-harness`.
 crabagent is Sandcrab's own coding agent. It is off until you switch it on:
 
 - **Install crabagent** on its plugin page puts the version this release pins (Sandcrab's static
-  Linux build, `amd64` and `arm64`) in `/opt/polvo-harness/crabagent/current/crabagent`, like the
+  Linux build, `amd64` and `arm64`) in `/opt/polvo-harness/crabagent/current/crab`, like the
   other agent CLIs: the download is checked against the archive's and the binary's pinned sha256,
-  then `crabagent --version` runs as the check user with no network before it is switched in.
+  then `crab --version` runs as the check user with no network before it is switched in. Since
+  Sandcrab 0.5.0 the binary is `crab`; the plugin keeps the name crabagent.
   `POLVO_HARNESS_AUTO_INSTALL=crabagent` installs it at start. `POLVO_CRABAGENT_BIN` in
-  `polvo.env`, or the plugin's **crabagent binary** setting, runs another binary instead.
+  `polvo.env`, or the plugin's **crab binary** setting, runs another binary instead.
 - The installed binary is reachable in both isolations: as the run user, and inside the run's
   Sandcrab sandbox, which mounts `/opt/polvo-harness` read-only.
 - By default it runs inside Polvo's own isolation, like any other agent CLI: in the run's Sandcrab
@@ -561,8 +562,8 @@ crabagent is Sandcrab's own coding agent. It is off until you switch it on:
   `POLVO_ISOLATION=none` there is no run user and it refuses to run; choose `libkrun` or `docker`
   under **Advanced** there, which make a sandbox of crabagent's own and need `/dev/kvm` or the
   Docker socket.
-- Only providers Polvo's model proxy reaches (OpenRouter, OpenAI, OpenCode, Anthropic) run with
-  Polvo's isolation: crabagent never holds the key, only a per-run token.
+- Only providers Polvo's model proxy reaches (OpenRouter, OpenAI, OpenCode Go, OpenCode Console,
+  SubQ, Anthropic) run with Polvo's isolation: crabagent never holds the key, only a per-run token.
 - Its key is the **API key** of the **Model provider** chosen in its settings (OpenRouter by
   default), billed per use: runs count against your budgets like any other API key.
 

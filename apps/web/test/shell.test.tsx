@@ -350,9 +350,9 @@ describe("shell: Settings leads to everything tucked away", () => {
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }
     expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual([
-      "Basics",
-      "Your team",
       "Connections",
+      "System",
+      "Your team",
       "More",
     ]);
     // The owner on top, and (the demo has three spaces) the current space under them.
@@ -376,8 +376,9 @@ describe("shell: Settings leads to everything tucked away", () => {
     ["security", "/settings/security"],
     ["leads and merging", "/settings/leads"],
     ["merging", "/settings/leads"],
-    ["programs", "/settings/ai"],
-    ["pi", "/settings/ai"],
+    ["programs", "/plugins"],
+    ["pi", "/plugins"],
+    ["ai connection", "/plugins"],
     ["sign out", "/settings/account"],
     ["spaces", "/settings/spaces"],
   ])("the old word %s still finds its page", (word, to) => {

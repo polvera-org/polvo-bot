@@ -284,3 +284,195 @@ describe("egress proxy", () => {
     ).toThrow();
   });
 });
+
+// Trusted hosts (#761). The proxy runs with the real address checks and its default ports
+// ([443]); `dial` sends every tunnel to the loopback echo server while the proxy still judges,
+// and reports, the private address it would have reached.
+describe("egress proxy, trusted hosts", () => {
+  let proxy: EgressProxy;
+  let decisions: EgressDecision[];
+  let dialled: string[];
+
+  const answers: Record<string, string[]> = {
+    "build.lan": ["192.168.1.20"],
+    "listed.test": ["10.0.0.5"],
+    "public.test": ["93.184.216.34"],
+    "mixed.test": ["10.0.0.5", "10.0.0.9"],
+    "loopy.test": ["10.0.0.5", "127.0.0.1"],
+    localhost: ["127.0.0.1"],
+    "meta.test": ["169.254.169.254"],
+    "unlisted.test": ["10.0.0.5"],
+    "nas.example": ["10.0.0.5"],
+  };
+  const trusted = [
+    { host: "10.0.0.5", port: 22 },
+    { host: "192.168.1.20", port: 22 },
+    { host: "build.lan", port: 22 },
+    { host: "listed.test", port: 22 },
+    { host: "public.test", port: 22 },
+    { host: "mixed.test", port: 22 },
+    { host: "loopy.test", port: 22 },
+    { host: "nas.example", port: 22 },
+    { host: "fd7a:115c:a1e0::1", port: 22 },
+    // A tailnet machine by its CGNAT address: tailnet names may not resolve where the proxy runs.
+    { host: "100.101.102.103", port: 22 },
+  ];
+
+  const start = async () => {
+    decisions = [];
+    dialled = [];
+    proxy = createEgressProxy({
+      resolve: (h) =>
+        Promise.resolve(
+          (answers[h] ?? []).map((address) => ({ address, family: address.includes(":") ? 6 : 4 })),
+        ),
+      dial: (address, port) => {
+        dialled.push(`${address}:${port}`);
+        return connect(echoPort, "127.0.0.1");
+      },
+      onDecision: (d) => decisions.push(d),
+    });
+    return proxy.listen();
+  };
+  const grant = (network: "on" | "off", list: { host: string; port: number }[] = trusted) => {
+    const t = token();
+    proxy.grant(t, egressPolicy({ runId: "r", network, modelHosts: [], trusted: list }));
+    return t;
+  };
+
+  afterEach(async () => {
+    await proxy?.close();
+  });
+
+  it("tunnels to a listed private address on its listed port, network on or off", async () => {
+    const addr = await start();
+    for (const network of ["off", "on"] as const) {
+      const t = grant(network);
+      for (const target of ["10.0.0.5:22", "[fd7a:115c:a1e0::1]:22", "100.101.102.103:22"]) {
+        const res = await connectThrough(addr, target, basic(t));
+        expect(res.status, `${network} ${target}`).toBe(200);
+        expect(await roundTrip(res.socket, "ssh-2.0")).toBe("ssh-2.0");
+        res.socket.destroy();
+      }
+    }
+    expect(dialled).toEqual([
+      "10.0.0.5:22",
+      "fd7a:115c:a1e0::1:22",
+      "100.101.102.103:22",
+      "10.0.0.5:22",
+      "fd7a:115c:a1e0::1:22",
+      "100.101.102.103:22",
+    ]);
+    expect(decisions.filter((d) => d.allowed)).toContainEqual({
+      runId: "r",
+      host: "10.0.0.5",
+      port: 22,
+      allowed: true,
+      address: "10.0.0.5",
+    });
+  });
+
+  it("lets a listed name use its port and reach its public answers only", async () => {
+    const addr = await start();
+    const t = grant("off");
+    const pub = await connectThrough(addr, "public.test:22", basic(t));
+    expect(pub.status).toBe(200);
+    pub.socket.destroy();
+    // A private answer is refused even when that address is listed on the port too: only a
+    // CONNECT to the listed IP literal itself reaches it. The local-name check was lifted, so
+    // the refusal is the address.
+    for (const target of ["nas.example:22", "build.lan:22", "listed.test:22"]) {
+      const res = await connectThrough(addr, target, basic(t));
+      expect(res.status, target).toBe(403);
+      expect(res.head, target).toContain("X-Polvo-Egress: private_address");
+    }
+    expect(dialled).toEqual(["93.184.216.34:22"]);
+  });
+
+  it("refuses the same host on an unlisted port", async () => {
+    const addr = await start();
+    const t = grant("on");
+    expect((await connectThrough(addr, "10.0.0.5:2222", basic(t))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    // 443 is open to every host, but 10.0.0.5 is listed on 22 only: private, as today.
+    expect((await connectThrough(addr, "10.0.0.5:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: private_address",
+    );
+    expect((await connectThrough(addr, "build.lan:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: local_name",
+    );
+    expect(dialled).toEqual([]);
+  });
+
+  it("refuses unlisted private addresses as before", async () => {
+    const addr = await start();
+    const t = grant("on");
+    expect((await connectThrough(addr, "10.0.0.6:22", basic(t))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    expect((await connectThrough(addr, "10.0.0.6:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: private_address",
+    );
+    // Another tailnet machine, not listed: refused as today, on 22 and on 443.
+    expect((await connectThrough(addr, "100.101.102.104:22", basic(t))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    expect((await connectThrough(addr, "100.101.102.104:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: private_address",
+    );
+    // A name not listed does not ride on its listed address.
+    expect((await connectThrough(addr, "unlisted.test:443", basic(t))).head).toContain(
+      "X-Polvo-Egress: private_address",
+    );
+    expect((await connectThrough(addr, "unlisted.test:22", basic(t))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    // With the setting unset, a listed-looking target is refused as it always was.
+    const none = grant("on", []);
+    expect((await connectThrough(addr, "10.0.0.5:22", basic(none))).head).toContain(
+      "X-Polvo-Egress: port",
+    );
+    expect(dialled).toEqual([]);
+  });
+
+  it("refuses listed loopback and link-local, by address or by name", async () => {
+    const addr = await start();
+    // Entries the parser would refuse, handed to the policy anyway: the proxy holds the line.
+    const t = grant("on", [
+      { host: "127.0.0.1", port: 22 },
+      { host: "::1", port: 22 },
+      { host: "169.254.169.254", port: 80 },
+      { host: "fe80::1", port: 22 },
+      { host: "localhost", port: 22 },
+      { host: "meta.test", port: 80 },
+    ]);
+    for (const target of [
+      "127.0.0.1:22",
+      "[::1]:22",
+      "169.254.169.254:80",
+      "[fe80::1]:22",
+      "localhost:22",
+      "meta.test:80",
+    ]) {
+      const res = await connectThrough(addr, target, basic(t));
+      expect(res.status, target).toBe(403);
+      expect(res.head, target).toContain("X-Polvo-Egress: private_address");
+    }
+    expect(dialled).toEqual([]);
+  });
+
+  it("refuses a listed name whose answer mixes listed and unlisted private addresses", async () => {
+    const addr = await start();
+    const t = grant("on");
+    const mixed = await connectThrough(addr, "mixed.test:22", basic(t));
+    expect(mixed.head).toContain("X-Polvo-Egress: private_address");
+    const loopy = await connectThrough(addr, "loopy.test:22", basic(t));
+    expect(loopy.head).toContain("X-Polvo-Egress: private_address");
+    expect(decisions.filter((d) => !d.allowed).map((d) => d.address)).toEqual([
+      "10.0.0.5",
+      "10.0.0.5",
+    ]);
+    expect(dialled).toEqual([]);
+  });
+});

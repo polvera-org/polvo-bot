@@ -17,15 +17,16 @@ import {
   sessionWorkListSchema,
   spaceEgressListSchema,
   spaceEgressQuery,
+  trustedHostsSchema,
   workDiffQuery,
   workDiffSchema,
 } from "@polvo/shared";
-import type { DiffFile } from "@polvo/shared";
+import type { DiffFile, TrustedHostsDto } from "@polvo/shared";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import { sessionWorkDto, spaceEgressDto } from "../../dto/map.js";
-import { spaceOf } from "../../http/context.js";
+import { requireSpaceOwner, spaceOf } from "../../http/context.js";
 import { notFound } from "../../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -125,6 +126,17 @@ export function workRoutes(app: ZApp, ctx: RouteContext): void {
       const since = new Date(Date.now() - req.query.days * DAY_MS);
       const rows = await listSpaceEgress(spaceOf(req), { since, refusedOnly: req.query.refused });
       return { items: rows.map(spaceEgressDto) };
+    },
+  );
+
+  // Settings › Security: `POLVO_EGRESS_TRUSTED_HOSTS` (#761), read-only, set in the host's
+  // configuration only. The space owner only: it names hosts on the owner's own network.
+  app.get(
+    "/api/space/trusted-hosts",
+    { schema: { response: { 200: trustedHostsSchema } } },
+    async (req): Promise<TrustedHostsDto> => {
+      await requireSpaceOwner(req, "Only the space's owner can see the trusted hosts.");
+      return { items: ctx.deps.config.egressTrusted.map(({ host, port }) => ({ host, port })) };
     },
   );
 }

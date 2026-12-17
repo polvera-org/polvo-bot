@@ -137,11 +137,11 @@ describe("settings", () => {
     });
   });
 
-  it("the binary: the setting, else POLVO_CRABAGENT_BIN, else a name the base refuses", () => {
-    const host = hostSettings({ POLVO_CRABAGENT_BIN: "/opt/polvo-harness/crabagent/current/crabagent" });
-    expect(crabagentBins({ binaryPath: "/x/crabagent" }, host)).toEqual({ crabagent: "/x/crabagent" });
-    expect(crabagentBins({}, host)).toEqual({ crabagent: "/opt/polvo-harness/crabagent/current/crabagent" });
-    expect(crabagentBins({}, hostSettings({}))).toEqual({ crabagent: "crabagent" });
+  it("the binary: the setting, else POLVO_CRABAGENT_BIN, else `crab`, a name the base refuses", () => {
+    const host = hostSettings({ POLVO_CRABAGENT_BIN: "/opt/polvo-harness/crabagent/current/crab" });
+    expect(crabagentBins({ binaryPath: "/x/crab" }, host)).toEqual({ crabagent: "/x/crab" });
+    expect(crabagentBins({}, host)).toEqual({ crabagent: "/opt/polvo-harness/crabagent/current/crab" });
+    expect(crabagentBins({}, hostSettings({}))).toEqual({ crabagent: "crab" });
   });
 });
 
@@ -151,9 +151,20 @@ describe("the manifest", () => {
     expect(manifest.defaultEnabled).toBe(false);
     expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com", "api.subq.ai"]);
     expect(manifest.uses?.secrets).toEqual([
-      CRABAGENT_API_KEY_SLOT, "apiKey_opencode", "apiKey_subq", "apiKey_openrouter",
+      CRABAGENT_API_KEY_SLOT, "apiKey_opencode_go", "apiKey_opencode", "apiKey_subq", "apiKey_openrouter",
       "apiKey_openai_compatible", "apiKey_openai", "apiKey_anthropic",
     ]);
+  });
+
+  it("offers OpenCode Go beside the OpenCode Console, each with its own key, models and base URL (#766)", () => {
+    const fields = crabagentPlugin.manifest.settings!.fields;
+    const provider = fields.find((f) => f.key === "provider") as { options: { value: string; label: string }[] };
+    expect(provider.options.find((o) => o.value === "opencode-go")?.label).toBe("OpenCode Go (not verified)");
+    expect(provider.options.find((o) => o.value === "opencode")?.label).toBe("OpenCode Console (not verified)");
+    expect(fields.find((f) => f.key === "apiKey_opencode_go")).toMatchObject({ kind: "secret", label: "API key (OpenCode Go)" });
+    expect(fields.find((f) => f.key === "models_opencode_go")).toMatchObject({ default: "kimi-k3.1-pro" });
+    expect(fields.find((f) => f.key === "baseUrl_opencode_go")).toBeDefined();
+    expect(profileOptions({ provider: "opencode-go" })).toMatchObject({ provider: "opencode-go", baseUrl: null });
   });
 
   it("the backend sits under Advanced, polvo's isolation by default; libkrun and docker are for a computer one person owns", () => {
@@ -185,10 +196,10 @@ describe("the manifest", () => {
   it("says the pinned crabagent installs from its page; a path or POLVO_CRABAGENT_BIN still overrides it", () => {
     const { manifest } = crabagentPlugin;
     expect(CRABAGENT_FACTS.needs[0]).toBe(
-      "crabagent 0.4.2, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
+      "crab 0.5.1, Sandcrab's agent, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
     );
     expect(manifest.settings!.fields.find((f) => f.key === "binaryPath")!.help).toBe(
-      "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
+      "Absolute path of `crab`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
     );
   });
 
@@ -203,7 +214,7 @@ describe("the manifest", () => {
     expect(manifest.description).not.toMatch(/run user and holds the model key/);
     expect(manifest.description).toMatch(/holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own/);
     expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
-    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy/);
+    expect(help("provider")).toMatch(/OpenRouter, OpenAI, both OpenCode options, SubQ and Anthropic go through polvo's model proxy/);
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
   });
 

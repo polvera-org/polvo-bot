@@ -26,25 +26,9 @@
   /* Pulling past either end bounces this scroll only, never the page behind it. */
   overscroll-behavior-y: contain;
 }
-/* The column (messages and the composer's footer share it) steps up with the window: the kit's
-   reading width (720px) up to 1279px, then wider so a big screen is not a thin strip. */
-@media (min-width: 1280px) {
-  .thread-screen {
-    --_column: 820px;
-  }
-}
-@media (min-width: 1600px) {
-  .thread-screen {
-    --_column: 960px;
-  }
-}
-@media (min-width: 1920px) {
-  .thread-screen {
-    --_column: 1100px;
-  }
-}
-/* The column grows, a line of prose does not: past about 90 characters it is hard to follow.
-   Code, tables and cards keep the whole column. */
+/* The column (messages and the composer's footer share it) steps up with the window, the kit's
+   `stepped` width (ThreadScreen, WorkScreen); a line of prose does not: past about 90 characters
+   it is hard to follow. Code, tables and cards keep the whole column. */
 .bubble--agent .bubble__text .polvo-md > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
   max-width: 90ch;
 }

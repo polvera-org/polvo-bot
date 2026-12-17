@@ -240,10 +240,12 @@
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
   }
+  /* code colours: the same table as the diff's (HLJS_KINDS in Diff/highlight.ts; a test holds
+     the two together), so fenced code and a diff read alike at 5.2:1 on both themes */
   :where(.polvo-md, .polvo-code) .hljs-comment,
   :where(.polvo-md, .polvo-code) .hljs-quote,
   :where(.polvo-md, .polvo-code) .hljs-meta {
-    color: var(--polvo-syntax-comment);
+    color: var(--polvo-code-comment);
     font-style: italic;
   }
   :where(.polvo-md, .polvo-code) .hljs-keyword,
@@ -251,36 +253,37 @@
   :where(.polvo-md, .polvo-code) .hljs-doctag,
   :where(.polvo-md, .polvo-code) .hljs-literal,
   :where(.polvo-md, .polvo-code) .hljs-built_in {
-    color: var(--polvo-syntax-keyword);
+    color: var(--polvo-code-keyword);
   }
   :where(.polvo-md, .polvo-code) .hljs-string,
   :where(.polvo-md, .polvo-code) .hljs-regexp,
   :where(.polvo-md, .polvo-code) .hljs-addition,
-  :where(.polvo-md, .polvo-code) .hljs-symbol {
-    color: var(--polvo-syntax-string);
+  :where(.polvo-md, .polvo-code) .hljs-symbol,
+  :where(.polvo-md, .polvo-code) .hljs-code {
+    color: var(--polvo-code-string);
   }
   :where(.polvo-md, .polvo-code) .hljs-number,
   :where(.polvo-md, .polvo-code) .hljs-bullet {
-    color: var(--polvo-syntax-number);
+    color: var(--polvo-code-number);
   }
   :where(.polvo-md, .polvo-code) .hljs-title,
   :where(.polvo-md, .polvo-code) .hljs-section,
   :where(.polvo-md, .polvo-code) .hljs-selector-id,
   :where(.polvo-md, .polvo-code) .hljs-selector-class {
-    color: var(--polvo-syntax-title);
+    color: var(--polvo-code-fn);
   }
   :where(.polvo-md, .polvo-code) .hljs-attr,
   :where(.polvo-md, .polvo-code) .hljs-attribute,
   :where(.polvo-md, .polvo-code) .hljs-type,
   :where(.polvo-md, .polvo-code) .hljs-class {
-    color: var(--polvo-syntax-attr);
+    color: var(--polvo-code-attr);
   }
   :where(.polvo-md, .polvo-code) .hljs-variable,
   :where(.polvo-md, .polvo-code) .hljs-template-variable,
   :where(.polvo-md, .polvo-code) .hljs-name,
   :where(.polvo-md, .polvo-code) .hljs-tag,
   :where(.polvo-md, .polvo-code) .hljs-deletion {
-    color: var(--polvo-syntax-variable);
+    color: var(--polvo-code-variable);
   }
   :where(.polvo-md, .polvo-code) .hljs-emphasis {
     font-style: italic;

@@ -877,6 +877,7 @@ function ThreadFrame({
   return (
     <PageScaffold
       className="thread-screen"
+      width="stepped"
       // Wide screens: no header of its own. The tab says who it is; the h1 stays for screen
       // readers, and the controls go to the end of the top bar (`BarContext`, below).
       bar={phone}

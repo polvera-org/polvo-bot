@@ -1,11 +1,11 @@
-// How the workspace container installs the pinned `crabagent` (#296): a recipe in the shape of
+// How the workspace container installs the pinned `crab` (#296, #766): a recipe in the shape of
 // the engine's `HarnessRecipe`, like `antigravityRecipe`. A plugin never imports the engine, so the
 // shape is declared here (structurally the same) and the engine's `InstallFailure` comes in as
 // `o.failure`; `apps/api` passes `(kind, message) => new InstallFailure(kind, message)`.
 //
 // The archive's SHA-256 is checked against the pin, then the one binary taken out of it against
-// its own, and only then is it put in place as `crabagent`, 0755. The installer then runs
-// `crabagent --version` as its check user, network refused, before switching `current`.
+// its own, and only then is it put in place as `crab`, 0755. The installer then runs
+// `crab --version` as its check user, network refused, before switching `current`.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, mkdir, rename } from "node:fs/promises";
@@ -45,7 +45,8 @@ export type InstallFailureOf = (kind: "integrity", message: string) => Error;
 
 const MB = 1024 * 1024;
 const NOTHING_CHANGED = "Nothing was changed.";
-const BIN = "crabagent";
+/** The binary in the archive and in the install folder (Sandcrab 0.5.0 renamed it from `crabagent`). */
+const BIN = "crab";
 /** Rust's target triple per platform: the archive's name and its one folder. */
 const TRIPLE: Record<Arch, string> = {
   x64: "x86_64-unknown-linux-musl",
@@ -53,9 +54,9 @@ const TRIPLE: Record<Arch, string> = {
 };
 
 const folderOf = (pin: CrabagentPin, arch: Arch): string =>
-  `crabagent-${pin.version}-${TRIPLE[arch]}`;
+  `crab-${pin.version}-${TRIPLE[arch]}`;
 
-/** `<base>/v<version>/crabagent-<version>-<x86_64|aarch64>-unknown-linux-musl.tar.gz`. */
+/** `<base>/v<version>/crab-<version>-<x86_64|aarch64>-unknown-linux-musl.tar.gz`. */
 export function crabagentUrl(pin: CrabagentPin, arch: Arch, base = CRABAGENT_DOWNLOADS): string {
   return `${base.replace(/\/+$/, "")}/v${pin.version}/${folderOf(pin, arch)}.tar.gz`;
 }
@@ -85,11 +86,11 @@ export function crabagentRecipe(
     bin: BIN,
     // A ~12 MB static binary, plus its ~5 MB archive while it is unpacked.
     sizeMb: 40,
-    // clap names the program by how it was started (Sandcrab's `entry.rs`): run as `crabagent`,
-    // `--version` prints `crabagent 0.4.2` (read in the v0.4.2 source, 2026-12-13).
-    versionMatches: (out) => out.trim() === `crabagent ${v}`,
+    // clap names the program by how it was started: run as `crab`, `--version` prints
+    // `crab 0.5.1` (the v0.5.1 macOS build, run on 2026-12-17).
+    versionMatches: (out) => out.trim() === `${BIN} ${v}`,
     async fetch(dir, step) {
-      const tgz = path.join(step.work, "crabagent.tar.gz");
+      const tgz = path.join(step.work, `${BIN}.tar.gz`);
       step.phase("download");
       const got = await step.download(crabagentUrl(pin, step.arch, o.base), tgz, 50 * MB);
       step.phase("verify");

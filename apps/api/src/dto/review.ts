@@ -1,7 +1,8 @@
 // The owner's review queue as the wire carries it (orchestration design 12.5): an item and one
 // entry of the queue, with their dates as ISO strings.
+import type { ReviewDecisionSummary } from "@polvo/db";
 import type { QueueEntry, ReviewView } from "@polvo/engine";
-import type { QueueEntryDto, ReviewItemDto } from "@polvo/shared";
+import type { QueueEntryDto, ReviewDecisionRecord, ReviewItemDto } from "@polvo/shared";
 
 /** The engine's view of an item, as the wire carries it. */
 export function reviewDto(v: ReviewView): ReviewItemDto {
@@ -21,5 +22,18 @@ export function queueEntryDto(e: QueueEntry): QueueEntryDto {
     since: e.since.toISOString(),
     expiresAt: e.expiresAt ? e.expiresAt.toISOString() : null,
     ...(dailyCap ? { dailyCap: { until: dailyCap.until.toISOString() } } : {}),
+  };
+}
+
+/** One kept decision of the Review page's log, as `GET /api/review/decisions` lists it. */
+export function reviewDecisionDto(d: ReviewDecisionSummary): ReviewDecisionRecord {
+  return {
+    id: d.id,
+    decidedAt: d.decidedAt.toISOString(),
+    kind: d.entryKind,
+    entryId: d.entryId,
+    action: d.action,
+    waitedMs: d.waitedMs,
+    source: d.source,
   };
 }

@@ -14,10 +14,37 @@
 
 /* ---- installed plugins as cards: icon, name, mark, a gear and a switch ---- */
 
-/* One column on a phone; side by side when the text column is wide enough for two. */
+/* Installed in two parts, harnesses then the rest: a small label heading each, with an action
+   (Check again) at its end. */
+.plugins-group {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.plugins-group + .plugins-group {
+  margin-top: var(--polvo-space-3);
+}
+.plugins-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-3);
+  min-height: 32px;
+}
+.plugins-group__title {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+.plugins-group__note {
+  margin: 0;
+  max-width: var(--polvo-reading-max);
+  color: var(--polvo-text);
+}
+
+/* One column on a phone; side by side when the column has room: two at 820px, three from 960px. */
 .plugins-installed {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--polvo-space-3);
   min-width: 0;
 }
@@ -83,6 +110,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* what a choice costs, under the line, at its indent */
+.plugin-card__warn {
+  padding-left: calc(40px + var(--polvo-space-3));
+}
 /* a plugin that needs attention says it in the reading colour, not the quiet one */
 .plugin-card[data-mark="attention"] .plugin-card__what {
   color: var(--polvo-text);
@@ -92,7 +123,8 @@
   .plugin-card {
     padding: var(--polvo-space-3) var(--polvo-space-4);
   }
-  .plugin-card__line {
+  .plugin-card__line,
+  .plugin-card__warn {
     padding-left: 0;
     flex-wrap: wrap;
     gap: var(--polvo-space-1) var(--polvo-space-2);

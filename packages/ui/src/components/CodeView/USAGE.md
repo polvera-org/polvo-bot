@@ -27,4 +27,4 @@ import { CodeView } from "@polvo/ui";
 - Plain numbered lines render at once; the grammar loads lazily (`lazy.ts`, a separate chunk) and the highlighted tree replaces the plain text. No language auto-detect.
 - Line numbers sit in a separate `aria-hidden`, `user-select: none` column: never selected, never copied.
 - Long lines scroll horizontally in the `polvo-scroll` container; the gutter stays pinned.
-- Token colors are `--polvo-syntax-*`, the same rules `Markdown` uses (`Markdown.css`).
+- Token colors are `--polvo-code-*`, the same rules `Markdown` and `Diff` use (`Markdown.css`).

@@ -37,6 +37,7 @@ import { dictationRoutes } from "./modules/calls/dictation.routes.js";
 import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
 import { reviewRoutes } from "./modules/review/review.routes.js";
+import { reviewDecisionRoutes } from "./modules/review/decisions.routes.js";
 import { changeProposalRoutes } from "./modules/change-proposals/change-proposals.routes.js";
 import { evalsRoutes } from "./modules/evals/evals.routes.js";
 import { githubRoutes } from "./modules/github/github.routes.js";
@@ -194,6 +195,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   threadAttachmentRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
+  reviewDecisionRoutes(z, ctx);
   changeProposalRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);

@@ -58,11 +58,11 @@ GET /api/market/extras private space -
 GET /api/me private no-space -
 GET /api/me/nav-prefs private space -
 GET /api/me/tab-layout private space -
-GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/plugins private space -
 GET /api/plugins/:id private space -
 GET /api/plugins/:id/install private space -
+GET /api/plugins/:id/model-catalog/:provider private space -
 GET /api/plugins/:id/sign-in private space -
 GET /api/plugins/github/connection private space -
 GET /api/plugins/github/limits private space -
@@ -74,6 +74,7 @@ GET /api/programs private no-space -
 GET /api/push private no-space -
 GET /api/quality/prs/:owner/:repo/:number private space -
 GET /api/review private space -
+GET /api/review/decisions private space -
 GET /api/runs/:id private space -
 GET /api/runs/:id/egress private space -
 GET /api/runs/:id/events private space -
@@ -93,6 +94,7 @@ GET /api/space-files/roots private space -
 GET /api/space-files/tree private space -
 GET /api/space/egress private space -
 GET /api/space/settings private space -
+GET /api/space/trusted-hosts private space -
 GET /api/spaces private no-space -
 GET /api/static/:folder/* private no-space -
 GET /api/team/edges private space -
@@ -188,6 +190,7 @@ POST /api/push/unsubscribe private no-space -
 POST /api/quality/prs/:owner/:repo/:number/score private space -
 POST /api/quality/prs/:owner/:repo/:number/static private space -
 POST /api/review/:id/decision private space -
+POST /api/review/decisions private space -
 POST /api/runs/:id/approvals/:approvalId private space -
 POST /api/runs/:id/cancel private space -
 POST /api/runs/:id/memory/undo private space -
