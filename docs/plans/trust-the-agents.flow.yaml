@@ -12,7 +12,8 @@ summary: >-
   the agent's computer; delegate merge and branch policy to repository host rulesets while moving
   the secret-filename push check into the host broker's receive-pack (#569); retire Cursor; add a
   non-blocking multiple-choice Decision tool logged to agent scorecards; and add generic Machines
-  assigned per agent with host-side SSH keys routed through POLVO_EGRESS_TRUSTED_HOSTS (#761, PR #765).
+  managed in the app (reusing #765's per-run egress target rules and then removing the
+  POLVO_EGRESS_TRUSTED_HOSTS .env mechanism completely).
 phases: [plan, implement, verify, document]
 
 steps:
@@ -181,21 +182,22 @@ steps:
     phase: implement
     agent: ayan
     size: L
-    title: "T7 Machines host SSH executor over POLVO_EGRESS_TRUSTED_HOSTS, MCP host tools and API routes"
+    title: "T7 Machines host SSH executor, per-agent egress targets, MCP host tools and API routes"
     depends_on: [t2]
     files:
       - apps/api/src/machines/
       - apps/api/src/modules/machines/machines.routes.ts
       - apps/api/src/modules/agents/agents.routes.ts
       - deploy/agent/libexec/egress-connect.mjs
+      - packages/engine/src/extension/index.ts
       - apps/api/src/compose.ts
       - packages/engine/src/runs/instructions.ts
     done_when:
-      - Host SSH executor decrypts ssh_key inside withSecret into 0700 temp dir, connects via ProxyCommand through 127.0.0.1:4422 egress proxy (enforcing exact POLVO_EGRESS_TRUSTED_HOSTS host:port, IP literal for private/tailnet hosts, and logging to run_egress), and cleans up in finally
-      - GET /api/machines computes trustedHostMatch and egressNote against POLVO_EGRESS_TRUSTED_HOSTS; POST /api/machines/:id/test, machine_exec and machine_copy refuse unlisted entries with actionable guidance (including IP-literal guidance when a DNS name resolves privately)
-      - list_machines, machine_exec (via Holds) and machine_copy (symlink-confined, <=50 MB) are offered only on originTrusted work runs with assigned machines
-      - CRUD, host Ed25519 keygen and test/host-key-fetch routes enforce requireSpaceOwner and audit writes
-      - runContext appends machinesBlock for assigned machines; unit and contract tests prove no secret leakage and loopback/unlisted/private-DNS refusal
+      - EngineExtension.egressTargets supplies assigned Machines' exact { host, port } targets to EgressPolicy.trusted only for originTrusted work runs (never untrusted, summary, compact, sandbox steps or unassigned agents), with zero .env edit or restart
+      - POST/PATCH /api/machines validate host:port via @polvo/engine parseTrustedHost (refusing loopback, link-local, wildcards and numeric-label tricks); POST /api/machines/:id/test grants a short-lived single-target egress token revoked in finally
+      - Host SSH executor decrypts ssh_key inside withSecret into 0700 temp dir, connects via ProxyCommand through 127.0.0.1:4422 egress proxy (keeping #765 IP-literal private-address and rebinding rules and logging to run_egress), and cleans up in finally
+      - list_machines, machine_exec (via Holds) and machine_copy (symlink-confined, <=50 MB) are offered only on originTrusted work runs with assigned machines; CRUD and host Ed25519 keygen enforce requireSpaceOwner and audit writes
+      - runContext appends machinesBlock for assigned machines; unit and contract tests prove no secret leakage, per-agent isolation, and loopback/unassigned/private-DNS refusal
     status: todo
 
   - id: t8
@@ -228,8 +230,8 @@ steps:
       - packages/shared/src/workspaces.ts
     done_when:
       - decideRunCapabilities replaces decideRunAutonomy and decideComputer; failed container isolation self-test refuses runs
-      - runs.origin_trusted is persisted and inherited across engine restarts (#537); unlisted channel senders and external-trigger routines get no broker, no POLVO_EGRESS_TRUSTED_HOSTS, no machines and no proxied keys
-      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirmation step, POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked, workspaces.network and protectProduction are deleted (retired env vars log deprecation warning without crashing boot)
+      - runs.origin_trusted is persisted and inherited across engine restarts (#537); unlisted channel senders and external-trigger routines get no broker, no assigned machines or private egress targets, and no proxied keys
+      - Entire approvals subsystem, permission tool, permission rules, outward-tool confirmation step, POLVO_COMPUTER, POLVO_AUTONOMY, POLVO_PROTECTED_BRANCHES, agents.autonomy, openPrsUnasked, workspaces.network and protectProduction are deleted
       - Engine and API contract tests pass
     status: todo
 
@@ -267,8 +269,7 @@ steps:
       - apps/web/src/routes/settings/index.tsx
       - apps/web/src/routes/agents/editor/
     done_when:
-      - Owner can add/edit/delete machines (with quick-pick from GET /api/space/trusted-hosts), generate host Ed25519 key (showing public key only), and test connection and pin host key
-      - Unlisted machines show a "Not in trusted hosts" pill and inline copyable POLVO_EGRESS_TRUSTED_HOSTS instruction (noting IP literals for LAN/Tailscale hosts)
+      - Owner can add/edit/delete machines in the app (with IP-literal hint for LAN/Tailscale hosts and inline validation errors for loopback/link-local/wildcards), generate a host Ed25519 key (showing public key only), and test connection and pin host key with no .env edit or restart
       - Agent editor assigns/unassigns machines per agent
       - Unit tests and agent-browser screenshots pass in light and dark at 1280x800 and 360x800 with zero console/page errors
     status: todo
@@ -288,7 +289,7 @@ steps:
       - apps/web/src/mock/domains/
     done_when:
       - ApprovalCard, Work without asking, openPrsUnasked, workspaces.network, protectProduction, merge-limit sliders and plugin Approvals controls are deleted
-      - Settings > Security reflects unified isolation and POLVO_EGRESS_TRUSTED_HOSTS cleanly
+      - Settings > Security reflects unified isolation cleanly
       - Web tests and agent-browser screenshots pass in light and dark at desktop and mobile widths
     status: todo
 
@@ -328,6 +329,49 @@ steps:
       - Migration tests pass on both Postgres and SQLite starting from a populated v0.5.5 schema
     status: todo
 
+  # --- Wave 3.5: remove #761/.env trusted-hosts mechanism strictly AFTER Machines executor (t7) and UI (t10) ---
+
+  - id: t11b
+    phase: implement
+    agent: ayan
+    size: M
+    title: "T11b Remove POLVO_EGRESS_TRUSTED_HOSTS .env mechanism completely (superseded by Machines)"
+    depends_on: [t7, t10, t11, t12]
+    files:
+      - apps/api/src/config/network.ts
+      - apps/api/src/config.ts
+      - apps/api/src/config/engine.ts
+      - apps/api/src/modules/work/work.routes.ts
+      - apps/api/test/config.test.ts
+      - apps/api/test/config-engine.test.ts
+      - apps/api/test/fixtures/route-table.txt
+      - apps/api/test/trusted-hosts.test.ts
+      - apps/api/README.md
+      - packages/engine/src/core/context.ts
+      - packages/engine/src/runs/request.ts
+      - packages/engine/src/runs/instructions.ts
+      - packages/engine/src/redact/sources.ts
+      - packages/engine/README.md
+      - packages/engine/test/runs/egress-token.test.ts
+      - packages/engine/test/runs/trusted-hosts-notes.test.ts
+      - packages/engine/test/egress/ssh-proxy-command.test.ts
+      - packages/shared/src/settings.ts
+      - apps/web/src/api/settings.ts
+      - apps/web/src/mock/domains/settings.ts
+      - apps/web/src/routes/settings/SecuritySettings.tsx
+      - apps/web/test/work.test.tsx
+      - deploy/workspace/env.example
+      - docs/security.md
+      - changes/762-remove-trusted-hosts-env.md
+    done_when:
+      - Deleted: egressTrustedFrom and TRUSTED_HOST_WHY in apps/api/src/config/network.ts; ApiConfig.egressTrusted in apps/api/src/config.ts; egressTrusted plumbing in apps/api/src/config/engine.ts and packages/engine/src/core/context.ts; config.egressTrusted lookup in packages/engine/src/runs/request.ts; trustedHosts/trustedHostsLine/hostPortOf/SSH_PROXY_COMMAND in packages/engine/src/runs/instructions.ts; POLVO_EGRESS_TRUSTED_HOSTS in packages/engine/src/redact/sources.ts
+      - Deleted: GET /api/space/trusted-hosts in apps/api/src/modules/work/work.routes.ts and apps/api/test/fixtures/route-table.txt; trustedHostsSchema/TrustedHostsDto in packages/shared/src/settings.ts; getTrustedHosts/useTrustedHosts in apps/web/src/api/settings.ts and mock; TrustedHostsView/trustedTarget in apps/web/src/routes/settings/SecuritySettings.tsx
+      - Deleted tests: apps/api/test/trusted-hosts.test.ts, packages/engine/test/runs/trusted-hosts-notes.test.ts, packages/engine/test/egress/ssh-proxy-command.test.ts; cleaned apps/api/test/{config,config-engine}.test.ts, apps/web/test/work.test.tsx, and updated packages/engine/test/runs/egress-token.test.ts for per-agent machine targets
+      - Reused #765 pieces remain intact and passing: packages/engine/src/egress/{address,policy,proxy,index}.ts and packages/engine/test/{egress/proxy,egress/trusted,sandbox/sandbox}.test.ts
+      - loadConfig in apps/api/src/config.ts logs a non-fatal startup warning for any unrecognized POLVO_* env var and ignores it (fails closed, does not block boot); upgrade note in docs/security.md and changelog fragment in changes/762-remove-trusted-hosts-env.md instruct installs to migrate those hosts to Settings > Machines
+      - Zero dead code: git grep POLVO_EGRESS_TRUSTED_HOSTS returns nothing outside changes/ and upgrade notes in docs/
+    status: todo
+
   # --- Wave 4: end-to-end verification and documentation ---
 
   - id: t14
@@ -335,11 +379,11 @@ steps:
     agent: vero
     size: M
     title: "T14 End-to-end verification and security audit on Sandcrab install"
-    depends_on: [t3b, t9, t10, t11, t12, t13]
+    depends_on: [t3b, t9, t10, t11, t11b, t12, t13]
     done_when:
       - Full check suite passes (build, lint, typecheck, Postgres + SQLite tests, isolation suite)
-      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset, broker receive-pack refusal of added secret files under --no-verify (#569), untrusted/unlisted-origin isolation, blocking & non-blocking decisions + restart survival + scorecard agreement rate, machine_exec & machine_copy over POLVO_EGRESS_TRUSTED_HOSTS Tailscale IP literal with private key unreachable from sandbox and logged in run_egress
-      - Upgrade test from v0.5.5 DB with retired env vars succeeds cleanly
+      - Live Sandcrab checks prove: prompt-free work + gh pr merge governed by GitHub ruleset, broker receive-pack refusal of added secret files under --no-verify (#569), untrusted/unlisted-origin isolation, blocking & non-blocking decisions + restart survival + scorecard agreement rate, adding/assigning a Tailscale IP-literal machine in Settings > Machines reaches it on the next run with no .env edit or restart while unassigned agents are refused, private key stays off sandbox, and connections log in run_egress
+      - Upgrade test from v0.5.5 DB with removed POLVO_* env vars warns without crashing and opens zero private hosts from .env
     status: todo
 
   - id: t15
@@ -355,7 +399,7 @@ steps:
       - deploy/workspace/README.md
       - changes/762-trust-the-agents.md
     done_when:
-      - docs/security.md documents the new bounded-not-gated threat model, operator ruleset upgrade checklist and Codex/Antigravity own-login boundary
-      - Retired env vars removed from env.example and README; changelog fragment passes node scripts/changelog.mjs check
+      - docs/security.md documents the new bounded-not-gated threat model, operator ruleset upgrade checklist, Machines egress model and Codex/Antigravity own-login boundary
+      - Retired env vars removed from env.example and README; changelog fragments pass node scripts/changelog.mjs check
       - v0.5.9, v0.5.10 and v0.5.11 issues listed in the design are re-triaged (closing #230, #455, #537, #569 and updating remaining scope)
     status: todo

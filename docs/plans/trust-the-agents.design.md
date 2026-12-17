@@ -1,18 +1,17 @@
 # Polvo v0.5.6 "Trust the agents" — Design
 
 - **Epic:** `polvera-org/polvo-bot#762`
-- **Base branch:** `v0.5.5` (audited at `fee9f54ea`; builds on `#761` / PR `#765` `POLVO_EGRESS_TRUSTED_HOSTS` in `v0.5.5`)
-- **Status:** Blueprint for ticket decomposition and parallel implementation (no product code; all five owner decisions locked on 2026-12-17)
+- **Base branch:** `v0.5.5` (audited at `fee9f54ea`; builds on and replaces `#761` / PR `#765`'s `.env` surface with in-app Machines)
+- **Status:** Blueprint for ticket decomposition and parallel implementation (no product code; all owner decisions locked on 2026-12-17)
 - **Context scope:** `polvera-org/polvo-bot` only; multi-user (`v0.6.0`) is deferred and noted only at revisit seams
 
 ## Goal and Non-Goals
 
-**Goal:** Turn Polvo from a permission-gated system into an empowering, bounded one. Every normal run works without asking and has the agent's computer. Interactive approval gates and legacy opt-in switches are deleted, repository merge/branch rules move to the repository host's rulesets, owner judgment moves to a structured multiple-choice **Decision tool** (non-blocking wherever reversible, logged for scorecard agreement rate), and remote work moves to generic **Machines** assigned per agent with host-side SSH credentials.
+**Goal:** Turn Polvo from a permission-gated system into an empowering, bounded one. Every normal run works without asking and has the agent's computer. Interactive approval gates and legacy opt-in switches are deleted, repository merge/branch rules move to the repository host's rulesets, owner judgment moves to a structured multiple-choice **Decision tool** (non-blocking wherever reversible, logged for scorecard agreement rate), and remote work moves to generic **Machines** managed in the app (replacing `POLVO_EGRESS_TRUSTED_HOSTS` from `#761` / PR `#765`) with host-side SSH credentials and per-agent egress scoping.
 
 **Non-goals:**
-- Redesigning `#761` (`POLVO_EGRESS_TRUSTED_HOSTS`, PR `#765`). Machines build directly on it.
 - Designing multi-user permissions (`v0.6.0`). Today every space is the owner's; revisit seams are flagged explicitly in Section 5.
-- Weakening silent walls (Sandcrab sandbox, host-side secrets, space uid/firewall wall, spend/process caps, egress log, untrusted PR review isolation).
+- Weakening silent walls (Sandcrab sandbox, host-side secrets, space uid/firewall wall, spend/process caps, egress log, untrusted PR review isolation, or `#765`'s per-run egress address rules).
 
 ---
 
@@ -23,15 +22,15 @@
 **Today:** Every run traverses three stacked gates: `decideRunAutonomy` (`packages/engine/src/runs/autonomy.ts`), `createRunEnvGuard` (concurrent autonomous-vs-credential refusal matrix in the same file), and `decideComputer` (`packages/engine/src/runs/computer.ts`). Runs fork into standard (no shell writes without approval cards, uncommitted changes, hidden `git`/`gh`) vs autonomous vs computer, gated by `POLVO_AUTONOMY`, `POLVO_COMPUTER`, `agents.autonomy`, and plugin `Approvals`.
 
 #### Shape A (Chosen): Two profiles (`work` vs `untrusted` + auxiliary `summary`/`compact`) with one flat `decideRunCapabilities` check separating wall readiness from origin-scoped credentials
-- Every `work` run works without asking and has the agent's computer (shell, real `git` and `gh`, persistent tool homes, test DB, open 443 + `POLVO_EGRESS_TRUSTED_HOSTS` when `originTrusted`, commit adoption at run end). There is no "standard" or "asking" run mode.
+- Every `work` run works without asking and has the agent's computer (shell, real `git` and `gh`, persistent tool homes, test DB, open 443 + assigned Machines' exact `host:port` targets when `originTrusted`, commit adoption at run end). There is no "standard" or "asking" run mode.
 - The only non-`work` runs are silent isolation/utility profiles that never prompt:
   1. `profile: "untrusted"` (GitHub PR review / unvetted external diffs: pinned checkout, file tools only, no shell, no network, no memory, no app tools, no broker, no machines, throwaway HOME).
   2. `purpose: "summary" | "compact"` (auxiliary host-driven compaction/hand-over: read-only, no computer, no broker, no machines).
 - Host wall readiness is verified once at boot (merging `ISOLATION_CHECK_IDS` + `COMPUTER_CHECK_IDS` into one isolation self-test in `packages/engine/src/isolation/self-test.ts`). On a container/production host (`POLVO_ISOLATION=sandcrab` or `users`), a failed wall self-test **refuses** runs (fail-closed) rather than downgrading to an asking mode that no longer exists. In local development (`POLVO_ISOLATION=none`, explicitly opted in outside containers), runs still execute without asking with container-only walls omitted and `Settings > Security` displaying `isolation: none`.
-- **Origin trust (`decideOriginTrust`)** stays as a silent, zero-prompt boundary for **space-level credentials, `POLVO_EGRESS_TRUSTED_HOSTS`, and machines only** (git broker, assigned machines, proxied API keys, trusted egress hosts), never for prompting:
+- **Origin trust (`decideOriginTrust`)** stays as a silent, zero-prompt boundary for **space-level credentials and assigned Machines only** (git broker, assigned machines + their per-run egress targets, proxied API keys), never for prompting:
   - `owner` (in-app chat) → full grants.
-  - `automation` → full grants only for owner-authored schedule routines (`isOwnerRoutineRun`); external/plugin-triggered routines (e.g. webhook/GitHub payloads reading untrusted text, `#120`) run prompt-free in their sandbox with **no git broker, no machines, no proxied keys, and no `POLVO_EGRESS_TRUSTED_HOSTS`**.
-  - `channel` (Slack, Telegram, etc.) → full grants only when the verified platform sender id is on the plugin's owner-only `trustedSenders` allowlist (`senderOnAllowlist`); unlisted channel senders run prompt-free in their sandbox with **no git broker, no machines, no proxied keys, and no `POLVO_EGRESS_TRUSTED_HOSTS`**.
+  - `automation` → full grants only for owner-authored schedule routines (`isOwnerRoutineRun`); external/plugin-triggered routines (e.g. webhook/GitHub payloads reading untrusted text, `#120`) run prompt-free in their sandbox with **no git broker, no machines (and no private egress targets), and no proxied keys**.
+  - `channel` (Slack, Telegram, etc.) → full grants only when the verified platform sender id is on the plugin's owner-only `trustedSenders` allowlist (`senderOnAllowlist`); unlisted channel senders run prompt-free in their sandbox with **no git broker, no machines (and no private egress targets), and no proxied keys**.
   - `delegation` (child, helper, report wake-up) → inherits `originTrusted` from its parent run, persisted on `runs.origin_trusted` so engine restarts no longer strip a child's grants (directly resolves `#537`).
 - `createRunEnvGuard` loses its autonomous-vs-credential downgrade/refusal matrix and simplifies to `SpaceUserSweeper` (`enter`/`release`/`hold`/`sweepIdle` until `#596` drops `users` isolation).
 
@@ -71,26 +70,41 @@
 
 ---
 
-### 1.3 Machines (Generic Remote Workload Hosts)
+### 1.3 Machines (Generic Remote Workload Hosts — Replaces `#761` `.env` List)
 
-**Today:** Runs are trapped inside the Sandcrab sandbox's CPU/RAM/OS. `scripts/checks-remote.mjs` only works from an owner's laptop with local SSH keys. `#761` (PR `#765`, `v0.5.5`) adds `POLVO_EGRESS_TRUSTED_HOSTS` (`host:port` or `[IPv6]:port` entries, no wildcards, exposed read-only at `GET /api/space/trusted-hosts`) on the egress proxy (`127.0.0.1:4422`): a private-network address (RFC 1918, Tailscale CGNAT `100.64.0.0/10`, unique-local IPv6 `fc00::/7`) is reached **only** when the `CONNECT` target is that listed **IP literal** itself (a listed DNS name reaches public unicast answers only), loopback and link-local stay refused even when listed, and **only trusted working runs** receive the list on their egress grant.
+**Today:** Runs are trapped inside the Sandcrab sandbox's CPU/RAM/OS. `scripts/checks-remote.mjs` only works from an owner's laptop with local SSH keys. `#761` (PR `#765`, `v0.5.5`) shipped an interim `.env` list (`POLVO_EGRESS_TRUSTED_HOSTS`) opening listed `host:port` targets to every working run across all agents and spaces, backed by reusable per-run egress proxy enforcement (`EgressPolicy.trusted`, `parseTrustedHost`, `isListableAddress`, `canonicalIp`, `trustedEntry`, `coversAddress`).
 
-#### Shape A (Chosen): Host-executed SSH via MCP `HostTool`s (`list_machines`, `machine_exec`, `machine_copy`) routed through the run's egress proxy (`127.0.0.1:4422`) with host-side `ssh_key` credentials
+**Owner decision (2026-12-17):** In v0.5.6, **Machines replaces `POLVO_EGRESS_TRUSTED_HOSTS` completely**. Adding a machine in the app (space owner only, audited) and assigning it to agents is what makes that machine's exact `host:port` reachable through the egress proxy — with zero `.env` edit and zero server restart — and only for trusted working runs of its assigned agents. Once Machines and its UI ship, the `.env` mechanism is **removed** (not retired behind a flag).
+
+#### Shape A (Chosen): In-app Machines driving per-run `EgressPolicy.trusted` + host-executed SSH via MCP `HostTool`s (`list_machines`, `machine_exec`, `machine_copy`) with host-side `ssh_key` credentials
 - **Data ownership:** Space-scoped `machines` table + `agent_machines` join table in `@polvo/db` (mirroring `agent_credentials` in `packages/db/src/repos/agents.ts`). Private SSH keys live encrypted in the existing `credentials` table (`type: "ssh_key"`, already in Postgres & SQLite `CHECK` constraints and `packages/engine/src/secrets/values.ts`, with line-by-line redaction in `secretStrings`).
-- **Consistency with `POLVO_EGRESS_TRUSTED_HOSTS` (PR `#765`):**
-  - Every machine's `host:port` (or `[IPv6]:port`) **must match an exact entry** in `POLVO_EGRESS_TRUSTED_HOSTS` to connect. For private/LAN/Tailscale hosts, `machine.host` **must be that IP literal** (e.g. `100.101.102.103`), not a MagicDNS or LAN hostname (the egress proxy refuses DNS names resolving to private addresses).
-  - Because only `originTrusted` working runs receive `POLVO_EGRESS_TRUSTED_HOSTS` on their egress grant, routing host `ssh` through the run's own egress token enforces both the trusted-host list and origin trust in one place.
-  - **Machines screen (`Settings > Machines`) when a machine is not listed:** Saving the machine record is still allowed so the owner can add machines before editing `polvo.env`, and the "Add machine" form offers a quick-pick from `GET /api/space/trusted-hosts`. Any machine whose `host:port` is not in `POLVO_EGRESS_TRUSTED_HOSTS` shows an amber/lime `"Not in trusted hosts"` status badge and an inline notice with the exact value to add: *"Blocked by egress policy. Add `<host>:<port>` (use the IP literal for LAN or Tailscale hosts) to `POLVO_EGRESS_TRUSTED_HOSTS` in `polvo.env` and restart Polvo."* `Test connection`, `machine_exec`, and `machine_copy` refuse with that same message until it is listed (and warn explicitly if a listed DNS name resolves to a private address, prompting the owner to switch to its IP literal).
+- **Dynamic per-agent egress opening (reuses `#765` proxy engine, zero `.env` / zero restart):**
+  - `apps/api/src/machines/` registers an `EngineExtension.egressTargets(scope)` provider (same pattern as `envProviders` / `guidesOf`). When `buildRequest` creates a run's egress grant on `127.0.0.1:4422`, it populates `EgressPolicy.trusted` **exclusively** with the `{ host, port }` entries of the machines assigned to `scope.agentId` — and **only** when `profile === "work"`, `purpose === "chat"`, and `originTrusted === true` (never for `untrusted` runs, short asks, summaries/compactions, sandbox steps, harness sign-ins, unlisted channel senders, or external-trigger automations).
+  - **All `#765` safety rules stay intact:** exact `host` and `port` match (no wildcards), loopback and link-local refused both on machine save (`parseTrustedHost`) and in the proxy, a private-network address (RFC 1918, Tailscale CGNAT `100.64.0.0/10`, unique-local IPv6 `fc00::/7`) reached **only** when the CONNECT target is that exact **IP literal** (`coversAddress`; a DNS name reaches its public unicast answers only), and DNS resolved once to prevent rebinding.
+  - **Tighter scope than `#765`:** Unassigned agents cannot reach another agent's machines at the TCP proxy level, and adding/assigning a machine takes effect on the agent's very next run without restarting Polvo.
+  - `POST /api/machines/:id/test` issues a short-lived, single-target egress grant (`trusted: [{ host, port }]`, `network: "off"`) for the probe and revokes it in `finally`, so testing a machine passes through the exact same proxy rules.
 - **Host-side execution (mirrors `gh-host.ts` and `workspaces/src/remote.ts`):**
   - `apps/api/src/machines/` runs `/usr/bin/ssh` (already installed via `openssh-client` in `deploy/workspace/Dockerfile`) on the host via `currentLauncher().exec({ as: HOST })` inside `credentials.withSecret(space, machine.credentialId, ...)`.
   - Private key and pinned `known_hosts` are written `0600` inside a `0700` host `mkdtemp` folder removed in `finally`. The private key **never enters** the Sandcrab sandbox, the run's env, HOME, logs, or tool outputs.
   - **Single egress enforcement point:** Host `ssh` connects via `-o ProxyCommand="node /opt/polvo/agent/libexec/egress-connect.mjs <tokenFile> %h %p"` pointing at `127.0.0.1:4422` using the run's egress token (passed via a `0600` file in the host temp dir, never argv). Consequently:
-    1. Every machine connection automatically enforces `POLVO_EGRESS_TRUSTED_HOSTS` (exact `host:port`, IP literal for private/tailnet addresses, DNS rebinding protection, and hard loopback/link-local refusal).
+    1. Every machine connection enforces `#765`'s exact `host:port`, IP-literal private-address rule, DNS rebinding protection, and loopback/link-local refusal.
     2. Every machine connection automatically appears in `run_egress` (the run's Network tab and `Settings > Security`).
     3. Cancelling or ending the run revokes its egress token and tears down every open SSH tunnel immediately.
   - `machine_exec` runs inside `Holds` (`pending` + `mcp__polvo__wait`), so long builds, checks, GPU jobs, or macOS builds never time out MCP clients.
   - `machine_copy` streams single files (including `.tar.gz` or `git bundle` archives) up to 50 MB between a symlink-confined path inside the run's folders (`open-run-file.ts` pattern) and the remote machine over the same egress-proxied host SSH wrapper.
 - **Generic & agent-legible:** `runContext` injects a compact `machinesBlock` (mirroring `proxiedKeysBlock` in `packages/engine/src/runs/instructions.ts:304`, so mid-chat assignments appear on the next turn without busting the cached system prompt) listing each assigned machine's slug, name, description, tags, and default workdir. Works identically for a Linux checks box, a Mac Studio, a GPU node, or a media host, across every harness.
+
+#### Reused from `#765` vs Removed in v0.5.6
+
+| Surface from PR `#765` | Disposition | Exact Files & Symbols |
+|---|---|---|
+| Per-run egress proxy trusted-target check & address rules | **Reuse** (fed from assigned Machines) | `packages/engine/src/egress/address.ts` (`isListableAddress`, `canonicalIp`), `packages/engine/src/egress/policy.ts` (`TrustedHost`, `TrustedHostParse`, `EgressPolicy.trusted`, `parseTrustedHost`, `trustedEntry`, `coversAddress`), `packages/engine/src/egress/proxy.ts` (`trustedEntry` + `coversAddress` + `dial`), `packages/engine/src/egress/index.ts`, `packages/engine/test/egress/{proxy,trusted}.test.ts`, `packages/engine/test/sandbox/sandbox.test.ts` |
+| `.env` parser, config plumbing & redactor entry | **Delete** | `apps/api/src/config/network.ts` (`egressTrustedFrom`, `TRUSTED_HOST_WHY`), `apps/api/src/config.ts` (`ApiConfig.egressTrusted`), `apps/api/src/config/engine.ts` (`egressTrusted`), `packages/engine/src/core/context.ts` (`EngineConfig.egressTrusted`), `packages/engine/src/runs/request.ts` (`config.egressTrusted`), `packages/engine/src/redact/sources.ts` |
+| Read-only API route, shared DTO & Settings › Security list | **Delete** | `apps/api/src/modules/work/work.routes.ts` (`GET /api/space/trusted-hosts`), `apps/api/test/fixtures/route-table.txt`, `packages/shared/src/settings.ts` (`trustedHostsSchema`, `TrustedHostsDto`), `apps/web/src/api/settings.ts` (`TrustedHost`, `getTrustedHosts`, `useTrustedHosts`), `apps/web/src/mock/domains/settings.ts`, `apps/web/src/routes/settings/SecuritySettings.tsx` (`TrustedHostsView`, `trustedTarget`) |
+| Run-notes `.env` text & shell `SSH_PROXY_COMMAND` | **Delete** (replaced by `machinesBlock` + host `egress-connect.mjs`) | `packages/engine/src/runs/instructions.ts` (`trustedHosts`, `trustedHostsLine`, `hostPortOf`, `SSH_PROXY_COMMAND`) |
+| Obsolete `.env` / route / notes tests & docs | **Delete / update** | Delete `apps/api/test/trusted-hosts.test.ts`, `packages/engine/test/runs/trusted-hosts-notes.test.ts`, `packages/engine/test/egress/ssh-proxy-command.test.ts`; clean `apps/api/test/{config,config-engine}.test.ts`, `apps/web/test/work.test.tsx`, `packages/engine/test/runs/egress-token.test.ts`; update `apps/api/README.md`, `packages/engine/README.md`, `deploy/workspace/env.example`, `docs/security.md` |
+
+**Startup behavior when the removed env var is still set in `polvo.env`:** **Warn and ignore (do not refuse boot).** Why: (1) ignoring it fails closed — zero private hosts are opened by the removed variable; (2) refusing boot on `polvo upgrade` would lock the operator out of the web app when they need the UI running to add those hosts in `Settings > Machines`; (3) it matches the other retired v0.5.6 env vars (`POLVO_COMPUTER`, `POLVO_AUTONOMY`, `POLVO_PROTECTED_BRANCHES`, `POLVO_PERMISSION_TOOL`). In `apps/api/src/config.ts`, a generic retired-env warning check (or single upgrade-notice check matching the removed variable name) logs the migration hint and ignores the value. To satisfy a clean dead-code audit, `t11b` verifies zero remaining code references to the variable outside `changes/`, upgrade notes, and the one startup warning entry (if kept by name) — or, even cleaner, `loadConfig` warns on any unknown `POLVO_*` environment variable not in the known config set, pointing to the v0.5.6 upgrade notes so **zero** literal references to the removed variable remain anywhere in source code or tests! **Chosen:** emit a startup warning for any unrecognized `POLVO_*` key in `apps/api/src/config.ts` (excluding `POLVO_*_BIN` and standard known keys), so an operator who leaves a removed variable in `polvo.env` gets a clear startup warning while `git grep` for the removed variable name returns **nothing** anywhere outside `changes/` and upgrade notes.
 
 #### Shape B (Rejected): Sandbox-side `ssh` with keys in the sandbox or a filtered host `ssh-agent` signing socket mounted into Sandcrab
 - **Why rejected:**
@@ -140,9 +154,9 @@ export type RunCapabilitiesDecision =
       promptFree: boolean;
       /** True when container box (shims, git/gh broker path, persistent tool homes, test DB, commit adopt) is active. */
       box: boolean;
-      /** Open public 443 (`false` only for `untrusted`). `POLVO_EGRESS_TRUSTED_HOSTS` attached only when `originTrusted` is true. */
+      /** Open public 443 (`false` only for `untrusted`). Assigned Machines' exact `host:port` targets are attached to `EgressPolicy.trusted` only when `originTrusted` is true. */
       network: boolean;
-      /** Silent origin trust: grants git broker, `POLVO_EGRESS_TRUSTED_HOSTS`, assigned machines, and proxied API keys. */
+      /** Silent origin trust: grants git broker, assigned Machines (and their per-run egress targets), and proxied API keys. */
       originTrusted: boolean;
       /** True when running on Codex/Antigravity space sign-in instead of model proxy. */
       ownLogin: boolean;
@@ -287,7 +301,7 @@ export const decisionAnswerInput = z.strictObject({
   - `slug` TEXT NOT NULL UNIQUE (`^[a-z0-9][a-z0-9-]{0,62}$`)
   - `name` TEXT NOT NULL (1..80 chars)
   - `description` TEXT NOT NULL DEFAULT `''` (up to 1000 chars — hardware, OS, installed tools, purpose)
-  - `host` TEXT NOT NULL (exact IP literal for LAN/Tailscale private hosts, or public DNS name; must match a `POLVO_EGRESS_TRUSTED_HOSTS` entry with `port` to connect; loopback & link-local always refused)
+  - `host` TEXT NOT NULL (validated via `@polvo/engine` `parseTrustedHost(`${host}:${port}`)` — exact IP literal for LAN/Tailscale private hosts, or public DNS name; wildcards, numeric-label tricks, loopback & link-local refused at save AND at runtime)
   - `port` INTEGER NOT NULL DEFAULT 22 `CHECK (port >= 1 AND port <= 65535)`
   - `username` TEXT NOT NULL (`^[a-z_][a-z0-9._-]{0,63}$`, no leading `-`)
   - `credential_id` UUID NULL FK `credentials(id)` ON DELETE SET NULL (must reference a credential of `type = 'ssh_key'`)
@@ -305,18 +319,21 @@ export const decisionAnswerInput = z.strictObject({
 - Reuse `credentials` table with `type: "ssh_key"` (already in `packages/db` `CHECK` constraint and `packages/engine/src/secrets/values.ts:secretOf` + `secretStrings` redaction).
 - Expose `"ssh_key"` in `packages/shared/src/credentials.ts` (`CREDENTIAL_TYPES`) and `apps/api/src/modules/settings/settings.routes.ts`.
 - Add `POST /api/machines/keygen` (`requireSpaceOwner`): generates an Ed25519 keypair on the host (`ssh-keygen -t ed25519 -N "" -C "polvo:<slug>"`), stores the private key directly via `credentials.create(space, { type: "ssh_key", ... })`, deletes temp files in `finally`, and returns `{ credentialId, publicKey }` (the private key is never returned).
-- Add `POST /api/machines/:id/test` (`requireSpaceOwner`): first checks exact `host:port` membership in `POLVO_EGRESS_TRUSTED_HOSTS` (returning an actionable error if unlisted), then probes connectivity through the egress proxy (which refuses private DNS resolutions and returns a clear hint to use the IP literal), fetches the remote host key via `ssh-keyscan` if `known_hosts` is unset (returning the SHA-256 fingerprint + `knownHostsLine` for the owner to confirm and save via `PATCH /api/machines/:id`), or runs `true` over SSH if `known_hosts` is already saved.
+- Add `POST /api/machines/:id/test` (`requireSpaceOwner`): grants a short-lived single-target egress token (`trusted: [{ host, port }]`, `network: "off"`) on the egress proxy (revoked in `finally`), probes connectivity through `127.0.0.1:4422` (which enforces `#765` rules and returns a clear hint to use the IP literal if a DNS name resolves privately), fetches the remote host key via `ssh-keyscan` if `known_hosts` is unset (returning the SHA-256 fingerprint + `knownHostsLine` for the owner to confirm and save via `PATCH /api/machines/:id`), or runs `true` over SSH if `known_hosts` is already saved.
 
 **API routes (`apps/api/src/modules/machines/machines.routes.ts`, all mutations `requireSpaceOwner`, audited):**
-- `GET /api/machines` (includes computed `trustedHostMatch: boolean` against `POLVO_EGRESS_TRUSTED_HOSTS`, `egressNote: string | null`, and `assignedAgentIds: string[]`, never secrets)
-- `POST /api/machines`, `PATCH /api/machines/:id`, `DELETE /api/machines/:id`
+- `GET /api/machines` (includes `assignedAgentIds: string[]`, `ready: boolean`, and `notReadyReason: string | null`, never secrets)
+- `POST /api/machines`, `PATCH /api/machines/:id` (both validate `host:port` through `parseTrustedHost`, rejecting loopback, link-local, wildcards, and numeric labels immediately), `DELETE /api/machines/:id`
 - `POST /api/machines/keygen`
 - `POST /api/machines/:id/test`
 - Agent assignment: `machineIds: z.array(z.uuid()).max(50)` on `agentInputSchema` / `agentPatchSchema` / `agentSchema` (`packages/shared/src/agents.ts`), owner-only write with audit `agent.machines` (mirroring `canReadDiagnostics` in `apps/api/src/modules/agents/agents.routes.ts:78-84`).
 
+**Engine extension seam (`packages/engine/src/extension/index.ts`):**
+- Add optional `egressTargets?(scope: Pick<RunScope, "space" | "agentId" | "originTrusted" | "untrusted">): Promise<TrustedHost[]>` on `EngineExtension`. `buildRequest` collects targets only when `profile === "work" && purpose === "chat" && originTrusted` and passes them as `trusted` to `egressPolicy(...)`.
+
 **MCP HostTools (`apps/api/src/machines/tools.ts`, registered via `engine.extend(...)`):**
 - Offered only when `scope.originTrusted === true && !scope.untrusted` AND the agent has `>= 1` assigned machine.
-- `list_machines`: returns assigned machines (`slug`, `name`, `description`, `host`, `port`, `username`, `defaultWorkdir`, `tags`, `ready`, `notReadyReason` — e.g. missing `POLVO_EGRESS_TRUSTED_HOSTS` entry, missing SSH key, or unpinned `known_hosts`).
+- `list_machines`: returns assigned machines (`slug`, `name`, `description`, `host`, `port`, `username`, `defaultWorkdir`, `tags`, `ready`, `notReadyReason` — e.g. missing SSH key or unpinned `known_hosts`).
 - `machine_exec`:
   ```ts
   z.strictObject({
@@ -385,7 +402,7 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 | 15 | Broker `gh` command perimeter | **Keep** secret/host-exec/`ADMIN` wall; **Delete** merge/release/workflow/project/gist refusals | `packages/engine/src/computer/{gh-policy,gh-host,broker}.ts`, `deploy/agent/bin/gh` | Agents can merge, release, rerun CI; token, host files, extensions, `SECRETS` & `ADMIN` ruleset-edit endpoints stay closed. |
 | 16 | Stacked child merge review gate (`mergeReasons`, `mergeMaxLines`, `mergeMaxFiles`) | **Delete**; **Keep** `maxChildren` | `packages/engine/src/orchestration/{merge,merge-tools,limits}.ts`, `packages/shared/src/settings.ts`, `packages/db/src/repos/settings.ts`, `apps/web/src/routes/settings/` | Local branch merge is reversible; leads merge directly or call `raise_decision`. |
 | 17 | Run prompts (standard-run fork, "never merge", approval instructions) | **Move to prompt** (rewrite) | `packages/engine/src/runs/instructions.ts`, `packages/engine/instructions/system.md`, `AGENTS.md`, `packages/bundles/content/skills/work-loop/{SKILL.md,references/standing-orders.md}`, `packages/bundles/content/agents/*` | Single prompt voice: "this is yours; these few are never; raise a decision when...". |
-| 18 | Egress proxy, `run_egress` log & per-folder `workspaces.network` | **Keep** proxy + `POLVO_EGRESS_TRUSTED_HOSTS`; **Delete** `workspaces.network` | `packages/engine/src/egress/{policy,proxy,address}.ts`, `apps/api/src/config/network.ts`; delete `workspaces.network` in `packages/shared/src/workspaces.ts`, `packages/db/src/repos/workspaces.ts`, `apps/api/src/modules/settings/settings.routes.ts`, `apps/web/src/routes/settings/WorkspacesSettings.tsx` | One network rule: public 443 + `POLVO_EGRESS_TRUSTED_HOSTS` on trusted runs; `untrusted` always off. |
+| 18 | Egress proxy, `run_egress` log, `POLVO_EGRESS_TRUSTED_HOSTS` & `workspaces.network` | **Keep** proxy & `#765` per-run address/target rules; **Delete** `POLVO_EGRESS_TRUSTED_HOSTS` `.env` surface & `workspaces.network` | Keep `packages/engine/src/egress/{policy,proxy,address}.ts`; delete `POLVO_EGRESS_TRUSTED_HOSTS` across `apps/api/src/config{,/network,/engine}.ts`, `apps/api/src/modules/work/work.routes.ts`, `packages/engine/src/{core/context,redact/sources,runs/instructions,runs/request}.ts`, `packages/shared/src/settings.ts`, `apps/web/src/{api/settings,mock/domains/settings,routes/settings/SecuritySettings}.ts(x)`; delete `workspaces.network` in `packages/shared/src/workspaces.ts`, `packages/db/src/repos/workspaces.ts`, `apps/api/src/modules/settings/settings.routes.ts`, `apps/web/src/routes/settings/WorkspacesSettings.tsx` | One network rule: public 443 + assigned Machines' exact `host:port` on `originTrusted` work runs; `untrusted` always off. |
 | 19 | Host isolation (Sandcrab, `polvo.nft`, boot self-test) | **Keep** (unified self-test) | `apps/api/src/config/isolation.ts`, `apps/api/src/sandcrab.ts`, `packages/engine/src/isolation/self-test.ts`, `deploy/workspace/polvo.nft` | Merge `ISOLATION_CHECK_IDS` + `COMPUTER_CHECK_IDS`; no `computerOn` split. |
 | 20 | Credential grants (model proxy, credential proxy, git/gh broker) | **Keep** (extended by Machines SSH) | `packages/engine/src/egress/{model-proxy,credential-grants}.ts`, `packages/engine/src/computer/broker.ts`, `packages/engine/src/runs/credential-proxy.ts` | Secrets stay host-side; Codex/Antigravity own-login documented in threat model. |
 | 21 | Spend & process ceilings (`prlimit`, budget caps, `POLVO_MIN_FREE_GB`, `POLVO_MAX_RUNS`) | **Keep** | `packages/engine/src/budget/{caps,service}.ts`, `packages/engine/src/runs/limits.ts`, `apps/api/src/config/engine.ts` | Delete per-call approval prompt branch; keep hard run/week/month/daily caps. |
@@ -399,7 +416,7 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 
 **What a tricked (prompt-injected) `work` run CAN reach:**
 - Every file inside its own checkout, extra folders, agent memory, space `_shared/` memory, and agent home folder.
-- Public internet over HTTPS 443 and (for `originTrusted` runs only) exact `host:port` entries listed in `POLVO_EGRESS_TRUSTED_HOSTS` (`polvo.env`), plus whatever actions the assigned Machines' remote SSH user can run on those machines.
+- Public internet over HTTPS 443 and (for `originTrusted` runs only) the exact `host:port` of Machines explicitly assigned to that agent, plus whatever actions those Machines' remote SSH user can run.
 - Any repository action that the bot's GitHub token and the repository's GitHub rulesets allow (opening PRs, pushing branches/tags, merging PRs on unprotected branches or once required checks/approvals pass).
 - Proxied API keys granted to that agent (within their per-run request/spend/route caps) and, if the space uses Codex or Antigravity, that space's Codex/Antigravity sign-in files.
 - Outward plugin tools granted to that agent (e.g., `slack_post`), bounded by the agent's explicit grants and prompt guardrails.
@@ -407,7 +424,7 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 **What BOUNDS it (all silent, never prompt):**
 1. **Sandbox & space wall:** Sandcrab sandbox + per-space Linux uid + `polvo.nft` allowlist. The run cannot read Polvo's env, database, `CREDENTIALS_MASTER_KEY`, API port (`4420`), host loopback/link-local services, or any other space's files or processes.
 2. **Host-side secrets:** GitHub tokens, proxied API keys, model API keys (Claude/pi/crabagent), and Machine SSH private keys never enter the sandbox. A tricked run can *use* a granted capability during the run, but cannot *exfiltrate* the underlying secret for later use outside Polvo. Host receive-pack inspection refuses commits that add secret-looking files (`.env`, `*.pem`, `*.key`, `id_*`, `.netrc`) even with `--no-verify`.
-3. **Origin & untrusted isolation:** Unvetted GitHub PR reviews run in `profile: "untrusted"` (no shell, no network, no memory, no tools, no credentials, no machines, no `POLVO_EGRESS_TRUSTED_HOSTS`). Unlisted channel senders and external-trigger automations receive **no** git broker, **no** `POLVO_EGRESS_TRUSTED_HOSTS`, **no** machines, and **no** proxied keys.
+3. **Origin, per-agent machine scoping & untrusted isolation:** Unvetted GitHub PR reviews run in `profile: "untrusted"` (no shell, no network, no memory, no tools, no credentials, no machines, no private egress targets). Unlisted channel senders and external-trigger automations receive **no** git broker, **no** machines or private egress targets, and **no** proxied keys. Even trusted working runs only get egress access to the exact `host:port` of Machines assigned to that agent (IP literals only for private/tailnet addresses; loopback and link-local never).
 4. **Repository host rulesets & token scopes:** Protected branches, required human approvals, required CI checks, merge queue policy, and workflow-file writes are enforced by GitHub itself — outside Polvo's blast radius (with `gh-policy.ts` still refusing `ADMIN` ruleset/repo-delete endpoints and repo `SECRETS` as defense-in-depth).
 5. **Resource caps & full auditability:** Hard per-run/weekly/monthly spend caps, `prlimit` process/memory limits, `POLVO_MAX_RUNS`, `POLVO_MIN_FREE_GB`, per-machine concurrency/timeout caps, and append-only audit + `run_egress` logs for every outbound connection, credential lend, and machine execution.
 
@@ -417,7 +434,7 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 
 ### Existing Installs & Operator Upgrade Checklist
 1. **Before upgrading to v0.5.6 (operator action — prominent in release notes):** Verify GitHub repository rulesets on every default and release branch (`main`, `v*.*.*`): require pull requests, status checks, and human approval where bots must not self-merge, and verify the bot's GitHub token lacks `Administration: write` (and `workflows: write` unless intended). Once upgraded, Polvo no longer blocks `gh pr merge` or pushes to `main`.
-2. **Environment variables (`polvo.env`):** `POLVO_COMPUTER`, `POLVO_AUTONOMY`, `POLVO_PROTECTED_BRANCHES`, and `POLVO_PERMISSION_TOOL` are retired. Existing installs that still have them set **do not fail boot** — startup logs a single deprecation warning per present key and ignores it.
+2. **Environment variables (`polvo.env`):** `POLVO_COMPUTER`, `POLVO_AUTONOMY`, `POLVO_PROTECTED_BRANCHES`, `POLVO_PERMISSION_TOOL`, and `POLVO_EGRESS_TRUSTED_HOSTS` are removed. Existing installs that still have any removed `POLVO_*` variable set **do not fail boot** — `loadConfig` warns on unrecognized `POLVO_*` variables and ignores them (failing closed: zero hosts opened). Installs that set `POLVO_EGRESS_TRUSTED_HOSTS` in `v0.5.5` add those hosts in **Settings › Machines**, assign them to the agents that need them, and delete the line from `polvo.env` (no restart required after adding a machine).
 3. **Database migrations (Postgres `packages/db/drizzle/tenant/` + SQLite `packages/db/migrations/sqlite/space/`):**
    - `0054` / `0030` (additive): create `decisions` table + indexes.
    - `0055` / `0031` (additive): create `machines` and `agent_machines` tables; add `runs.origin_trusted` (`DEFAULT false`).
@@ -432,8 +449,8 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 - **Re-scope:** `#639` (`v0.5.9` Security hardening → audit Sandcrab walls, host SSH/gh isolation, secret proxies, spend caps), `#571` (host `gh` live test → add merge under rulesets), `#368`/`#397`/`#59` (test on single unified run path), `#546` (apply bidi/zero-width check to `decisions` too), `#120` (confirm `originTrusted = false` on external-trigger automations), `#497`/`#490`/`#596`/`#600` (`v0.5.10`), `#139`/`#175`/`#617`/`#242`/`#262`/`#263` (`v0.5.11` copy & governance alignment).
 
 ### Multi-User (`v0.6.0`) Revisit Seams (Do Not Build Now)
-1. **`decideOriginTrust` (`owner` case):** Today every signed-in app user owns the space. In `v0.6.0`, non-owner members must not automatically inherit space-owner git broker, `POLVO_EGRESS_TRUSTED_HOSTS`, machines, or proxied keys.
-2. **Instance-wide `POLVO_EGRESS_TRUSTED_HOSTS` vs per-space Machines:** Today all spaces belong to the owner, so instance-wide `polvo.env` trusted hosts are safe. In `v0.6.0` with multi-tenant spaces, trusted hosts must become space-scoped so Space A cannot reach Space B's machines.
+1. **`decideOriginTrust` (`owner` case):** Today every signed-in app user owns the space. In `v0.6.0`, non-owner members must not automatically inherit space-owner git broker, assigned machines (or their egress targets), or proxied keys.
+2. **Host-network reachability across multi-tenant spaces:** Because Machines are already space-scoped and per-agent, Space A's agents never receive Space B's machines; however, in a multi-tenant host where Space A and Space B belong to *different* owners, `v0.6.0` must ensure one space's owner cannot add an arbitrary LAN/tailnet IP belonging to another tenant or host infrastructure (e.g. an optional host-level CIDR ceiling if multi-tenant hosting is ever offered).
 3. **Decision answering & machine management:** Already gated by `requireSpaceOwner`; `v0.6.0` must decide whether members may answer decisions raised inside their own chats.
 4. **Space-shared `agentDir` & Codex/Antigravity `stateDir`:** Acceptable while one owner owns the space; revisit if untrusted members share one space.
 
@@ -442,19 +459,20 @@ Every entry in `.polvo/memory/_shared/context/polvera/trust-the-agents-inventory
 ## 6. Verification Surface (For Vero)
 
 1. **Unified run path (unit + live Sandcrab):** Every `work` run launches prompt-free with computer, adopts commits, pushes, and merges a PR on a test repo; a protected branch ruleset on the test repo rejects direct push/merge with GitHub's own error; host broker receive-pack refuses a push adding `.env` or `id_ed25519` even with `--no-verify`. Broken boot isolation self-test refuses runs rather than downgrading.
-2. **Origin trust boundary:** Untrusted PR review has zero shell/network/broker/machines/keys/`POLVO_EGRESS_TRUSTED_HOSTS`. Unlisted channel sender and external-trigger automation run prompt-free with zero broker/machines/keys/`POLVO_EGRESS_TRUSTED_HOSTS`. Child run survives an engine restart and retains `origin_trusted` (`#537`).
+2. **Origin trust boundary:** Untrusted PR review has zero shell/network/broker/machines/keys/private-egress targets. Unlisted channel sender and external-trigger automation run prompt-free with zero broker/machines/keys/private-egress targets. Child run survives an engine restart and retains `origin_trusted` (`#537`).
 3. **Decisions round-trip:** Non-blocking (`mode: "proceed"`) returns immediately with `proceedWith`, logs agreement with zero wake-up when confirmed without note, and wakes the chat once (idempotent) when overridden or noted. Blocking (`mode: "wait"`) holds via `Holds`/`wait`, survives run end / server restart, and wakes the chat if answered after run end. Scorecard displays accurate `agreementRate` per agent.
-4. **Machines security & live check:** Assigned agent runs `machine_exec` and `machine_copy` against a Tailscale IP literal listed in `POLVO_EGRESS_TRUSTED_HOSTS`; connection appears in `run_egress`; unassigned agent is refused; unlisted private IP, private DNS name, loopback, and link-local are refused by the egress proxy; SSH private key is absent from sandbox filesystem, env, logs, and outputs; cancelling the run kills the host SSH process and closes its tunnel.
-5. **Upgrade & visual checks:** Migrations `0054`–`0056` (PG) and `0030`–`0032` (SQLite) run cleanly on an existing DB; deprecated env vars warn without crashing; `pnpm web:screenshot` verifies Review queue decision cards, Settings › Machines (including `"Not in trusted hosts"` notice), Settings › Security, Settings › Folders (no `network`/`openPrsUnasked`), Agent Editor, and Agent Scorecard in light/dark at desktop and mobile widths.
+4. **Machines security & live check (no `.env` edit, no restart):** Owner adds a Tailscale IP-literal machine in `Settings > Machines`, generates a host key, tests & pins host key, and assigns it to an agent; on the agent's next run (without restarting Polvo), `machine_exec` and `machine_copy` succeed and appear in `run_egress`; an unassigned agent cannot reach that machine through the tool or egress proxy; private DNS names, loopback, and link-local are rejected at save and in the proxy; SSH private key is absent from sandbox filesystem, env, logs, and outputs; cancelling the run kills the host SSH process and closes its tunnel.
+5. **Removal & upgrade checks:** Migrations `0054`–`0056` (PG) and `0030`–`0032` (SQLite) run cleanly on an existing DB; unrecognized/removed `POLVO_*` env vars log a startup warning and are ignored; `git grep POLVO_EGRESS_TRUSTED_HOSTS` returns nothing outside `changes/` and upgrade notes; `pnpm web:screenshot` verifies Review queue decision cards, Settings › Machines, Settings › Security (no Trusted hosts list), Settings › Folders (no `network`/`openPrsUnasked`), Agent Editor, and Agent Scorecard in light/dark at desktop and mobile widths.
 
 ---
 
 ## 7. Decisions (owner, 2026-12-17)
 
-All five design questions were decided by the owner on 2026-12-17 (Option A on all five); no open questions remain.
+All design questions were decided by the owner on 2026-12-17; no open questions remain.
 
 1. **Cursor harness (`@polvo/plugin-cursor`):** Retire and remove in v0.5.6. Existing Cursor agents remain readable with `blocked` readiness prompting the owner to switch harnesses; closes `#455` as moot.
 2. **Repository-admin perimeter in `gh-policy.ts`:** Keep `ADMIN` (repo deletion, branch protection/ruleset edits, collaborators/hooks) and `SECRETS` refused in `gh-policy.ts` as defense-in-depth against a misconfigured classic PAT deleting the rulesets Polvo relies on.
 3. **Accidental secret-filename push guard:** Keep the `.env`/`*.pem`/`*.key`/`id_*`/`.netrc` check and move it into the host broker's `git-receive-pack` inspection (closing `#569` even under `--no-verify`), then delete `deploy/agent/hooks/pre-push` completely.
 4. **Change proposals (`change_proposals`):** Keep unchanged in v0.5.6 as non-blocking owner governance over prompts, skills, automations, and hires; revisit under `#139`.
-5. **Per-folder `workspaces.network` switch:** Delete `workspaces.network` across schema, API, engine, and web so network policy lives in one place (public 443 + `POLVO_EGRESS_TRUSTED_HOSTS` on trusted runs; `untrusted` always off).
+5. **Per-folder `workspaces.network` switch:** Delete `workspaces.network` across schema, API, engine, and web so network policy lives in one place (public 443 + assigned Machines on trusted runs; `untrusted` always off).
+6. **Machines replaces `POLVO_EGRESS_TRUSTED_HOSTS` (`#761` / PR `#765`):** Adding and assigning a machine in the app (space owner only, audited) dynamically opens its exact `host:port` in `EgressPolicy.trusted` for trusted working runs of its assigned agents (no `.env` edit, no restart, keeping all `#765` address/literal/origin safety rules). Once Machines and its UI land, the entire `POLVO_EGRESS_TRUSTED_HOSTS` `.env` surface is removed cleanly with zero dead code left behind.
