@@ -37,3 +37,6 @@ export function useViewport(): Viewport {
 }
 
 export const useIsPhone = (): boolean => useViewport() === "phone";
+
+/** Splitting panes is for desktop only: a tablet shows the phone's pairs (blueprint 2.13). */
+export const useIsDesktop = (): boolean => useViewport() === "desktop";

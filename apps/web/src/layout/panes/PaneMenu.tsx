@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { useIsPhone } from "../../lib/viewport";
+import { useIsDesktop, useIsPhone } from "../../lib/viewport";
 import type { PaneInfo } from "./paneContext";
 import type { PaneDir } from "./tree";
 import { useStage, type StageTab } from "./useStage";
@@ -102,7 +102,7 @@ function MenuItems({
   split: (tab: StageTab, leafId: string, dir: PaneDir) => void;
 }) {
   const stage = useStage();
-  const phone = useIsPhone();
+  const desktop = useIsDesktop();
   const { toast } = useToast();
   const { tab, leafId, selection } = target;
   const pane = leafId !== null;
@@ -146,7 +146,7 @@ function MenuItems({
       <MenuItem disabled={only} onSelect={() => stage.closeOthers(tab.id)}>
         Close other tabs
       </MenuItem>
-      {phone ? null : (
+      {desktop ? (
         <>
           <MenuSeparator />
           <MenuItem
@@ -166,7 +166,7 @@ function MenuItems({
             Split below
           </MenuItem>
         </>
-      )}
+      ) : null}
       {tab.group ? (
         <>
           <MenuSeparator />

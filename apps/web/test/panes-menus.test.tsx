@@ -93,6 +93,31 @@ describe("the tab menu", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it.each([
+    ["tablet", false],
+    ["desktop", true],
+  ] as const)("at %s width the tab and pane menus offer Split: %s", async (viewport, splits) => {
+    groupAndPlain();
+    renderApp(`/chat/${ZINE}`, { ...polvera, viewport });
+    const has = () =>
+      screen.queryAllByRole("menuitem", { name: /^Split (right|below)$/ }).length === 2;
+    fireEvent.contextMenu(await (await stripOf()).findByRole("tab", { name: /^Tabs refactor/ }));
+    await screen.findByRole("menu");
+    expect(has()).toBe(splits);
+    // the rest stays, tablet or not
+    for (const name of ["Close group", "Close other tabs", "Rename group", "Ungroup into tabs"])
+      expect(item(name)).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector('[data-leaf="p_zine00"] .pane__body')).not.toBeNull(),
+    );
+    fireEvent.contextMenu(paneBody("p_zine00"));
+    await screen.findByRole("menu");
+    expect(has()).toBe(splits);
+    expect(item("Close pane")).toBeInTheDocument();
+  });
+
   it("Close other tabs is disabled with one tab", async () => {
     saveLayout(SPACE.polvera, layoutOf(tabOf(1, leaf("zine", ZINE))));
     renderApp(`/chat/${ZINE}`, polvera);
