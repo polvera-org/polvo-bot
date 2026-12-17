@@ -9,12 +9,13 @@ CREATE TABLE review_decisions (
   action TEXT CONSTRAINT review_decisions_action_check CHECK (action IN ('approve', 'deny', 'reject', 'send_back', 'request_changes', 'done', 'answer', 'dismiss')),
   waited_ms INTEGER NOT NULL CONSTRAINT review_decisions_waited_ms_check CHECK (waited_ms >= 0),
   entry_snapshot TEXT,
+  note TEXT,
   source TEXT NOT NULL CONSTRAINT review_decisions_source_check CHECK (source IN ('review', 'import')),
   decided_by TEXT NOT NULL,
   created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
   CONSTRAINT review_decisions_shape_check CHECK (
     (source = 'review' AND entry_id IS NOT NULL AND action IS NOT NULL AND entry_snapshot IS NOT NULL)
-    OR (source = 'import' AND entry_id IS NULL AND action IS NULL AND entry_snapshot IS NULL)
+    OR (source = 'import' AND entry_id IS NULL AND action IS NULL AND entry_snapshot IS NULL AND note IS NULL)
   )
 );
 CREATE INDEX review_decisions_decided_idx ON review_decisions (decided_at);

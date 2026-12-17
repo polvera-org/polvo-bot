@@ -11,7 +11,7 @@ import { int, newId, now, table } from "./rows.js";
  *
  * A decision taken on the page (`source: "review"`) carries the client's id, so a retried write
  * lands once. One read from a browser's old local log (`source: "import"`) has no entry id,
- * action or snapshot; a unique index on (when, kind, wait) among imports keeps the same log,
+ * action, snapshot or note; a unique index on (when, kind, wait) among imports keeps the same log,
  * imported from several devices or tabs, to one row per decision.
  */
 
@@ -27,6 +27,8 @@ export interface ReviewDecision {
   waitedMs: number;
   /** The queue entry as the owner saw it; null for an import. */
   entrySnapshot: unknown;
+  /** The owner's free text at decision time (a send back's note, a GitHub answer's note). */
+  note: string | null;
   source: ReviewDecisionSource;
   /** The user who decided (or imported). */
   decidedBy: string;
@@ -34,8 +36,8 @@ export interface ReviewDecision {
   createdAt: Date;
 }
 
-/** What a read of the window returns: every column but the snapshot. */
-export type ReviewDecisionSummary = Omit<ReviewDecision, "entrySnapshot">;
+/** What a read of the window returns: every column but the snapshot and the note. */
+export type ReviewDecisionSummary = Omit<ReviewDecision, "entrySnapshot" | "note">;
 
 export type ReviewDecisionInput =
   | {
@@ -47,6 +49,7 @@ export type ReviewDecisionInput =
       action: ReviewDecisionAction;
       waitedMs: number;
       entrySnapshot: unknown;
+      note?: string | null;
       decidedBy: string;
     }
   | {
@@ -65,6 +68,7 @@ const T = table<ReviewDecision>("review_decisions", {
   action: "action",
   waitedMs: ["waited_ms", int],
   entrySnapshot: ["entry_snapshot", nullable(json())],
+  note: "note",
   source: "source",
   decidedBy: "decided_by",
   createdAt: ["created_at", ts],
@@ -94,7 +98,7 @@ export async function recordReviewDecisions(
   for (const input of inputs) {
     const row: Partial<ReviewDecision> =
       input.source === "review"
-        ? { ...input, createdAt: now() }
+        ? { ...input, note: input.note ?? null, createdAt: now() }
         : {
             ...input,
             id: newId(),

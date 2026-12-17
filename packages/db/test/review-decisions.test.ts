@@ -12,7 +12,7 @@ import {
   recordReviewDecisions,
 } from "../src/index.js";
 import type { ReviewDecisionInput, SpaceRef } from "../src/index.js";
-import { json } from "../src/codec.js";
+import { json, ts } from "../src/codec.js";
 import { sql } from "../src/sql.js";
 import type { TenantContext, TestSpaces } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
@@ -71,6 +71,7 @@ describe.skipIf(!reachable)("review decisions", () => {
     action: string | null;
     waited_ms: number | string;
     entry_snapshot: unknown;
+    note: string | null;
     source: string;
     decided_by: string;
   }
@@ -94,6 +95,7 @@ describe.skipIf(!reachable)("review decisions", () => {
       source: "review",
       decided_by: owner,
       entry_snapshot: snapshot,
+      note: null,
     });
     expect(Number(row.waited_ms)).toBe(65_000);
     const listed = await listReviewDecisions(space, { since: new Date("2026-12-01T00:00:00Z") });
@@ -164,5 +166,25 @@ describe.skipIf(!reachable)("review decisions", () => {
     const bad = { ...taken(), action: "nope" } as unknown as ReviewDecisionInput;
     await expect(recordReviewDecisions(space, [taken(), bad])).rejects.toThrow();
     expect((await rows()).length).toBe(before);
+  });
+
+  it("keeps the owner's note with the decision, and the read stays light without it", async () => {
+    const note = "Split the migration in two.\nThen run the suite again.";
+    const input = taken({ action: "send_back", entryKind: "merge", note });
+    await recordReviewDecisions(space, [input]);
+    const id = (input as { id: string }).id;
+    expect((await rows()).find((r) => r.id === id)!.note).toBe(note);
+    const listed = await listReviewDecisions(space, { since: new Date("2026-12-01T00:00:00Z") });
+    expect(listed.find((d) => d.id === id)).not.toHaveProperty("note");
+  });
+
+  it("the table refuses a note on an imported decision", async () => {
+    await expect(
+      withSpaceDb(S, (db) =>
+        db.run(sql`INSERT INTO review_decisions (id, decided_at, entry_kind, waited_ms, source, decided_by, note)
+          VALUES (${crypto.randomUUID()}, ${ts.enc(new Date("2026-08-01T00:00:00Z"), db.kind)},
+            'merge', 1, 'import', ${owner}, 'not mine')`),
+      ),
+    ).rejects.toThrow(/review_decisions_shape_check|CHECK constraint/);
   });
 });
