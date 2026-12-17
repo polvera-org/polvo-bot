@@ -64,10 +64,20 @@ describe.skipIf(!reachable)("review decisions", () => {
     decidedBy: owner,
   });
 
+  interface Row {
+    id: string;
+    entry_kind: string;
+    entry_id: string | null;
+    action: string | null;
+    waited_ms: number | string;
+    entry_snapshot: unknown;
+    source: string;
+    decided_by: string;
+  }
   /** Every row, snapshot included, oldest first. */
   const rows = () =>
     withSpaceDb(S, async (db) =>
-      (await db.all(sql`SELECT * FROM review_decisions ORDER BY decided_at, id`)).map((r) => ({
+      (await db.all<Row>(sql`SELECT * FROM review_decisions ORDER BY decided_at, id`)).map((r) => ({
         ...r,
         entry_snapshot: r.entry_snapshot == null ? null : json().dec(r.entry_snapshot, db.kind),
       })),
@@ -117,7 +127,7 @@ describe.skipIf(!reachable)("review decisions", () => {
     const r = await recordReviewDecisions(space, [
       imported(at, 1),
       imported(at, 2),
-      { ...imported(at, 1), entryKind: "github" } as ReviewDecisionInput,
+      { ...imported(at, 1), entryKind: "github" },
     ]);
     expect(r).toEqual({ created: 3, kept: 0 });
   });
