@@ -179,7 +179,7 @@ missing acknowledgement is not an error.
 | Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most) |
 | Office | `GET /api/office` (who is working now in this space, plus instance run capacity) |
 | Children | `POST /api/children/:id/merge`, `POST /api/children/:id/stop` |
-| Review | `GET /api/review` (the owner's unified review queue), `POST /api/review/:id/decision` |
+| Review | `GET /api/review` (the owner's unified review queue), `POST /api/review/:id/decision`, `GET` and `POST /api/review/decisions` (the Review page's decision log, kept for good; `decisions.routes.ts`) |
 | Proposals | `GET /api/proposals`, `GET/PATCH /api/proposals/:id`, `GET /api/proposals/:id/diff`, `POST /api/proposals/:id/decision`, `POST /api/proposals/:id/approve-stack`, `POST /api/proposals/:id/sync`, `POST /api/proposals/:id/withdraw` |
 | Approvals | `GET /api/approvals`, `GET /api/approvals/:id`, `POST /api/approvals/:id/decision`, alias `POST /api/runs/:id/approvals/:approvalId` |
 | Agents | `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id`, `GET /api/agents/:id/profile`, `GET /api/agents/:id/memory` (its memory folder, read-only), `GET /api/agents/:id/skills` (its skills' names and descriptions, for "/" in the composer), `POST /api/agents/:id/pause`, `POST /api/agents/:id/chat`, `GET/POST /api/agents/:id/threads`, `GET /api/agent-status`, `GET /api/agent-editor/options`, `POST /api/agent-editor/draft`, `POST /api/agent-editor/revise` |
