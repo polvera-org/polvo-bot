@@ -10,6 +10,7 @@ import { FilePane, NotAFolderFile } from "../../routes/folders/FileScreen";
 import { NotASpaceFile, SpaceFilePane } from "../../routes/folders/SpaceFileScreen";
 import { parseSpaceFileUrl, parseSpaceTabId, spaceTabId } from "../../routes/folders/spaceUrls";
 import { fileTabId, parseFileTabId, parseFileUrl } from "../../routes/folders/urls";
+import { EmptyPane } from "./EmptyPane";
 import { answer, describeDirty, isPassing, reportDirty, useGuard } from "./guard";
 import { PaneSlot, usePaneHosts, usePaneKeys } from "./hosts";
 import { PaneContext, PaneDirtyContext, type PaneInfo } from "./paneContext";
@@ -25,6 +26,8 @@ export const STAGE_ROUTE = {
   chat: "stage-chat",
   spaceFile: "stage-space-file",
   file: "stage-file",
+  /** `/tabs/<tabId>`: a tab whose active pane is empty. */
+  tabs: "stage-tabs",
 } as const;
 
 /** What the address puts on stage: a pane's content and how to draw it, or a notice. */
@@ -35,6 +38,8 @@ interface Staged {
 }
 
 function stagedOf(match: UIMatch | undefined, pathname: string, openChanges: boolean): Staged {
+  // An empty pane is only ever drawn from the layout; until its tab is read, nothing.
+  if (match?.id === STAGE_ROUTE.tabs) return { content: null, node: null };
   if (match?.id === STAGE_ROUTE.chat) {
     const threadId = match.params.threadId ?? "";
     return { content: threadId, node: <ChatPane threadId={threadId} openChanges={openChanges} /> };
@@ -266,7 +271,12 @@ function tabPanes(
   return panes.map((p) => ({
     leafId: p.leafId,
     pane: p,
-    node: p.content === null ? null : screenOf(p.content, openChanges && p.leafId === activeLeafId),
+    node:
+      p.content === null ? (
+        <EmptyPane leafId={p.leafId} />
+      ) : (
+        screenOf(p.content, openChanges && p.leafId === activeLeafId)
+      ),
   }));
 }
 

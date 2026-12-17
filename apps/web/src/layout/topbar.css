@@ -25,6 +25,23 @@
   flex: 1 1 0;
   min-width: var(--polvo-space-2);
 }
+/* the tab on stage: "3 of 8 panes" (a group), Split right, Split below */
+.stage-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.stage-tools__count {
+  padding: 0 var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+}
 /* the chat on screen puts its own controls here; empty on any other screen */
 .shell-bar__context {
   display: flex;

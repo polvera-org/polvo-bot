@@ -16,6 +16,7 @@ export const stageRoutes: RouteObject[] = [
       { id: STAGE_ROUTE.chat, path: "chat/:threadId" },
       { id: STAGE_ROUTE.spaceFile, path: "folders/space/*" },
       { id: STAGE_ROUTE.file, path: "folders/:workspaceId/*" },
+      { id: STAGE_ROUTE.tabs, path: "tabs/:tabId" },
     ],
   },
 ];

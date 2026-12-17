@@ -1,10 +1,21 @@
+import { useToast } from "@polvo/ui";
 import { useLocation, useNavigate } from "react-router";
 
-import { resolveArrival, tabAddressOf, tabsUrl, urlOfContent } from "./address";
-import { layoutRects, neighbour, type Dir } from "./geometry";
-import { resize, touch } from "./ops";
+import { resolveArrival, tabAddressOf, tabsUrl, urlOfContent, urlOfTab } from "./address";
+import { layoutRects, neighbour, roomOn, type Dir } from "./geometry";
+import {
+  openContent,
+  resize,
+  splitEmpty,
+  touch,
+  type OpenMode,
+  type OpOptions,
+  type OpResult,
+} from "./ops";
+import { stageSize } from "./stageSize";
 import { useLayoutStore } from "./store";
-import { findLeaf, tabOf, withTab, type TabLayout } from "./tree";
+import { findLeaf, tabOf, withTab, type PaneDir, type TabLayout } from "./tree";
+import { refusalWords } from "./words";
 
 /**
  * The pane host's way into the layout store (step 9's `store.ts`): what the stage reads and the
@@ -42,6 +53,18 @@ export interface PaneActions {
   focusPane: (leafId: string) => void;
   /** Focuses the pane beside the active one in `dir` (the nearest on that side). */
   focusNeighbour: (dir: Dir) => void;
+  /**
+   * Opens a content (multiplexing blueprint 2.3, `openContent`): `tab` in a tab of its own (pushed
+   * onto the history), `right` or `below` beside the active pane, `here` in the pane `hereLeafId`
+   * (else the active one); an empty active pane is filled. Already open: focused, or moved here.
+   * A refusal (8 panes, no room, 12 tabs) says why in a toast and changes nothing.
+   */
+  open: (content: string, mode: OpenMode, hereLeafId?: string) => void;
+  /**
+   * An empty pane right of (`row`) or below (`col`) `leafId`, else the active pane, which becomes
+   * the active one. Refused at 8 panes, or when a half would be under 240 x 150 px here.
+   */
+  split: (dir: PaneDir, leafId?: string) => void;
   /** A border of the tab on stage moved: one write, on release. */
   resize: (path: readonly number[], index: number, share: number) => void;
 }
@@ -54,6 +77,30 @@ export function usePaneActions(
   const { layout, change } = useLayoutStore();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { toast } = useToast();
+
+  /** Applies `op` to the stored layout; a refusal is said and changes nothing. */
+  const apply = (op: (l: TabLayout) => OpResult, dir: PaneDir = "row"): TabLayout | null => {
+    let out = null as OpResult | null;
+    change((l) => {
+      out = op(l);
+      return out.layout;
+    });
+    if (!out) return null;
+    if (out.refused) {
+      toast({ id: "panes-refused", title: refusalWords(out.refused, dir), variant: "info" });
+      return null;
+    }
+    return out.layout;
+  };
+  /** The readable-size guard on this stage, once it is measured. */
+  const room = (): OpOptions => {
+    const size = stageSize();
+    return size ? { roomFor: roomOn(size) } : {};
+  };
+  const go = (url: string, replace: boolean) => {
+    if (url !== pathname) void navigate(url, { replace });
+  };
 
   const focusPane = (leafId: string) => {
     const tab = stageTabId === null ? null : tabOf(layout, stageTabId);
@@ -66,6 +113,23 @@ export function usePaneActions(
 
   return {
     focusPane,
+    open: (content, mode, hereLeafId) => {
+      const leafId = hereLeafId ?? activeLeafId;
+      const target = stageTabId !== null && leafId !== null ? { tabId: stageTabId, leafId } : null;
+      const dir = mode === "below" ? "col" : "row";
+      const next = apply(
+        (l) => openContent(l, content, mode, Date.now(), { ...room(), target }),
+        dir,
+      );
+      if (next) go(urlOfContent(content), mode !== "tab" && target !== null);
+    },
+    split: (dir, leafId) => {
+      const from = leafId ?? activeLeafId;
+      if (stageTabId === null || from === null) return;
+      const next = apply((l) => splitEmpty(l, stageTabId, from, dir, room()), dir);
+      const tab = next && tabOf(next, stageTabId);
+      if (tab) go(urlOfTab(tab), true);
+    },
     focusNeighbour: (dir) => {
       const tab = stageTabId === null ? null : tabOf(layout, stageTabId);
       if (!tab || activeLeafId === null) return;

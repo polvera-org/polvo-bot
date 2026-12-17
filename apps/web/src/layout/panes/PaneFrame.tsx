@@ -1,3 +1,6 @@
+import { SquareSplitHorizontalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitHorizontal";
+import { SquareSplitVerticalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitVertical";
+import { Icon, IconButton } from "@polvo/ui";
 import type { ReactNode } from "react";
 
 import { TabMark, TabMedia } from "../TabStrip";
@@ -9,9 +12,11 @@ import "./panes.css";
 
 /**
  * A pane's header in a group (the mockup's `.pane__head`, 34 px): its face, its name, the detail
- * after it, and a mark while it works or needs you.
+ * after it, a mark while it works or needs you, then the pane's own buttons (shown on the active
+ * pane, under the pointer, or with the focus in the header).
  */
-function PaneHeader({ pane }: { pane: StagePane | null }) {
+function PaneHeader({ pane, leafId }: { pane: StagePane | null; leafId: string }) {
+  const { split } = useStage();
   const chat = pane?.chat ?? null;
   const marked = chat?.face === "working" || chat?.face === "needs-you";
   return (
@@ -25,6 +30,20 @@ function PaneHeader({ pane }: { pane: StagePane | null }) {
       {chat?.detail ? <span className="pane__detail">{chat.detail}</span> : null}
       {marked && chat ? <TabMark chat={chat} selected /> : null}
       <span className="pane__gap" />
+      <span className="pane__tools">
+        <IconButton
+          size="sm"
+          icon={<Icon icon={SquareSplitHorizontalIcon} size={14} />}
+          aria-label="Split right"
+          onClick={() => split("row", leafId)}
+        />
+        <IconButton
+          size="sm"
+          icon={<Icon icon={SquareSplitVerticalIcon} size={14} />}
+          aria-label="Split below"
+          onClick={() => split("col", leafId)}
+        />
+      </span>
     </header>
   );
 }
@@ -59,7 +78,7 @@ export function PaneFrame({
       onPointerDownCapture={take}
       onFocusCapture={take}
     >
-      {info.grouped ? <PaneHeader pane={pane} /> : null}
+      {info.grouped ? <PaneHeader pane={pane} leafId={info.leafId} /> : null}
       <div className="pane__body">{children}</div>
     </section>
   );

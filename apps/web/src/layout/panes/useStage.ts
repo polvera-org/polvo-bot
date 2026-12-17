@@ -17,7 +17,14 @@ import {
   useTabThreads,
   type OpenChat,
 } from "../useTabThreads";
-import { contentOfPath, placeOfPath, urlOfTab } from "./address";
+import {
+  contentOfPath,
+  placeOfPath,
+  resolveArrival,
+  tabAddressOf,
+  urlOfTab,
+  type Arrival,
+} from "./address";
 import {
   afterClose,
   closeAllTabs,
@@ -26,7 +33,6 @@ import {
   openContent,
   prune,
   reorderTabs,
-  touch,
 } from "./ops";
 import { layoutStore, useLayoutStore, type DropNotice } from "./store";
 import { startSync } from "./sync";
@@ -40,7 +46,7 @@ import {
   type PaneNode,
   type TabLayout,
 } from "./tree";
-import { autoName, emptyPaneWords } from "./words";
+import { autoName, emptyPaneWords, refusalWords } from "./words";
 
 /**
  * The stage's tabs and the ways to move between them and close them (docs/plans/multiplexing-
@@ -392,13 +398,18 @@ function useSyncLayout(spaceId: string | null, active: { current: string | null 
 export function useKeepStage(): void {
   const { spaceId, layout, remoteRev, change } = useLayoutStore();
   const location = useLocation();
+  const { pathname } = location;
+  const navigate = useNavigate();
+  const { toast } = useToast();
   const closing = closesTabOf(location.state);
-  const active = contentOfPath(location.pathname);
+  const active = contentOfPath(pathname);
   const activeRef = useRef(active);
   useLayoutEffect(() => {
     activeRef.current = active;
   });
   useSyncLayout(spaceId, activeRef);
+  // An empty pane's address, `/tabs/<id>`: the tab it names, as a string the effect can key on.
+  const tabAddress = tabAddressOf(pathname)?.tabId ?? null;
   const contents = contentsOf(layout);
   const { threads, gone } = useTabThreads(contents);
   const workspaces = useWorkspaces().data;
@@ -417,6 +428,11 @@ export function useKeepStage(): void {
   const goneSeen = useRef(new Set<string>());
   /** The arrival last counted, so a change from elsewhere only adds a missing tab back. */
   const arrived = useRef<string | null>(null);
+  /**
+   * The tab on stage before this navigation (not the one used most recently): a content arriving
+   * fills its active pane when that is empty, so an empty pane left in another tab is never filled.
+   */
+  const onStage = useRef<string | null>(null);
 
   // A close's move committed: its tab goes now, once per history entry.
   useLayoutEffect(() => {
@@ -429,28 +445,44 @@ export function useKeepStage(): void {
   // stage changes the layout one render before the URL moves, and an effect on the layout would
   // put the tab straight back.
   useLayoutEffect(() => {
-    if (!spaceId || !active || !canOpen) {
+    if (!spaceId || (!active && !tabAddress)) {
+      arrived.current = null;
+      onStage.current = null;
+      return;
+    }
+    if (!canOpen) {
       arrived.current = null;
       return;
     }
-    const key = `${spaceId}/${active}`;
-    if (goneSeen.current.has(key)) return;
-    if (arrived.current !== key) {
-      // A new arrival puts its tab on stage and refreshes its `at`.
-      change((l) => {
-        const at = Date.now();
-        const found = whereIs(l, active);
-        return found
-          ? touch(l, found.tab.id, found.leaf.id, at)
-          : openContent(l, active, "tab", at).layout;
-      });
-    } else {
+    const key = `${spaceId}/${active ?? pathname}`;
+    if (active && goneSeen.current.has(key)) return;
+    if (arrived.current === key) {
       // A change from elsewhere only adds the tab back when it is missing (a write here would be
-      // echoed by the other window, or pushed against the device that wrote it).
-      change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
+      // echoed by the other window, or pushed against the device that wrote it). An empty pane's
+      // address whose tab or pane went elsewhere follows it, without a write.
+      if (active) {
+        change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
+      } else {
+        const now = resolveArrival(layoutStore.read(spaceId).layout, pathname, onStage.current, 0);
+        if (now.kind === "replace") void navigate(now.to, { replace: true });
+      }
+      return;
     }
     arrived.current = key;
-  }, [spaceId, active, canOpen, remoteRev, change]);
+    // A new arrival (multiplexing blueprint 2.5): its tab on stage with its pane active, filling
+    // the empty active pane of the tab on stage before it, or a new tab.
+    let arrival = null as Arrival | null;
+    change((l) => {
+      arrival = resolveArrival(l, pathname, onStage.current, Date.now());
+      return arrival.kind === "stage" ? arrival.layout : l;
+    });
+    if (!arrival) return;
+    if (arrival.kind === "stage") onStage.current = arrival.place.tabId;
+    else if (arrival.kind === "replace") void navigate(arrival.to, { replace: true });
+    else if (arrival.kind === "refused") {
+      toast({ id: "panes-refused", title: refusalWords(arrival.refused), variant: "info" });
+    }
+  }, [spaceId, active, tabAddress, pathname, canOpen, remoteRev, change, navigate, toast]);
 
   const goneKey = [...gone].join(" ");
   const dropKey = contents

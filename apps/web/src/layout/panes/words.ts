@@ -12,7 +12,7 @@ import type { PaneDir } from "./tree";
 export function refusalWords(refused: Refusal, dir: PaneDir = "row"): string {
   switch (refused) {
     case "cap":
-      return `${MAX_PANES} panes is the limit for one group. Close one first, or zoom the one you need (Alt+F).`;
+      return `${MAX_PANES} panes is the limit for one group. Close one first, or zoom the one you need.`;
     case "no-room":
       return `No room to split this pane ${dir === "row" ? "sideways" : "downwards"} and keep both readable. Try the other direction or another pane.`;
     case "group-in-group":

@@ -74,3 +74,16 @@
 .pane__gap {
   flex: 1 1 0;
 }
+.pane__tools {
+  display: flex;
+  flex: none;
+  visibility: hidden;
+}
+.pane--active .pane__tools,
+.pane__head:hover .pane__tools,
+.pane__head:focus-within .pane__tools {
+  visibility: visible;
+}
+.pane__head .polvo-icon-button {
+  color: inherit;
+}
