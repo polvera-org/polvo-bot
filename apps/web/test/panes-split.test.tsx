@@ -173,7 +173,7 @@ describe("splitting", () => {
   /** The mock answers every message POST with `status` and `message` from here on. */
   const failSends = (server: Server, status: number, code: string, message: string) => {
     const real = server.fetch;
-    (server as { fetch: Server["fetch"] }).fetch = (url, init) =>
+    server.fetch = (url, init) =>
       init?.method === "POST" && /\/messages$/.test(url)
         ? Promise.resolve(
             new Response(JSON.stringify({ error: { code, message } }), {
@@ -182,7 +182,7 @@ describe("splitting", () => {
             }),
           )
         : real(url, init);
-    return () => ((server as { fetch: Server["fetch"] }).fetch = real);
+    return () => (server.fetch = real);
   };
 
   /** Split, pick Zine Editor, type and send a first message in the picker. */
