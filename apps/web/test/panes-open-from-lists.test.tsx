@@ -6,11 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import { leavesOf } from "../src/layout/panes/tree";
 import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
-import { T, type SpaceRow, type ThreadRow } from "../src/mock/types";
+import { T, type SpaceRow } from "../src/mock/types";
 import { spaceFileUrl, spaceTabId } from "../src/routes/folders/spaceUrls";
 import { fileTabId, fileUrl } from "../src/routes/folders/urls";
 import { user } from "./chat-helpers";
-import { renderApp } from "./helpers";
+import { mountApp, renderApp, startMockServer } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
 import { layoutOf, leaf, row, tabOf } from "./panes-host-helpers";
 import { saveLayout, storedLayout } from "./tabs-storage";
 
@@ -193,6 +194,41 @@ const roster = () => screen.findByRole("complementary", { name: "Chats" }, { tim
 const agentRow = async (name: RegExp) =>
   within(await roster()).findByRole("link", { name }, { timeout: 3000 });
 /** A right click on `el`; whether the page took it from the browser. */
+/**
+ * On the Zine Editor's chat, with the Researcher listed as an agent with no main chat yet (the mock
+ * makes every agent's main chat as it lists them, so the list answer leaves it out). `refuse`: the
+ * main chat can't be made (409). `made` counts the asks to make it.
+ */
+function withoutResearchMain(refuse = false) {
+  const server = startMockServer();
+  setActiveSpaceId(SPACE.polvera);
+  const real = server.fetch;
+  const asks = { made: 0 };
+  server.fetch = async (url, init) => {
+    const path = String(url).split("?")[0];
+    if (path === `/api/agents/${AGENT.polResearch}/chat` && init?.method === "POST") {
+      asks.made += 1;
+      if (refuse) {
+        const error = { code: "conflict", message: "Researcher is paused." };
+        return new Response(JSON.stringify({ error }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
+      }
+    }
+    const res = await real(url, init);
+    if (path !== "/api/threads" || (init?.method ?? "GET") !== "GET" || !res.ok) return res;
+    const body = (await res.json()) as { items: { agentId: string | null; isDefault?: boolean }[] };
+    const items = body.items.filter(
+      (t) => !(t.agentId === AGENT.polResearch && t.isDefault !== false),
+    );
+    return new Response(JSON.stringify({ ...body, items }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { server, asks, ...mountApp(`/chat/${ZINE}`) };
+}
 const rightClick = (el: HTMLElement, at = { clientX: 40, clientY: 60 }) =>
   !fireEvent.contextMenu(el, at);
 
@@ -236,17 +272,27 @@ describe("an agent from the sidebar", () => {
 
   it("an agent with no main chat yet gets one, opened as asked", async () => {
     const u = user();
-    const { server } = renderApp(`/chat/${ZINE}`, polvera);
-    server.db.table<ThreadRow>(T.threads).remove(RESEARCH);
+    const { asks } = withoutResearchMain();
     await screen.findByPlaceholderText("Message Zine Editor");
     rightClick(await agentRow(/^Researcher/));
     await u.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
     await waitFor(() => expect(layout().tabs).toHaveLength(2));
-    const made = contents(1)[0]!;
-    expect(made).not.toBe(RESEARCH);
-    expect(server.db.table<ThreadRow>(T.threads).get(made)).toMatchObject({
-      agentId: AGENT.polResearch,
-    });
+    // the server's answer to "get or make the main chat" is what opens
+    expect(asks.made).toBe(1);
+    expect(contents(1)).toEqual([RESEARCH]);
+  });
+
+  it("a main chat that can't be made is said in a toast, and nothing opens", async () => {
+    const u = user();
+    const { asks } = withoutResearchMain(true);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    const before = JSON.stringify(layout());
+    rightClick(await agentRow(/^Researcher/));
+    await u.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    expect(await screen.findByText("Researcher is paused.")).toBeInTheDocument();
+    expect(asks.made).toBe(1);
+    expect(JSON.stringify(layout())).toBe(before);
+    expect(screen.getAllByPlaceholderText(/^Message /)).toHaveLength(1);
   });
 
   it("the keyboard's menu opens it at the row", async () => {
