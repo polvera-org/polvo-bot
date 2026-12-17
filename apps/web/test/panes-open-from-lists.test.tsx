@@ -83,13 +83,46 @@ describe("a file from the Folders tree", () => {
     expect(within(book).queryByRole("button", { name: "More actions for src" })).toBeNull();
   });
 
-  it("no menu without a tab on stage: a plain click already opens a tab", async () => {
+  it("no menu without any tab: a plain click already opens a tab", async () => {
     renderApp("/folders", polvera);
     const u = user();
     const book = await tree("book");
     await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
     await within(book).findByRole("treeitem", { name: /package\.json/ });
     expect(within(book).queryByRole("button", { name: /^More actions for/ })).toBeNull();
+  });
+
+  it("on Folders with no file open, a split goes beside the tab seen last, which comes on stage", async () => {
+    const u = user();
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(tabOf(1, leaf("rev", REVIEW), { at: 5 }), tabOf(2, leaf("zine", ZINE), { at: 9 })),
+    );
+    const { router } = renderApp("/folders", polvera);
+    const book = await tree("book");
+    await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
+    await u.click(await menuOf(book, "package.json"));
+    await u.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    expect(layout().tabs).toHaveLength(2);
+    expect(contents(0)).toEqual([REVIEW]);
+    expect(layout().tabs[1]!.root).toMatchObject({ t: "split", dir: "row" });
+    expect(contents(1)).toEqual([ZINE, PKG]);
+    expect(path(router)).toBe(fileUrl(BOOK, "package.json"));
+    // a page was left for the stage: Back returns to Folders
+    expect(router.state.historyAction).toBe("PUSH");
+    expect(await screen.findByPlaceholderText("Message Zine Editor")).toBeInTheDocument();
+  });
+
+  it("on Folders with no file open, Open in new tab adds a tab", async () => {
+    const u = user();
+    saveLayout(SPACE.polvera, layoutOf(tabOf(1, leaf("zine", ZINE))));
+    const { router } = renderApp("/folders", polvera);
+    const book = await tree("book");
+    await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
+    await u.click(await menuOf(book, "package.json"));
+    await u.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+    expect(layout().tabs.map((t) => leavesOf(t.root).map((l) => l.c))).toEqual([[ZINE], [PKG]]);
+    expect(path(router)).toBe(fileUrl(BOOK, "package.json"));
   });
 
   it("no menu on a phone: a phone does not split", async () => {

@@ -94,6 +94,8 @@ export interface PaneActions {
    * stays there too (the empty pane's chat picker, #799); never twice in one group. `ifEmpty`:
    * the pane is filled only if it is still empty when this runs (read then, not at render: a
    * picker's new chat comes back after its first message), else the content opens as a tab.
+   * With no tab on stage (a routed screen such as Folders), `right` and `below` act on the tab
+   * last on stage (`lastTab`), beside its focus pane, and go there (pushed: a page was left).
    */
   open: (
     content: string,
@@ -230,14 +232,14 @@ export function paneActions(deps: PaneDeps): PaneActions {
       const now = stageTab();
       const taken = now && leafId !== null ? findLeaf(now.root, leafId)?.c !== null : true;
       const mode = opts?.ifEmpty && taken ? "tab" : asked;
-      const target = stageTabId !== null && leafId !== null ? { tabId: stageTabId, leafId } : null;
+      const target = openTarget(read(), mode, stageTabId, leafId);
       const dir = mode === "below" ? "col" : "row";
       const next = apply(
         (l) => openContent(l, content, mode, Date.now(), { ...room(), target, keep: opts?.keep }),
         dir,
       );
       if (!next) return;
-      if (stageTabId !== null) settleZoom(stageTabId);
+      if (target !== null) settleZoom(target.tabId);
       // The pane it landed in: the target's tab focuses it; a tab of its own is its first place.
       const tab = mode !== "tab" && target !== null ? tabOf(next, target.tabId) : null;
       const found = tab ? null : whereIs(next, content);
@@ -246,7 +248,7 @@ export function paneActions(deps: PaneDeps): PaneActions {
         : found
           ? urlOfPlace(next, { tabId: found.tab.id, leafId: found.leaf.id })
           : urlOfContent(content);
-      go(url, mode !== "tab" && target !== null);
+      go(url, mode !== "tab" && target !== null && stageTabId !== null);
     },
     split: (dir, leafId) => {
       const from = leafId ?? activeLeafId;
@@ -304,6 +306,26 @@ export function paneActions(deps: PaneDeps): PaneActions {
       if (next !== null) focusPane(next);
     },
   };
+}
+
+/**
+ * The pane `open` acts on: `leafId` of the tab on stage; with no tab on stage, for `right` and
+ * `below`, the focus pane of the tab seen last; else none (the content opens as a tab).
+ */
+function openTarget(
+  layout: TabLayout,
+  mode: OpenMode,
+  stageTabId: string | null,
+  leafId: string | null,
+): { tabId: string; leafId: string } | null {
+  if (stageTabId !== null) return leafId === null ? null : { tabId: stageTabId, leafId };
+  const last = mode === "right" || mode === "below" ? lastTab(layout) : null;
+  return last ? { tabId: last.id, leafId: last.focus } : null;
+}
+
+/** The tab seen last (the greatest `at`), or null with no tab. */
+export function lastTab(layout: TabLayout): LayoutTab | null {
+  return layout.tabs.reduce<LayoutTab | null>((a, t) => (a === null || t.at > a.at ? t : a), null);
 }
 
 /** What takes the keyboard in a pane: its message box (or another field), else its title. */

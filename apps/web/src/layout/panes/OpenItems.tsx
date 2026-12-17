@@ -8,33 +8,37 @@ import { useState, type MouseEvent, type ReactNode } from "react";
 import { useIsPhone } from "../../lib/viewport";
 import type { OpenMode } from "./ops";
 import type { PaneActions } from "./usePanes";
-import { useStage } from "./useStage";
+import { useStage, type StageTab } from "./useStage";
 
 /** Where a list row's content can open from its menu (#631): a tab of its own, or beside. */
 export type OpenChoice = Exclude<OpenMode, "here">;
 
-/**
- * How a list row (a file in Folders, an agent in the sidebar) offers to open its content beside the
- * tab on stage (#631), or null when it does not. Not on a phone (a phone does not split, blueprint
- * 2.13), and not without a tab on stage (nothing to split; a plain click already opens a tab).
- * `full`: the tab on stage has 8 panes, so the split choices are there but disabled. `open`: the
- * stage's own (`PaneActions.open`).
- */
+/** The open choices of a list row, and the stage's `open` (`PaneActions.open`) to act on them. */
 export interface OpenChoices {
+  /** The tab a split would go into has 8 panes: the split choices are there but disabled. */
   full: boolean;
   open: PaneActions["open"];
 }
 
+/**
+ * How a list row (a file in Folders, an agent in the sidebar) offers to open its content in a new
+ * tab or beside (#631), or null when it does not. A split goes beside the active pane of the tab
+ * on stage; on a routed screen (Folders with no file open), beside the focus pane of the tab seen
+ * last, which then comes on stage. Not on a phone (a phone does not split, blueprint 2.13), and
+ * not without any tab (nothing to split; a plain click already opens a tab).
+ */
 export function useOpenChoices(): OpenChoices | null {
   const phone = useIsPhone();
-  const { activeTab, open } = useStage();
-  if (phone || !activeTab) return null;
-  return { full: activeTab.panes.length >= MAX_PANES, open };
+  const { activeTab, tabs, open } = useStage();
+  const host =
+    activeTab ?? tabs.reduce<StageTab | null>((a, t) => (a === null || t.at > a.at ? t : a), null);
+  if (phone || !host) return null;
+  return { full: host.panes.length >= MAX_PANES, open };
 }
 
 /**
  * The open choices as menu items, in the tab menu's words: "Open in new tab", "Split right",
- * "Split below". A split goes beside the active pane of the tab on stage.
+ * "Split below".
  */
 export function OpenItems({ full, onOpen }: { full: boolean; onOpen: (mode: OpenChoice) => void }) {
   return (
