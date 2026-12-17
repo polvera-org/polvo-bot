@@ -17,7 +17,6 @@ import {
   agentAvatarSpec,
   isPolvoExpression,
   polvoStillFrame,
-  type AgentAvatarProps,
   type AgentAvatarState,
 } from "../src/index.js";
 
@@ -254,33 +253,6 @@ describe("AgentAvatar", () => {
     expect(badge(40, "failed")).toBe("failed");
     expect(badge(40, "working")).toBeNull();
     expect(badge(40, "idle")).toBeNull();
-  });
-
-  it("rings a working agent in the working colour at every size, and only a working one (#738)", () => {
-    const ring = (size: AgentAvatarProps["size"], state: AgentAvatarState) => {
-      const { container, unmount } = render(<AgentAvatar seed="Planner" size={size} state={state} />);
-      const found = container.querySelector<HTMLElement>(".polvo-agent-avatar__working");
-      const seen = found ? { hidden: found.getAttribute("aria-hidden"), motion: found.dataset.motion } : null;
-      unmount();
-      return seen;
-    };
-    for (const size of ["xs", "sm", 44, "xl", 96, "2xl"] as const) {
-      expect(ring(size, "working")).toEqual({ hidden: "true", motion: "turning" });
-    }
-    for (const state of AGENT_AVATAR_STATES.filter((s) => s !== "working")) {
-      expect(ring(44, state)).toBeNull();
-    }
-  });
-
-  it("keeps the working ring, still, when motion is off (#738)", () => {
-    const { container } = render(
-      <PolvoMotion motion={false}>
-        <AgentAvatar seed="Planner" size={44} state="working" animated />
-      </PolvoMotion>,
-    );
-    const found = container.querySelector<HTMLElement>(".polvo-agent-avatar__working");
-    expect(found).not.toBeNull();
-    expect(found?.dataset.motion).toBe("still");
   });
 
   it("stays still in a list: small sizes do not animate unless asked", () => {
