@@ -130,13 +130,12 @@ export const getIsolation = () =>
 export const useIsolation = () =>
   useQuery({ queryKey: ["isolation"], queryFn: getIsolation, staleTime: 60_000, retry: false });
 
-/* ---- POLVO_EGRESS_TRUSTED_HOSTS as the running server holds it (owner only, read-only) ---- */
+/* ---- POLVO_EGRESS_TRUSTED_HOSTS as the running server holds it (space owner only, read-only) ---- */
 export type TrustedHost = TrustedHostsDto["items"][number];
 export const getTrustedHosts = async () =>
-  (await request<TrustedHostsDto>("/instance/trusted-hosts", { space: false })).items;
-/** Fails (403) for anyone but the owner; the caller shows nothing then, so no retry. */
-export const useTrustedHosts = () =>
-  useQuery({ queryKey: ["trusted-hosts"], queryFn: getTrustedHosts, staleTime: 60_000, retry: false });
+  (await request<TrustedHostsDto>("/space/trusted-hosts")).items;
+/** Fails (403, not retried) for anyone but the space's owner; the caller shows nothing then. */
+export const useTrustedHosts = () => useSpaceQuery(["trusted-hosts"], getTrustedHosts);
 
 /**
  * The programs agents think with, as this machine has them (host-level, signed in). `recheck`

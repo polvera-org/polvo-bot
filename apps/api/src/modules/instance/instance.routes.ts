@@ -28,7 +28,6 @@ import {
   signInInput,
   syncTraits,
   traitsInInstructions,
-  trustedHostsSchema,
   userSchema,
 } from "@polvo/shared";
 import type {
@@ -38,7 +37,6 @@ import type {
   IsolationReportDto,
   SetupStatus,
   StarterAgent,
-  TrustedHostsDto,
 } from "@polvo/shared";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -228,17 +226,6 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       await requireInstanceOwner(req, "Only the owner can see this.");
       const report = deps.isolation?.report() ?? ISOLATION_NOT_RUN;
       return deps.sandcrab ? { ...report, sandcrab: await deps.sandcrab.status() } : report;
-    },
-  );
-
-  // `POLVO_EGRESS_TRUSTED_HOSTS` (#761), read-only: it is set in the host's configuration only.
-  // The owner only: it names hosts on the owner's own network.
-  app.get(
-    "/api/instance/trusted-hosts",
-    { config: none, schema: { response: { 200: trustedHostsSchema } } },
-    async (req): Promise<TrustedHostsDto> => {
-      await requireInstanceOwner(req, "Only the owner can see this.");
-      return { items: deps.config.egressTrusted.map(({ host, port }) => ({ host, port })) };
     },
   );
 

@@ -109,7 +109,7 @@ export const trustedTarget = (h: TrustedHost): string =>
 
 /**
  * `POLVO_EGRESS_TRUSTED_HOSTS` (#761), read-only: it is set in the server's configuration, never
- * here. Owner only, like the self-test.
+ * here. The space's owner only: for anyone else the API says no, and nothing shows.
  */
 export function TrustedHostsView({ items }: { items: readonly TrustedHost[] }) {
   return (

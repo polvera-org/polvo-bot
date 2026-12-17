@@ -23,7 +23,7 @@ import { NetworkSection } from "../src/routes/chat/Activity";
 import { IsolationReportView, TrustedHostsView } from "../src/routes/settings/SecuritySettings";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
-import { renderApp, startMockServer } from "./helpers";
+import { mountApp, renderApp, startMockServer } from "./helpers";
 
 /*
  * The agent's computer in the web (agent-computer design 8.5, 10): the read-only rows of a chat's
@@ -288,6 +288,29 @@ describe("Settings › Security", () => {
     expect(list).toHaveTextContent("POLVO_EGRESS_TRUSTED_HOSTS");
     expect(within(list).queryByRole("button")).toBeNull();
     expect(within(list).queryByRole("textbox")).toBeNull();
+  });
+
+  it("shows no trusted hosts to anyone but the space's owner (the API refuses them)", async () => {
+    server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const real = server.fetch;
+    let asked = 0;
+    server.fetch = (url, init) => {
+      if (!url.includes("/space/trusted-hosts")) return real(url, init);
+      asked++;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code: "forbidden", message: "Only the space's owner can see the trusted hosts." } }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+      );
+    };
+    mountApp("/settings/security");
+    await screen.findByTestId("isolation-computer", {}, { timeout: 3000 });
+    await screen.findByTestId("space-egress");
+    expect(asked).toBeGreaterThan(0);
+    expect(screen.queryByTestId("trusted-hosts")).toBeNull();
+    expect(screen.queryByText(/POLVO_EGRESS_TRUSTED_HOSTS/)).toBeNull();
   });
 
   it("lists each trusted host with its port, IPv6 in brackets, and what it gives up", () => {

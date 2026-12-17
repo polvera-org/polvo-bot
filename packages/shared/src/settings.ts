@@ -118,8 +118,8 @@ export const isolationReportSchema = z.object({
 export type IsolationReportDto = z.infer<typeof isolationReportSchema>;
 
 /**
- * `POLVO_EGRESS_TRUSTED_HOSTS` as the running server holds it (`GET /api/instance/trusted-hosts`,
- * owner only, read-only): exact `host:port` targets every run may reach through the egress proxy,
+ * `POLVO_EGRESS_TRUSTED_HOSTS` as the running server holds it (`GET /api/space/trusted-hosts`,
+ * the space's owner only, read-only): exact `host:port` targets every run may reach through the egress proxy,
  * private-network addresses included when listed. Set in the host's configuration only.
  */
 export const trustedHostsSchema = z.object({

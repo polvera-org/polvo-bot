@@ -296,8 +296,8 @@ export const routes = [
     computerOn: false,
   })),
 
-  // Host-level: the demo's configuration names no trusted host.
-  route("GET", "/instance/trusted-hosts", (): TrustedHostsDto => ({ items: [] })),
+  // The demo's configuration names no trusted host.
+  route("GET", "/space/trusted-hosts", (): TrustedHostsDto => ({ items: [] })),
 
   route("GET", "/workspaces", (ctx) =>
     items(inSpace<WorkspaceRow>(ctx, T.workspaces).sort((a, b) => a.name.localeCompare(b.name))),
