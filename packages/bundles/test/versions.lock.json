@@ -8,8 +8,8 @@
     "hash": "877ed9f2ec8dd3a13ae96f9d7b3b28b32ed7c3e2bfeaffab5ce5cc409272bdff"
   },
   "core/catch-me-up": {
-    "version": 1,
-    "hash": "70a695f068eb28fe68d2254382b15b6c74924cad1b24eec4ee3d4b462fc5a388"
+    "version": 2,
+    "hash": "829e230c3ccbed975b495a383e6b457d9465dccc35a68933d75a9f5c31c0fce9"
   },
   "core/comms-craft": {
     "version": 2,
@@ -24,8 +24,8 @@
     "hash": "ff84e1b3a58e56d24b785acaeb8b5d5fb30e3e03eaed98b1aef33160cd08ae5f"
   },
   "core/design-direction": {
-    "version": 1,
-    "hash": "9c88fdd83ac249949bc37565e0caa9d57cc446f3e24a9c354010fae60e26143d"
+    "version": 2,
+    "hash": "c873d5fc7ecadb95fd6138e9d95aac3400ff80504a64c5de629b6c938daaff22"
   },
   "core/financial-analysis": {
     "version": 2,
@@ -80,8 +80,8 @@
     "hash": "a73b7c517749a1de90cf34db4073ef495265a4ed930281b77ba1e62da9b5d822"
   },
   "core/pixel": {
-    "version": 6,
-    "hash": "10160e6f2fb2748cd3b50c97272dbcafca11a56de48adf075cdd481efcda6dcc"
+    "version": 7,
+    "hash": "875d92d6a9ad3df58a9b58b7621712ed0af06e29d2746beba93a10fa7843eceb"
   },
   "core/plan-my-day": {
     "version": 3,

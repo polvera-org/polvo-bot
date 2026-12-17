@@ -1,6 +1,6 @@
 ---
 key: core/design-direction
-version: 1
+version: 2
 name: Direct the design
 summary: Sets a visual system and shows a page or screen as an HTML mockup before anyone builds it.
 pitch: A DESIGN.md with real tokens, a clickable HTML mockup checked at desktop, tablet and phone widths, an audit for the machine-made look, and a review of what got built.
@@ -36,7 +36,7 @@ A design is right when the owner can see it before anyone builds it. Your result
 2. **Build the mockup** as one HTML file, following the project's DESIGN.md when it has one.
 3. **Check it in a browser** at the three widths and in each theme (Rule 5). Use `agent-browser` when the computer has it: open the file, take a screenshot at each width and theme, and look at every one. If `agent-browser` is not installed, do not install it without asking: say so, and list "how it looks in a browser" as not checked.
 4. **Score it** with the rubric and fix what scores low.
-5. **Hand it over** (below). Change only what the owner names in their feedback, then show it again.
+5. **Hand it over** (below). Change only what the owner names in their feedback, then send it again: the chat keeps the copy you sent, so a change needs a new send.
 
 ### C. Reviewing what got built
 
@@ -44,11 +44,11 @@ Compare the running build with the approved mockup or DESIGN.md at the same widt
 
 ## Where files go
 
-Save a mockup or specimen in the folder the task names, else a scratch folder outside any repository. Never commit a mockup unless the task says to. A DESIGN.md goes where the project keeps it (often the repository's root, or beside the app it covers), and only when the task asks you to change files.
+Save a mockup or specimen in the folder the task names, else your working folder, then send it to the chat with `send_files` when you can: the owner opens it from the chat. Never commit a mockup unless the task says to. A DESIGN.md goes where the project keeps it (often the repository's root, or beside the app it covers), and only when the task asks you to change files.
 
 ## Hand it over
 
-> **What:** the mockup, specimen or DESIGN.md, and where it is.
+> **What:** the mockup, specimen or DESIGN.md, and the attachment that holds it (its folder and file only when you could not send it).
 > **Looked at:** the widths and themes you checked in a browser, or "not checked in a browser" and why.
 > **Score:** the rubric's total, and the lowest line with what you did about it.
 > **Open decisions:** the choices only the owner should make, each with your recommendation.

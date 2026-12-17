@@ -171,10 +171,11 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
   });
 
   // #686: Pixel 5 built pages with the page tools and build-a-page; Pixel 6 is a designer with no
-  // tools and design-direction. An unedited Pixel 5 install is offered 6, and taking it swaps both.
-  it("updateMarketEntry: an installed Pixel 5 is offered 6, which drops the page tools and swaps build-a-page for design-direction", async () => {
+  // tools and design-direction (7 sends its mockups to the chat). An unedited Pixel 5 install is
+  // offered the current version, and taking it swaps both.
+  it("updateMarketEntry: an installed Pixel 5 is offered 7, which drops the page tools and swaps build-a-page for design-direction", async () => {
     const e = (await list()).find((x) => x.id === "core/pixel")!;
-    expect(e).toMatchObject({ installed: false, version: "6" });
+    expect(e).toMatchObject({ installed: false, version: "7" });
     const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
     const skillRows = () => selectRows<{ id: string; source_key: string | null }>(space(), "skills");
     const keyOf = async (ids: string[]) => {
@@ -195,7 +196,7 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     expect((await list()).find((x) => x.id === e.id)).toMatchObject({ updateAvailable: true, edited: false, installedVersion: "5" });
 
     const u = marketUpdateResult.parse(await web.updateMarketEntry(e.id, { keepCopy: false }));
-    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "6" });
+    expect(u.entry).toMatchObject({ updateAvailable: false, edited: false, installedVersion: "7" });
     expect(u.copyId).toBeNull();
     const now = agentSchema.parse(await agents.getAgent(r.id));
     expect(now).toMatchObject({ allowedTools: [], editedSinceInstall: false, updateAvailable: false });
