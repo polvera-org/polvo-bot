@@ -649,6 +649,22 @@ do, so list only services you would let any of your agents use. The proxy opens 
 tools that ignore `HTTPS_PROXY`, such as `ssh`, need a `ProxyCommand` that sends `CONNECT
 host:port` with the run's proxy credentials.
 
+Where the connection leaves from: on a Docker install, Sandcrab included, the proxy runs in the API
+inside the workspace container, on polvo's bridge network (`POLVO_NET_SUBNET`, default
+`172.30.44.0/24`). `polvo.nft` filters only the run users, never polvo's own uid. So a trusted
+connection leaves the container through Docker's NAT and the host's own routing. A **tailnet**
+machine is reachable when Tailscale runs on the host itself with its `tailscale0` interface. That
+does not cover `--tun=userspace-networking`, which has no interface to route to, or Tailscale
+running only in another container. The machine sees the server's own tailnet address, so your
+tailnet's access rules must let the server reach it on that port. Tailnet names (MagicDNS)
+usually do not resolve inside the container. List the machine's `100.x.y.z` address, for example
+`100.101.102.103:22`. An **ssh tunnel** that ends on the server's loopback (`ssh -L
+127.0.0.1:2222:…` or `ssh -L 2222:…`) cannot be reached through this setting: loopback stays
+refused, and the container's loopback is not the host's anyway. Bind the tunnel's local end to an
+address the container reaches and that may be listed: the server's LAN or tailnet address, or
+polvo's bridge gateway (`POLVO_NET_GATEWAY`, default `172.30.44.1`). Then list that address and
+port, for example `ssh -L 172.30.44.1:2222:build:22 …` with `172.30.44.1:2222`.
+
 Every CONNECT through the proxy is counted per run, host, port and verdict, and written to the
 `run_egress` table every 30 seconds and when the run ends. Rows older than 30 days are removed. The
 run's details in the chat show a **Network** section (hosts reached, with counts; refused ones with
