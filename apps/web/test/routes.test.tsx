@@ -1,6 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import { BrowserRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { PageScaffold } from "../src/components/PageScaffold";
 import { sidebarOf } from "../src/layout/sidebars";
 import { seed } from "../src/mock/fixtures";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
@@ -90,7 +92,8 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: updates", () => expectView("/settings/updates", "Updates"));
   it("settings: network and safety checks", () =>
     expectView("/settings/security", "Network and safety checks"));
-  it("settings: AI connection", () => expectView("/settings/ai", "AI connection"));
+  // The AI connection page is gone: its programs are the Harnesses on Plugins.
+  it("settings: AI connection lands on Plugins", () => expectView("/settings/ai", "Plugins"));
   it("settings: your account", () => expectView("/settings/account", "Your account"));
   it("settings: advanced", () => expectView("/settings/advanced", "Advanced"));
 
@@ -105,4 +108,60 @@ describe("route smoke tests (mock transport)", () => {
 
   it("unknown path keeps the frame and offers the way home", () =>
     expectView("/nope", "Not found"));
+});
+
+/** The `Screen` the route draws, once its heading is there. */
+async function screenOf(path: string, heading?: string | RegExp): Promise<HTMLElement> {
+  renderApp(path, { spaceId: SPACE.polvera });
+  const name = heading === undefined ? {} : { name: heading };
+  const h1 = (await screen.findAllByRole("heading", { level: 1, ...name }, { timeout: 3000 }))[0];
+  const section = h1?.closest<HTMLElement>(".polvo-screen");
+  if (!section) throw new Error(`no screen around the heading of ${path}`);
+  return section;
+}
+
+describe("column width", () => {
+  // Every page of the Settings place takes the column that grows with the window.
+  it.each([
+    ["/settings", "Settings"],
+    ["/settings/general", "General"],
+    ["/settings/credentials", "Keys & logins"],
+    ["/agents", "Agents"],
+    ["/skills", "Skills"],
+    ["/plugins", "Plugins"],
+    ["/plugins/claude", /Claude Code/],
+    [`/agents/${agent}/edit`, /^Edit /],
+    ["/team", "Who can ask whom"],
+    [`/skills/${first(T.skills)}`, undefined],
+    ["/skills/new", "New skill"],
+    // past the loading screen's "Edit skill", to the form's own "Edit <name>"
+    [`/skills/${first(T.skills)}/edit`, /^Edit (?!skill$)/],
+  ])("%s steps up with the window", async (path, heading) => {
+    expect(await screenOf(path, heading)).toHaveClass("polvo-screen--stepped");
+  });
+
+  it("the chat thread steps up the same way", async () => {
+    expect(await screenOf(`/chat/${threadOf(agent)}`, "Zine Editor")).toHaveClass(
+      "polvo-screen--stepped",
+    );
+  });
+
+  it("a page outside Settings keeps the reading column", async () => {
+    expect(await screenOf("/automations", "Automations")).toHaveClass("polvo-screen--reading");
+  });
+
+  it("a Settings page that asks for its own width keeps it", () => {
+    window.history.replaceState(null, "", "/settings/general");
+    render(
+      <BrowserRouter>
+        <PageScaffold title="Own width" width="wide">
+          <input className="polvo-input" aria-label="Field" />
+        </PageScaffold>
+      </BrowserRouter>,
+    );
+    const page = screen.getByRole("heading", { level: 1, name: "Own width" }).closest(".polvo-screen");
+    expect(page).toHaveClass("polvo-screen--wide");
+    // the form cap belongs to the defaulted column only
+    expect(page).not.toHaveClass("page-settings");
+  });
 });

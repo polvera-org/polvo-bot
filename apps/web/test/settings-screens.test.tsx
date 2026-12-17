@@ -358,18 +358,20 @@ describe("settings home", () => {
     expect(await title("Settings")).toBeInTheDocument();
     const space = await page().findByRole("link", { name: /polvera/i });
     expect(space).toHaveAttribute("href", "/settings/spaces");
-    for (const label of ["AI connection", "Folders", "Keys & logins", "Spending", "General", "Advanced", "About"])
+    for (const label of ["Plugins", "Folders", "Keys & logins", "Spending", "General", "Advanced", "About"])
       expect(page().getByRole("link", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     // the spending row shows this month's spend
     await waitFor(() =>
       expect(page().getByRole("link", { name: /^Spending/ })).toHaveTextContent("$"),
     );
-    // a program is ready in the demo space: the row says which, and nothing waits on you
+    // a program is ready in the demo space: the Plugins row says which, and nothing waits on you
     await waitFor(() =>
-      expect(page().getByRole("link", { name: /^AI connection/ })).toHaveTextContent(
+      expect(page().getByRole("link", { name: /^Plugins/ })).toHaveTextContent(
         /Claude Code.*ready/,
       ),
     );
+    // the AI connection page is gone: its programs are the Harnesses on Plugins
+    expect(page().queryByRole("link", { name: /^AI connection/ })).toBeNull();
     expect(document.querySelector(".polvo-status--needs")).toBeNull();
   });
 
@@ -379,7 +381,7 @@ describe("settings home", () => {
         await api(server, `/spaces/${id}/archive`, { method: "POST" });
     });
     expect(await title("Settings")).toBeInTheDocument();
-    await page().findByRole("link", { name: /^AI connection/ });
+    await page().findByRole("link", { name: /^Plugins/ });
     expect(page().queryByRole("link", { name: /^polvera/ })).toBeNull();
   });
 
@@ -388,54 +390,21 @@ describe("settings home", () => {
       api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
     );
     expect(await title("Settings")).toBeInTheDocument();
-    const row = await page().findByRole("link", { name: /^AI connection/ });
+    const row = await page().findByRole("link", { name: /^Plugins/ });
     await waitFor(() => expect(row).toHaveTextContent("Not connected"));
     expect(row.querySelector(".polvo-status--needs")).not.toBeNull();
-  });
-});
-
-describe("AI connection", () => {
-  it("lists the programs switched on, how each is paid for, and what works without asking", async () => {
-    await openAfter("/settings/ai", (server) =>
-      api(server, "/plugins/claude", {
-        method: "PATCH",
-        body: JSON.stringify({ config: { approvals: "auto", billing: "subscription" } }),
-      }),
-    );
-    expect(await title("AI connection")).toBeInTheDocument();
-    const claude = await screen.findByRole("link", { name: /^Claude Code/ });
-    expect(claude).toHaveAttribute("href", "/plugins/claude");
-    expect(claude).toHaveTextContent("Uses your plan");
-    expect(claude).toHaveTextContent("Ready");
-    expect(claude).toHaveTextContent("Works without asking you first");
-    expect(screen.getByRole("link", { name: /^Use another program/ })).toHaveAttribute("href", "/plugins");
+    // and the sidebar beside it puts its lime dot on the same row
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    const side = within(nav).getByRole("link", { name: /^Plugins/ });
+    await waitFor(() => expect(side).toHaveTextContent("Not connected"));
+    expect(side.querySelector(".settings-side__needs")).not.toBeNull();
   });
 
-  it("names approving on its own on a program that is on but not ready, outside any disclosure", async () => {
-    await openAfter("/settings/ai", async (server) => {
-      await api(server, "/plugins/claude/demo", {
-        method: "POST",
-        body: JSON.stringify({ scenario: "not_signed_in" }),
-      });
-      await api(server, "/plugins/claude", {
-        method: "PATCH",
-        body: JSON.stringify({ config: { approvals: "auto" } }),
-      });
-    });
-    await screen.findByRole("button", { name: "Log in with your Claude account" });
-    const warn = screen.getByText("Works without asking you first");
-    // On the program's head, not tucked in the connect piece or a closed Advanced.
-    expect(warn.closest(".set-program__head")).not.toBeNull();
-    expect(warn.closest("details, [hidden]")).toBeNull();
-  });
-
-  it("shows the connect piece in place for a program that is not ready", async () => {
-    await openAfter("/settings/ai", (server) =>
-      api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
-    );
-    expect(await screen.findByRole("button", { name: "Install Claude Code" })).toBeInTheDocument();
-    expect(screen.getAllByText("Needs you").length).toBeGreaterThan(0);
-    expect(screen.queryByRole("link", { name: /^Claude Code/ })).toBeNull();
+  it("an old link to the AI connection page lands on Plugins", async () => {
+    const { router } = renderApp("/settings/ai", polvera);
+    expect(await title("Plugins")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/plugins");
+    expect(await screen.findByRole("region", { name: "Harnesses" })).toBeInTheDocument();
   });
 });
 

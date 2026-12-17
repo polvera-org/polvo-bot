@@ -85,6 +85,9 @@
   align-items: start;
   gap: var(--polvo-space-2);
   width: 100%;
+  /* a line to type in, at the reading width the page's other fields keep, lined up with them */
+  max-width: var(--polvo-reading-max);
+  justify-self: start;
 }
 .agent-editor__seed-reset {
   /* level with the field under its label */
@@ -105,6 +108,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: var(--polvo-space-4);
   width: 100%;
+  max-width: var(--polvo-reading-max);
 }
 
 /* ---- inside the sections (the section itself is components/Section) ---- */

@@ -132,7 +132,7 @@ const APPROVALS_HELP =
 /**
  * The settings page. The token and Billing lead; the rest is under "Advanced" (settings-simplify
  * §5): an empty binary path falls back to the server's, and approvals on automatic is also named
- * on Settings › AI connection.
+ * on its card under Settings › Plugins.
  */
 const CLAUDE_SETTINGS_FIELDS: SettingsField[] = [
   {

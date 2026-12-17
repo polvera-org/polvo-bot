@@ -1,5 +1,5 @@
 // The connect piece (components/programs): install, then sign in, one program at a time. The same
-// piece is setup's Connect step and Settings > AI connection, so it is tested here on its own.
+// piece is setup's Connect step, so it is tested here on its own.
 import { ToastProvider } from "@polvo/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";

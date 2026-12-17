@@ -1,5 +1,8 @@
 # Settings and first-run setup, simplified: architecture
 
+> **Partly superseded:** the AI connection page (`/settings/ai`) was folded into Plugins and
+> "Basics" became "System", listed after Connections. See `apps/web/src/routes/plugins/DESIGN.md`.
+
 - **Decision:** Settings home is regrouped around what an owner actually decides (four groups, no
   row for engineers), with everything a newcomer can ignore behind one "Advanced" page. Setup becomes two questions
   before the account exists (you, your main agent) and, once signed in, one step that connects the

@@ -41,7 +41,6 @@ describe("contextual sidebar: which one a place shows", () => {
 describe("contextual sidebar: the settings row that is open", () => {
   const rows = [
     "/settings/account",
-    "/settings/ai",
     "/settings/general",
     "/agents",
     "/skills",
@@ -79,7 +78,7 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     expect(await h1()).toHaveTextContent("General");
     const aside = await side("Settings");
     const nav = within(aside).getByRole("navigation", { name: "Settings sections" });
-    for (const group of ["Basics", "Your team", "Connections", "More"])
+    for (const group of ["Connections", "System", "Your team", "More"])
       expect(within(nav).getByRole("heading", { name: group })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "General" })).toHaveAttribute(
       "aria-current",
@@ -169,7 +168,7 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     const nav = within(await side("Settings")).getByRole("navigation", {
       name: "Settings sections",
     });
-    expect(await within(nav).findByRole("link", { name: /^AI connection/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Plugins/ })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: /^GitHub/ })).toBeNull();
     expect(nav.querySelector('a[href="/github"], a[href="/settings/github"]')).toBeNull();
   });

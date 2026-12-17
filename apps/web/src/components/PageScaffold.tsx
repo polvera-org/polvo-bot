@@ -6,7 +6,7 @@ import { useLocation, useNavigate } from "react-router";
 import { MenuButton } from "../layout/MenuButton";
 import { useNavDrawer } from "../layout/navDrawerContext";
 import { usePane } from "../layout/panes/paneContext";
-import { isRoot } from "../layout/places";
+import { isRoot, placeOf } from "../layout/places";
 import { useSidebarRoot } from "../layout/sidebarRoot";
 import { useGoBack } from "../lib/back";
 import { useTabTitle } from "../lib/title";
@@ -53,6 +53,12 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
    * button at the end of the bar. Never pass a second one through `actions`.
    */
   primaryAction?: PrimaryAction;
+  /**
+   * The column's width. Default: `stepped` on every page of the Settings place (its sections,
+   * agents, skills, team, plugins), which widens with the window so lists and grids use a big
+   * screen; `reading` everywhere else. A page that gives one keeps it.
+   */
+  width?: ScreenProps["width"];
 }
 
 /**
@@ -104,6 +110,8 @@ export function PageScaffold({
   leading,
   primaryAction,
   actions,
+  width,
+  className,
   children,
   ...screen
 }: PageScaffoldProps) {
@@ -129,10 +137,17 @@ export function PageScaffold({
     back !== listed &&
     (backOn === "always" || phone) &&
     !(drawer && isRoot(pathname));
+  // A page of Settings takes the growing column, and keeps its form fields at reading width
+  // (`page-settings` in page-scaffold.css) while its lists and grids use the room.
+  const settingsColumn = width === undefined && placeOf(pathname) === "settings";
 
   return (
     <Screen
       {...screen}
+      width={width ?? (settingsColumn ? "stepped" : "reading")}
+      className={
+        [className, settingsColumn && "page-settings"].filter(Boolean).join(" ") || undefined
+      }
       bar={pane.bar}
       title={title}
       leading={barStart(

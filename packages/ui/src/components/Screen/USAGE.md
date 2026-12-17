@@ -25,7 +25,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `description`  | `ReactNode`                      | -           | one or two muted sentences at the top of the body                  |
 | `footer`       | `ReactNode`                      | -           | pinned under the body: a Save bar, a composer                      |
 | `fab`          | `ReactNode`                      | -           | a `Fab`, floated bottom end                                        |
-| `width`        | `"reading" \| "wide" \| "full"`  | `"reading"` | body column: 720px, 960px, edge to edge                            |
+| `width`        | `"reading" \| "wide" \| "stepped" \| "full"` | `"reading"` | 720px, 960px, 720px stepping up to 1100px with the window, edge to edge |
 | `padded`       | `boolean`                        | `true`      | off for a canvas or a body that manages its own padding            |
 | `bodyRef`      | `Ref<HTMLDivElement>`            | -           | the scrolling element                                              |
 | `onBodyScroll` | `UIEventHandler<HTMLDivElement>` | -           |                                                                    |
@@ -80,7 +80,7 @@ Tokens: `--polvo-bg`, `--polvo-border`, `--polvo-text`, `--polvo-text-muted`, `-
 | Class                                              | Element                    |
 | -------------------------------------------------- | -------------------------- |
 | `.polvo-screen`                                    | root                       |
-| `.polvo-screen--reading/--wide/--full/--flush`     | width and padding variants |
+| `.polvo-screen--reading/--wide/--stepped/--full/--flush` | width and padding variants |
 | `.polvo-screen__bar/__leading/__heading/__actions` | the bar                    |
 | `.polvo-screen__media/__titles/__title/__subtitle` | heading parts              |
 | `.polvo-screen__body/__column/__description`       | the scrolling body         |

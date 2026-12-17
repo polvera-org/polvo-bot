@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -45,6 +48,27 @@ describe("Screen", () => {
       </Screen>,
     );
     expect(container.firstElementChild).toHaveClass("polvo-screen--full", "polvo-screen--flush");
+    rerender(
+      <Screen title="A" width="stepped">
+        x
+      </Screen>,
+    );
+    expect(container.firstElementChild).toHaveClass("polvo-screen--stepped");
+  });
+
+  it("the stepped column widens with the window in its own stylesheet", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "../src/components/Screen/Screen.css"),
+      "utf8",
+    );
+    for (const [min, column] of [
+      ["1280px", "820px"],
+      ["1600px", "960px"],
+      ["1920px", "1100px"],
+    ])
+      expect(css).toMatch(
+        new RegExp(`@media \\(min-width: ${min}\\) \\{\\s*\\.polvo-screen--stepped \\{\\s*--_column: ${column};`),
+      );
   });
 
   it("titleAction turns the heading into one named button", async () => {

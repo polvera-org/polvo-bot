@@ -68,6 +68,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
   return (
     <PageScaffold
       className="thread-screen"
+      width="stepped"
       title={helper.name}
       documentTitle={routine ? `${helper.name} in ${pageTitle}` : `${helper.name}'s work`}
       subtitle={doing?.label ?? (routine ? `A step of ${pageTitle}` : `Helping ${asker.name}`)}
