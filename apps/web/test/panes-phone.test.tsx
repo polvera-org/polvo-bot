@@ -163,6 +163,12 @@ describe("a group on a phone", () => {
     expect(heads()).toEqual(["Reviewer"]);
     expect(screen.queryByRole("button", { name: "Full height" })).toBeNull();
     expect(stage().querySelector(".phone-half")).not.toHaveAttribute("data-folded");
+    // back to the first pair: its chat focuses itself on mounting, which is not the owner typing
+    pointer(pairTab(0), "pointerdown", 10, 10);
+    fireEvent.click(pairTab(0));
+    await screen.findByPlaceholderText("Message Researcher");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(stage().querySelectorAll(".phone-half[data-folded]")).toHaveLength(0);
   });
 
   it("a swipe across the row of pairs goes to the next, and after the last to the first", async () => {

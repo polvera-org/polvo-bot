@@ -155,6 +155,8 @@ function useTyping(root: RefObject<HTMLElement | null>): string | null {
       setTyping(leafOf(t));
     };
     const press = (e: Event) => {
+      // only a press in a message box: a swipe or a tap on a pair mounts a chat that focuses itself
+      if (!(e.target instanceof Element) || !e.target.closest(".composer__field")) return;
       touched = Date.now();
       // a tap in a box that already has the focus fires no focus event
       take(e.target);
