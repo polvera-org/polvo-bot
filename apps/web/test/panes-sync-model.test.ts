@@ -24,8 +24,11 @@ import { memoryStorage, plainLayout, v2Key } from "./tabs-storage";
  * server, the cache, the requests out and the sync's own state. From every state, the network and
  * timers are drained to quiet in FIFO and in LIFO order, and the protocol's invariants are checked.
  *
- * CI runs smaller depths (MODEL_DEPTH, default per start below); `MODEL_DEPTH=7` (or `MODEL_FULL=1`)
- * runs the protocol's full depths: 7 for the synced start, 6 for the others.
+ * Every test run (CI, `pnpm test`) explores the `quick` depths: 3 for one window, 2 for two windows
+ * (about 1 s). The full depths (7 for the synced start, 6 for the other one-window starts, 5 for two
+ * windows; several minutes) run on demand with the big fuzz: `pnpm --filter @polvo/web
+ * test:sync-model`. Run it after any change to layout/panes/sync.ts or store.ts. `MODEL_DEPTH=n`
+ * sets one depth for every start.
  */
 
 const S = "space-1";
@@ -46,7 +49,8 @@ interface Start {
   docs: number[];
   remotes: number[];
   lost: boolean;
-  depth: { ci: number; full: number };
+  /** `quick`: every test run (CI); `full`: the opt-in run (`test:sync-model`). */
+  depth: { quick: number; full: number };
   /** Windows of one browser on the shared storage (default 1). */
   windows?: number;
 }
@@ -61,7 +65,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2],
     remotes: [0, 1, 2],
     lost: false,
-    depth: { ci: 4, full: 5 },
+    depth: { quick: 2, full: 5 },
     windows: 2,
   },
   {
@@ -73,7 +77,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2],
     remotes: [1, 2],
     lost: false,
-    depth: { ci: 4, full: 5 },
+    depth: { quick: 2, full: 5 },
     windows: 2,
   },
   {
@@ -85,7 +89,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2, 3],
     remotes: [0, 1, 2],
     lost: true,
-    depth: { ci: 5, full: 7 },
+    depth: { quick: 3, full: 7 },
   },
   {
     name: "synced with a refused document",
@@ -96,7 +100,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2, BAD],
     remotes: [1, 2],
     lost: false,
-    depth: { ci: 4, full: 6 },
+    depth: { quick: 3, full: 6 },
   },
   {
     name: "fresh empty device against a server with tabs",
@@ -106,7 +110,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2, 3],
     remotes: [1, 2],
     lost: false,
-    depth: { ci: 5, full: 6 },
+    depth: { quick: 3, full: 6 },
   },
   {
     name: "fresh empty device against an empty server",
@@ -116,7 +120,7 @@ const STARTS: Start[] = [
     docs: [0, 1, 2, 3],
     remotes: [1, 2],
     lost: false,
-    depth: { ci: 5, full: 6 },
+    depth: { quick: 3, full: 6 },
   },
   {
     name: "v1 tabs moved over, against an empty server",
@@ -127,13 +131,13 @@ const STARTS: Start[] = [
     docs: [0, 1, 2, 3],
     remotes: [1, 2],
     lost: false,
-    depth: { ci: 5, full: 6 },
+    depth: { quick: 3, full: 6 },
   },
 ];
 
 const FULL = process.env.MODEL_FULL === "1" || process.env.MODEL_DEPTH === "7";
 const depthOf = (s: Start) =>
-  FULL ? s.depth.full : Number(process.env.MODEL_DEPTH ?? 0) || s.depth.ci;
+  FULL ? s.depth.full : Number(process.env.MODEL_DEPTH ?? 0) || s.depth.quick;
 
 async function flush(): Promise<void> {
   for (let i = 0; i < 40; i++) await Promise.resolve();

@@ -26,6 +26,10 @@ import { startMockServer } from "./helpers";
  * The sync of the open tabs with the server (layout/panes/sync.ts, blueprint 2.9), on fake timers:
  * every row of the 2.9 table, the 400 ms debounce, one request in flight, the retry ladder, a 4xx
  * never retried, a `rev` that jumps, and two devices converging on the mock without echoing.
+ *
+ * The seeded fuzz runs 20 fixed seeds on every test run; `pnpm --filter @polvo/web
+ * test:sync-model` runs 3 000 (with the full model check). Run it after any change to
+ * layout/panes/sync.ts or store.ts; `FUZZ_SEEDS` and `FUZZ_STEPS` set other sizes.
  */
 
 const S = "space-1";
@@ -1708,11 +1712,11 @@ async function fuzzOnce(seed: number, steps: number): Promise<FuzzResult> {
 }
 
 describe("fuzz: requests out in any order", () => {
-  it("100 seeds: nothing lost to an older snapshot, the server ends on the newest document, nothing dirty, no ping-pong", async () => {
+  it("fixed seeds: nothing lost to an older snapshot, the server ends on the newest document, nothing dirty, no ping-pong", async () => {
     const failed: FuzzResult[] = [];
     let crossed = 0;
-    // FUZZ_SEEDS searches wider by hand (2 000 and more were searched); 100 run every time.
-    const seeds = Number(process.env.FUZZ_SEEDS ?? 100);
+    // 20 run every time; `test:sync-model` runs 3 000 (FUZZ_SEEDS, FUZZ_STEPS for other sizes).
+    const seeds = Number(process.env.FUZZ_SEEDS ?? 20);
     for (let seed = 1; seed <= seeds; seed++) {
       const res = await fuzzOnce(seed, Number(process.env.FUZZ_STEPS ?? 60));
       if (res.problems.length) failed.push(res);
