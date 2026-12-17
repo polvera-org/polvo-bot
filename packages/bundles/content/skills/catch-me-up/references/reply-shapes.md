@@ -6,7 +6,7 @@ Use the smallest shape that lets the owner answer in five seconds, from a phone 
 
 ```text
 **Done**
-- [project] <outcome in 12 words or fewer> (<proof: review approved, 44 tests pass>), <where it is: the preview card, the pull request, the chat with the result>
+- [project] <outcome in 12 words or fewer> (<proof: review approved, 44 tests pass>), <where it is: the attachment, the pull request, the chat with the result>
 
 **Running**
 - <one line if anything is still going; leave the block out if not>
@@ -25,7 +25,7 @@ For anything that publishes, sends a message to other people, spends more than t
 ```text
 **Approve before I act:**
 - **Action:** <send this email to X / publish the page / delete these 12 files>
-- **Preview:** <the draft, the preview card, or the list>
+- **Preview:** <the draft, the attachment, or the list>
 - **Effect:** <who sees it, or what cannot be undone>
 Reply `go`, or tell me what to change.
 ```

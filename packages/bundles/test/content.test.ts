@@ -211,6 +211,24 @@ describe("skills", () => {
     expect(s).toMatch(/You design; others build/);
   });
 
+  it("a design reaches the owner as a chat attachment, sent again after each change", () => {
+    const s = bundle.skills.find((x) => x.key === "core/design-direction")!.body;
+    // send_files only reads the run's own folders: a scratch folder outside them would be refused.
+    expect(s).not.toMatch(/scratch folder outside any repository/);
+    expect(s).toMatch(/send it to the chat with `send_files`/);
+    expect(s).toMatch(/the chat keeps the copy you sent, so a change needs a new send/);
+    expect(s).toMatch(/\*\*What:\*\* the mockup, specimen or DESIGN\.md, and the attachment that holds it/);
+    expect(s).not.toMatch(/and where it is\./);
+  });
+
+  it("no bundled content points to the retired preview card or page tools", () => {
+    for (const s of bundle.skills) {
+      const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
+      expect(text, s.key).not.toMatch(/preview card|page_deploy|page_publish|deploy a page/i);
+    }
+    for (const a of bundle.agents) expect(a.instructions, a.key).not.toMatch(/preview card|page_deploy|page_publish|deploy a page/i);
+  });
+
   it("a content brief goes to whoever makes the asset, never to a named agent or a fixed pipeline", () => {
     const s = bundle.skills.find((x) => x.key === "core/content-strategy")!;
     expect(s.body).toMatch(/hands it, as it is, to the teammate who makes the asset \(with `spawn`\)/);
@@ -234,7 +252,8 @@ describe("skills", () => {
     const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
     expect(text).not.toMatch(/path\/to|paths to|behind a file path/);
     expect(s.body).toMatch(/Never send the owner to a file path, and never retype a link/);
-    expect(s.body).toMatch(/the preview card, the pull request/);
+    expect(s.body).toMatch(/\(the attachment, the pull request, the diff in the thread/);
+    expect(s.body).toMatch(/a test count, an attachment, a pull request/);
   });
 
   it("live testing uses agent-browser and says what to do when the computer lacks it", () => {
@@ -507,7 +526,8 @@ describe("architect, researcher, clarifier and writer", () => {
     expect(p).toMatch(/one HTML file, checked at desktop, tablet and phone width/);
     expect(p).toMatch(/you do not write the production code/);
     expect(p).toMatch(/Never write a link you did not get from a tool/);
-    expect(p).toMatch(/Say which folder and file hold each piece/);
+    expect(p).toMatch(/scored with the skill's audit, then sent to the chat as an attachment/);
+    expect(p).toMatch(/If you cannot send one, name its folder and file/);
     // Pages were removed (#620): no page tools, publishing, previews or sites. The avatar seed
     // keeps its old id: the character engine draws that seed as Pixel's preset look.
     expect(pixel.tools).toEqual([]);
