@@ -83,15 +83,27 @@ function openCodeRuns(model: Record<string, unknown>): boolean {
   return !isRecord(model.api) || "chat-completions" in model.api;
 }
 
+/** OpenAI's list has no model type: drop by id what an agent cannot chat with. */
+const OPENAI_NOT_CHAT = /embedding|whisper|tts|dall-e|moderation|image|audio|realtime|transcribe|search/;
+
 const SOURCES: Record<ModelCatalogProvider, Source> = {
   openrouter: { url: "https://openrouter.ai/api/v1/models", keyed: false, price: openRouterPrice },
   // Public; crab's `/model` reads the same list (Sandcrab 0.5.0 `docs/crab.md`).
   "opencode-go": { url: "https://opencode.ai/inference/go/v1/models", keyed: false, runs: openCodeRuns, price: openCodePrice },
   opencode: { url: "https://opencode.ai/inference/openai/v1/models", keyed: false, runs: openCodeRuns, price: openCodePrice },
   subq: { url: "https://api.subq.ai/v1/models", keyed: false },
-  // 401 without a key. Ids only: every model of the account, prices not given.
-  openai: { url: "https://api.openai.com/v1/models", keyed: true },
+  // 401 without a key. Ids only, prices not given; the account's chat models only.
+  openai: {
+    url: "https://api.openai.com/v1/models",
+    keyed: true,
+    runs: (model) => typeof model.id === "string" && !OPENAI_NOT_CHAT.test(model.id),
+  },
 };
+
+/** True: the provider's list needs its key, so the caller must find and lend it. */
+export function isKeyedProvider(provider: ModelCatalogProvider): boolean {
+  return SOURCES[provider].keyed;
+}
 
 /** The body as text, or null past `MAX_BYTES`. */
 async function readCapped(body: ReadableStream<Uint8Array>): Promise<string | null> {

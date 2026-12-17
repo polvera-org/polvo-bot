@@ -2,7 +2,9 @@
 // read, the cache per provider and per key, and that a stored key goes only to the provider.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createModelCatalog } from "../src/modules/plugins/model-catalog.js";
+import { MODEL_CATALOG_PROVIDERS } from "@polvo/shared";
+
+import { createModelCatalog, isKeyedProvider } from "../src/modules/plugins/model-catalog.js";
 
 const KEY = `sk-test-${"k".repeat(40)}`;
 const lendKey = (key = KEY) => <T>(fn: (key: string) => Promise<T>) => fn(key);
@@ -124,6 +126,20 @@ describe("each provider's model list", () => {
       expect.objectContaining({ redirect: "error", headers: { authorization: `Bearer ${KEY}` } }),
     );
     expect(JSON.stringify(result)).not.toContain(KEY);
+  });
+
+  it("OpenAI: only models an agent can chat with; embedding, audio, image and search models are dropped", async () => {
+    const dropped = [
+      "text-embedding-3-small", "whisper-1", "tts-1-hd", "dall-e-3", "omni-moderation-latest",
+      "gpt-image-1", "gpt-audio", "gpt-realtime", "gpt-4o-transcribe", "gpt-4o-search-preview",
+    ];
+    answer({ data: [{ id: "gpt-6.2-sol" }, ...dropped.map((id) => ({ id })), { id: "gpt-6-luna" }] });
+    const result = await createModelCatalog()("openai", { cacheKey: "a", lend: lendKey() });
+    expect(result.items.map((m) => m.id)).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
+  });
+
+  it("names the providers whose list needs the key: OpenAI only", () => {
+    expect(MODEL_CATALOG_PROVIDERS.filter(isKeyedProvider)).toEqual(["openai"]);
   });
 
   it("a public list ignores a key it is given", async () => {

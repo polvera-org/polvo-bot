@@ -36,7 +36,7 @@ import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../../htt
 import { createRateLimiter } from "../../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../../market/service.js";
 import { factsOf, offContributes } from "./facts.js";
-import { createModelCatalog, type CatalogKey } from "./model-catalog.js";
+import { createModelCatalog, isKeyedProvider, type CatalogKey } from "./model-catalog.js";
 import { APPROVALS_KEY } from "../../plugins/registry.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
@@ -326,7 +326,9 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     async (req) => {
       const { id, provider } = req.params;
       if (!deps.kernel.manifests().some((m) => m.id === id)) throw notFound("That plugin");
-      return catalog(provider, await catalogKey(deps, spaceOf(req), id, provider));
+      // A public list needs no key: the plugin's states and credentials are not read.
+      const key = isKeyedProvider(provider) ? await catalogKey(deps, spaceOf(req), id, provider) : undefined;
+      return catalog(provider, key);
     },
   );
 

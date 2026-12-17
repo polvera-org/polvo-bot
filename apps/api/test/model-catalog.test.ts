@@ -84,6 +84,20 @@ describe.skipIf(!(await dbReachable()))("the model list route", () => {
     }
   });
 
+  it("a public list never reads the plugin's stored keys", async () => {
+    const listed = vi.spyOn(world.credentials, "list");
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(Response.json({ data: [{ id: "subq-savant-1.4" }] })),
+    );
+    try {
+      expect((await read("crabagent", "subq")).statusCode).toBe(200);
+      expect(listed).not.toHaveBeenCalled();
+    } finally {
+      listed.mockRestore();
+      fetcher.mockRestore();
+    }
+  });
+
   it("a provider with no list, or a plugin that does not exist, is refused", async () => {
     expect((await read("crabagent", "anthropic")).statusCode).toBe(400);
     expect((await read("crabagent", "openai-compatible")).statusCode).toBe(400);
