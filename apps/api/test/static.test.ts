@@ -65,6 +65,20 @@ describe("the history fallback", () => {
     }
   });
 
+  it("answers the app shell for a chat's change to a file whose name has an extension (#813)", async () => {
+    const thread = "00000000-0000-4000-8000-000000000002";
+    for (const url of [
+      `/folders/chat/${thread}/changes/-/src/lib/date.ts`,
+      `/folders/chat/${thread}/changes/00000000-0000-4000-8000-000000000001/docs/notes.v2.md`,
+      `/folders/chat/${thread}/changes/-/.github/workflows/ci.yml?pane=p_a00000a`,
+    ]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(200);
+      expect(res.body, url).toBe("<!doctype html>");
+      expect(res.headers["cache-control"], url).toBe("no-cache");
+    }
+  });
+
   it("keeps a missing asset or file a 404, outside the Files routes", async () => {
     for (const url of ["/assets/missing-123.js", "/missing.png", "/folders.html", "/foldersx/a.js"]) {
       const res = await get(url);

@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { agentSeed } from "../lib/agents";
 import { isSpaceTabId, parseSpaceTabId } from "../routes/folders/spaceUrls";
+import { isChangeContentId, parseChangeContentId } from "../routes/folders/changeUrls";
 import { isFileTabId, parseFileTabId } from "../routes/folders/urls";
 import { subjectOf } from "./places";
 import { rowStatus } from "./Roster";
@@ -25,8 +26,8 @@ export function useActiveChatId(): string | null {
 /**
  * What the app knows about each open chat: the thread list first (refreshed every 4 s, it carries
  * every main chat and each agent's newest chats), then each chat it does not carry read on its
- * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file or space
- * file tab id is never asked for: it is not a thread.
+ * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file, space file
+ * or change tab id is never asked for: it is not a thread.
  */
 export function useTabThreads(ids: readonly string[]): {
   threads: Map<string, Thread>;
@@ -37,7 +38,9 @@ export function useTabThreads(ids: readonly string[]): {
   for (const t of all.data ?? []) threads.set(t.id, t);
   const missing = all.isPending
     ? []
-    : ids.filter((id) => !isFileTabId(id) && !isSpaceTabId(id) && !threads.has(id));
+    : ids.filter(
+        (id) => !isFileTabId(id) && !isSpaceTabId(id) && !isChangeContentId(id) && !threads.has(id),
+      );
   const fetched = useThreadsById(missing);
   const gone = new Set<string>();
   missing.forEach((id, i) => {
@@ -102,6 +105,32 @@ export function describeFileTab(
     unread: 0,
     title: detail ? `${label} · ${detail}` : label,
     spoken: detail ? `${label}, in ${detail}` : label,
+  };
+}
+
+/**
+ * A chat's change to a file, as a tab: the file's name, and after it "Changes" (the chat's own name
+ * is not asked for: the tab says what it is, the pane's header says which file).
+ */
+export function describeChangeTab(id: string, at = 0): OpenChat {
+  const path = parseChangeContentId(id)?.path ?? id;
+  const label = path.split("/").pop() || path;
+  return {
+    id,
+    at,
+    thread: undefined,
+    kind: "file",
+    file: null,
+    spaceRoot: null,
+    agentId: null,
+    seed: "",
+    face: "idle",
+    label,
+    detail: "Changes",
+    status: null,
+    unread: 0,
+    title: `${label} · Changes`,
+    spoken: `${label}, changes`,
   };
 }
 

@@ -1,3 +1,9 @@
+import {
+  changeContentId,
+  changeUrl,
+  parseChangeContentId,
+  parseChangeUrl,
+} from "../../routes/folders/changeUrls";
 import { isChatFilesPath } from "../../routes/folders/chatFileUrls";
 import {
   parseSpaceFileUrl,
@@ -36,8 +42,10 @@ const TABS = "tabs";
 /** The query key naming the pane of a content open in several tabs. */
 const PANE = "pane";
 
-/** Where a content lives: `/chat/<threadId>`, a folder file's URL, or a space file's. */
+/** Where a content lives: `/chat/<threadId>`, a folder file's URL, a space file's, or a chat's change. */
 export function urlOfContent(content: string): string {
+  const change = parseChangeContentId(content);
+  if (change) return changeUrl(change);
   const space = parseSpaceTabId(content);
   if (space) return spaceFileUrl(space);
   const file = parseFileTabId(content);
@@ -66,7 +74,8 @@ const hasDotSegment = (path: string) =>
 /**
  * The content an address shows or belongs to, or null: a chat from `/chat/<id>` and anything under
  * it (its work screen keeps its tab), a folder file from `/folders/<workspaceId>/<path>`, a space
- * file from `/folders/space/<handle>/<path>`. Not a content: a bare `/folders/space`, the files sent
+ * file from `/folders/space/<handle>/<path>`, a chat's change to a file from
+ * `/folders/chat/<threadId>/changes/<folder>/<path>`. Not a content: a bare `/folders/space`, the files sent
  * to a chat (`/folders/chat/…`, #717), a folder file whose folder id is not a uuid, `/tabs/…`, a
  * path with a `.` or `..` segment.
  *
@@ -78,6 +87,8 @@ export function contentOfPath(pathname: string): string | null {
   const [, first, second] = path.split("/");
   if (first === "chat") return second && second !== "new" ? decode(second) || null : null;
   if (first !== "folders") return null;
+  const change = parseChangeUrl(path);
+  if (change) return changeContentId(change);
   const space = parseSpaceFileUrl(path);
   if (space) return spaceTabId(space);
   if (second === "space" || isChatFilesPath(path)) return null;
