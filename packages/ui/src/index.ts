@@ -297,6 +297,7 @@ export {
 } from "./components/Diff/index.js";
 export {
   TreeView,
+  type TreeDragPoint,
   type TreeItem,
   type TreeViewProps,
 } from "./components/TreeView/index.js";

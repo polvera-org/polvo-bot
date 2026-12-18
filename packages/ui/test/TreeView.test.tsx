@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -201,6 +201,203 @@ describe("TreeView", () => {
     it("a right click on a row with actions opens its menu", async () => {
       const { user } = withMenu();
       await user.pointer({ keys: "[MouseRight]", target: row("^docs") });
+      expect(await screen.findByRole("menuitem", { name: "Delete…" })).toBeInTheDocument();
+    });
+  });
+
+  describe("dragging a row", () => {
+    const files: TreeItem[] = [
+      { id: "a.ts", label: "a.ts", depth: 0, kind: "leaf", draggable: true },
+      { id: "b.ts", label: "b.ts", depth: 0, kind: "leaf" },
+      {
+        id: "c.ts",
+        label: "c.ts",
+        depth: 0,
+        kind: "leaf",
+        draggable: true,
+        actions: (
+          <Menu
+            aria-label="c actions"
+            trigger={(p) => (
+              <IconButton {...p} tabIndex={-1} size="sm" icon={<b>…</b>} aria-label="More for c" />
+            )}
+          >
+            <MenuItem onSelect={() => {}}>Delete…</MenuItem>
+          </Menu>
+        ),
+      },
+    ];
+
+    function drag(list: TreeItem[] = files) {
+      const onDragMove = vi.fn();
+      const onDrop = vi.fn();
+      const onActivate = vi.fn();
+      const view = render(
+        <TreeView
+          aria-label="Files"
+          items={list}
+          onToggle={() => {}}
+          onActivate={onActivate}
+          onDragMove={onDragMove}
+          onDrop={onDrop}
+        />,
+      );
+      return { onDragMove, onDrop, onActivate, ...view };
+    }
+    const press = (el: Element, x = 10, y = 10, button = 0) =>
+      fireEvent.mouseDown(el, { button, clientX: x, clientY: y });
+    const move = (x: number, y: number) =>
+      fireEvent.mouseMove(document, { clientX: x, clientY: y });
+
+    it("waits for 6 px, then reports every move and the drop", () => {
+      const { onDragMove, onDrop } = drag();
+      press(row("a.ts"));
+      move(14, 10);
+      expect(onDragMove).not.toHaveBeenCalled();
+      expect(row("a.ts")).not.toHaveClass("polvo-tree__row--dragging");
+      move(20, 10);
+      expect(onDragMove).toHaveBeenLastCalledWith("a.ts", { x: 20, y: 10 });
+      expect(row("a.ts")).toHaveClass("polvo-tree__row--dragging");
+      move(60, 40);
+      expect(onDragMove).toHaveBeenLastCalledWith("a.ts", { x: 60, y: 40 });
+      fireEvent.mouseUp(document, { clientX: 61, clientY: 41 });
+      expect(onDrop).toHaveBeenCalledExactlyOnceWith("a.ts", { x: 61, y: 41 });
+      expect(row("a.ts")).not.toHaveClass("polvo-tree__row--dragging");
+      // the drop ends the drag: later moves report nothing
+      onDragMove.mockClear();
+      move(90, 90);
+      expect(onDragMove).not.toHaveBeenCalled();
+    });
+
+    it("swallows the click the release makes on the row, but not a later one", async () => {
+      const { onDrop, onActivate } = drag();
+      press(row("a.ts"));
+      move(40, 10);
+      fireEvent.mouseUp(row("a.ts"), { clientX: 40, clientY: 10 });
+      fireEvent.click(row("a.ts"));
+      expect(onDrop).toHaveBeenCalledTimes(1);
+      expect(onActivate).not.toHaveBeenCalled();
+      await new Promise((r) => setTimeout(r, 5));
+      fireEvent.click(row("a.ts"));
+      expect(onActivate).toHaveBeenCalledWith("a.ts");
+    });
+
+    it("a press that never moves 6 px is a click", () => {
+      const { onDragMove, onDrop, onActivate } = drag();
+      press(row("a.ts"));
+      move(13, 12);
+      fireEvent.mouseUp(row("a.ts"), { clientX: 13, clientY: 12 });
+      fireEvent.click(row("a.ts"));
+      expect(onDragMove).not.toHaveBeenCalled();
+      expect(onDrop).not.toHaveBeenCalled();
+      expect(onActivate).toHaveBeenCalledWith("a.ts");
+    });
+
+    it("ignores rows that are not draggable, other buttons and disabled rows", () => {
+      const { onDragMove, onDrop } = drag([
+        ...files,
+        { id: "d.ts", label: "d.ts", depth: 0, kind: "leaf", draggable: true, disabled: true },
+      ]);
+      press(row("b.ts"));
+      move(50, 10);
+      fireEvent.mouseUp(document, { clientX: 50, clientY: 10 });
+      press(row("a.ts"), 10, 10, 2);
+      move(50, 10);
+      fireEvent.mouseUp(document, { clientX: 50, clientY: 10 });
+      press(row("d.ts"));
+      move(50, 10);
+      fireEvent.mouseUp(document, { clientX: 50, clientY: 10 });
+      expect(onDragMove).not.toHaveBeenCalled();
+      expect(onDrop).not.toHaveBeenCalled();
+    });
+
+    it("does not start from the row's actions", () => {
+      const { onDragMove, onDrop } = drag();
+      press(row("c.ts").querySelector(".polvo-tree__actions button")!);
+      move(50, 10);
+      fireEvent.mouseUp(document, { clientX: 50, clientY: 10 });
+      expect(onDragMove).not.toHaveBeenCalled();
+      expect(onDrop).not.toHaveBeenCalled();
+    });
+
+    it("does not start from a link or an input inside the row", () => {
+      const { onDragMove } = drag([
+        { id: "l", label: <a href="/x">link</a>, depth: 0, kind: "leaf", draggable: true },
+        { id: "i", label: <input aria-label="name" />, depth: 0, kind: "leaf", draggable: true },
+      ]);
+      press(screen.getByRole("link", { name: "link" }));
+      move(50, 10);
+      fireEvent.mouseUp(document);
+      press(screen.getByRole("textbox", { name: "name" }));
+      move(50, 10);
+      fireEvent.mouseUp(document);
+      expect(onDragMove).not.toHaveBeenCalled();
+    });
+
+    it("Escape cancels with null, drops nothing, and still swallows the release click", () => {
+      const { onDragMove, onDrop, onActivate } = drag();
+      press(row("a.ts"));
+      move(40, 10);
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onDragMove).toHaveBeenLastCalledWith("a.ts", null);
+      expect(row("a.ts")).not.toHaveClass("polvo-tree__row--dragging");
+      const calls = onDragMove.mock.calls.length;
+      move(80, 10);
+      expect(onDragMove).toHaveBeenCalledTimes(calls);
+      fireEvent.mouseUp(row("a.ts"), { clientX: 80, clientY: 10 });
+      fireEvent.click(row("a.ts"));
+      expect(onDrop).not.toHaveBeenCalled();
+      expect(onActivate).not.toHaveBeenCalled();
+    });
+
+    it("Escape before the threshold is left alone", () => {
+      const { onDragMove } = drag();
+      press(row("a.ts"));
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(onDragMove).not.toHaveBeenCalled();
+    });
+
+    it("a window blur cancels with null", () => {
+      const { onDragMove, onDrop } = drag();
+      press(row("a.ts"));
+      move(40, 10);
+      fireEvent.blur(window);
+      expect(onDragMove).toHaveBeenLastCalledWith("a.ts", null);
+      move(80, 10);
+      fireEvent.mouseUp(document);
+      expect(onDrop).not.toHaveBeenCalled();
+      expect(onDragMove).toHaveBeenCalledTimes(2);
+    });
+
+    it("unmounting mid-drag cancels with null and leaves no listener behind", () => {
+      const { onDragMove, onDrop, unmount } = drag();
+      press(row("a.ts"));
+      move(40, 10);
+      unmount();
+      expect(onDragMove).toHaveBeenLastCalledWith("a.ts", null);
+      const calls = onDragMove.mock.calls.length;
+      move(80, 10);
+      fireEvent.mouseUp(document);
+      expect(onDragMove).toHaveBeenCalledTimes(calls);
+      expect(onDrop).not.toHaveBeenCalled();
+    });
+
+    it("keeps the keyboard: arrows, Enter and the context menu key work on a draggable row", async () => {
+      const { onActivate } = drag();
+      const user = userEvent.setup();
+      row("a.ts").focus();
+      await user.keyboard("{ArrowDown}");
+      expect(row("b.ts")).toHaveFocus();
+      await user.keyboard("{ArrowUp}{Enter}");
+      expect(onActivate).toHaveBeenCalledWith("a.ts");
+      row("c.ts").focus();
+      await user.keyboard("{Shift>}{F10}{/Shift}");
       expect(await screen.findByRole("menuitem", { name: "Delete…" })).toBeInTheDocument();
     });
   });

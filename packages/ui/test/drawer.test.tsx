@@ -164,7 +164,7 @@ describe("Drawer", () => {
   });
 
   describe("side end", () => {
-    const open = async (onClose = vi.fn()) => {
+    const open = (onClose = vi.fn()) => {
       render(
         <Drawer open onClose={onClose} label="Files" side="end">
           <button type="button">Inside</button>
@@ -173,8 +173,8 @@ describe("Drawer", () => {
       return screen.getByRole("dialog", { name: "Files" });
     };
 
-    it("marks the panel as end-anchored; the default has no marker", async () => {
-      const panel = await open();
+    it("marks the panel as end-anchored; the default has no marker", () => {
+      const panel = open();
       expect(panel).toHaveClass("polvo-drawer__panel--end");
       render(<Drawer open onClose={() => {}} label="Start" />);
       expect(screen.getByRole("dialog", { name: "Start" })).not.toHaveClass(
@@ -182,9 +182,9 @@ describe("Drawer", () => {
       );
     });
 
-    it("closes on a swipe toward the end edge, not toward the start edge", async () => {
+    it("closes on a swipe toward the end edge, not toward the start edge", () => {
       const onClose = vi.fn();
-      const panel = await open(onClose);
+      const panel = open(onClose);
       pointer(panel, "pointerdown", 200, 300, 0);
       pointer(panel, "pointermove", 100, 305, 900);
       expect(onClose).not.toHaveBeenCalled();
@@ -194,9 +194,9 @@ describe("Drawer", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it("ignores a vertical drag and closes on a short fast swipe", async () => {
+    it("ignores a vertical drag and closes on a short fast swipe", () => {
       const onClose = vi.fn();
-      const panel = await open(onClose);
+      const panel = open(onClose);
       pointer(panel, "pointerdown", 200, 300, 0);
       pointer(panel, "pointermove", 210, 420, 50);
       expect(onClose).not.toHaveBeenCalled();
@@ -206,9 +206,9 @@ describe("Drawer", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it("reads the end edge from the panel's direction: right to left closes on dx < 0", async () => {
+    it("reads the end edge from the panel's direction: right to left closes on dx < 0", () => {
       const onClose = vi.fn();
-      const panel = await open(onClose);
+      const panel = open(onClose);
       panel.style.direction = "rtl";
       pointer(panel, "pointerdown", 200, 300, 0);
       pointer(panel, "pointermove", 280, 305, 900);
