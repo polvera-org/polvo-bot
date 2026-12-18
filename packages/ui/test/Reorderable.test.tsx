@@ -217,6 +217,69 @@ describe("Reorderable", () => {
     alpha.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
   });
+
+  it("swallows the immediate click on the carried item, then allows the next real click", async () => {
+    const onActivate = vi.fn();
+    render(<Harness onActivate={onActivate} />);
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 10 });
+    // browser's synchronous post-mouseup click on the same item is swallowed
+    fireEvent.click(alpha);
+    expect(onActivate).not.toHaveBeenCalled();
+    // a later real click on the same item works
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(alpha);
+    expect(onActivate).toHaveBeenCalledWith("a");
+  });
+
+  it("does not swallow a click on another control immediately after a drag ends", () => {
+    const onOutside = vi.fn();
+    render(
+      <>
+        <Reorderable
+          items={ITEMS}
+          axis="horizontal"
+          onReorder={() => undefined}
+          renderItem={(item) => <button type="button">{item.label}</button>}
+        />
+        <button type="button" onClick={onOutside}>
+          Outside
+        </button>
+      </>,
+    );
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 200, clientY: 200 });
+    fireEvent.click(screen.getByRole("button", { name: "Outside" }));
+    expect(onOutside).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears its post-drag click guard on unmount", () => {
+    const onNext = vi.fn();
+    const { unmount } = render(
+      <Reorderable
+        items={ITEMS}
+        axis="horizontal"
+        onReorder={() => undefined}
+        renderItem={(item) => <button type="button">{item.label}</button>}
+      />,
+    );
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 10 });
+    unmount();
+    render(
+      <button type="button" onClick={onNext}>
+        Next
+      </button>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Reorderable: carried out of the list", () => {

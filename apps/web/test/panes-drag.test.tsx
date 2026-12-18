@@ -56,15 +56,8 @@ function drag(from: Element, to: { x: number; y: number }, hold = false) {
   if (!hold) fireEvent.mouseUp(document, { clientX: to.x, clientY: to.y });
 }
 
-/** The 8-pane group is the heaviest render here: a loaded runner needs more than the 1 s default. */
-const SLOW_RENDER_MS = 5000;
-
 const tabNamed = async (name: RegExp) =>
-  within(await screen.findByRole("tablist", { name: "Open chats" })).findByRole(
-    "tab",
-    { name },
-    { timeout: SLOW_RENDER_MS },
-  );
+  within(await screen.findByRole("tablist", { name: "Open chats" })).findByRole("tab", { name });
 const headOf = (leafId: string) =>
   document.querySelector<HTMLElement>(`[data-leaf="${leafId}"] .pane__title`)!;
 const preview = () => document.querySelector(".drop-preview__fill");
@@ -204,18 +197,15 @@ describe("dragging a plain tab onto a pane", () => {
     );
     renderApp(`/chat/${REVIEW}`, polvera);
     fireEvent.click(await tabNamed(/^Full/));
-    await waitFor(
-      () => expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
-      { timeout: SLOW_RENDER_MS },
+    await waitFor(() =>
+      expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
     );
     BOXES[paneId("e7")] = { left: 400, top: 100, width: 400, height: 300 };
     layOut();
     drag(await tabNamed(/^Review/), { x: 790, y: 250 }, true);
     expect(preview()).toBeNull();
     fireEvent.mouseUp(document, { clientX: 790, clientY: 250 });
-    expect(
-      await screen.findByText(refusalWords("cap"), undefined, { timeout: SLOW_RENDER_MS }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(refusalWords("cap"))).toBeInTheDocument();
     delete BOXES[paneId("e7")];
   });
 
@@ -228,17 +218,14 @@ describe("dragging a plain tab onto a pane", () => {
     renderApp(`/chat/${REVIEW}`, polvera);
     await tabNamed(/^Full/);
     fireEvent.click(await tabNamed(/^Full/));
-    await waitFor(
-      () => expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
-      { timeout: SLOW_RENDER_MS },
+    await waitFor(() =>
+      expect(document.querySelector(`[data-leaf="${paneId("e7")}"]`)).not.toBeNull(),
     );
     BOXES[paneId("e7")] = { left: 400, top: 100, width: 400, height: 300 };
     layOut();
     const before = JSON.stringify(layout());
     drag(await tabNamed(/^Review/), { x: 790, y: 250 });
-    expect(
-      await screen.findByText(refusalWords("cap"), undefined, { timeout: SLOW_RENDER_MS }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(refusalWords("cap"))).toBeInTheDocument();
     expect(JSON.stringify(layout())).toBe(before);
     delete BOXES[paneId("e7")];
   });
