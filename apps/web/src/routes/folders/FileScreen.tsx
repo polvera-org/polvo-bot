@@ -21,8 +21,8 @@ import { useFolderFile, useFolderFrame, useFolderImage } from "../../api/folders
 import { useWorkspaces } from "../../api/settings";
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
+import { useFilesPanel } from "../../layout/filesPanel";
 import { useLayoutStore } from "../../layout/panes/store";
-import { useIsPhone } from "../../lib/viewport";
 import { fileIconOf } from "./fileKind";
 import {
   FileViewer,
@@ -49,7 +49,7 @@ export function FileHeader({
   meta,
   stale,
 }: {
-  crumbs: readonly { label: string; to?: string; truncate?: boolean }[];
+  crumbs: readonly { label: string; to?: string; onClick?: () => void; truncate?: boolean }[];
   meta?: ReactNode;
   stale?: string | null;
 }) {
@@ -60,7 +60,9 @@ export function FileHeader({
           {crumbs.map((c, i) => (
             <li
               key={`${i}:${c.label}`}
-              className={c.truncate ? "file-head__crumb file-head__crumb--clip" : "file-head__crumb"}
+              className={
+                c.truncate ? "file-head__crumb file-head__crumb--clip" : "file-head__crumb"
+              }
               title={c.truncate ? c.label : undefined}
               aria-current={i === crumbs.length - 1 ? "page" : undefined}
             >
@@ -68,6 +70,14 @@ export function FileHeader({
                 <Link className="polvo-link" to={c.to}>
                   {c.label}
                 </Link>
+              ) : c.onClick ? (
+                <button
+                  type="button"
+                  className="polvo-link file-head__crumb-btn"
+                  onClick={c.onClick}
+                >
+                  {c.label}
+                </button>
               ) : (
                 c.label
               )}
@@ -109,11 +119,15 @@ export function CopyPathButton({ text }: { text: string }) {
 /** `/folders/:workspaceId/*` when the address names no file of a folder. */
 export function NotAFolderFile() {
   return (
-    <PageScaffold title="File" back="/folders" width="wide" padded={false}>
+    <PageScaffold title="File" back="/" backOn="phone" width="wide" padded={false}>
       <ViewerNotice
         icon={FileXIcon}
         title="This isn't a file polvo can open."
-        action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
+        action={
+          <Link className="polvo-link" to="/">
+            Back to Workspace
+          </Link>
+        }
       />
     </PageScaffold>
   );
@@ -128,8 +142,6 @@ export function FilePane({ workspaceId, path }: { workspaceId: string; path: str
 }
 
 function FolderFile({ id, path }: { id: string; path: string }) {
-  // Up: on a phone the folder's own list (no sidebar beside the file); wide, the sidebar's root.
-  const phone = useIsPhone();
   const name = path.slice(path.lastIndexOf("/") + 1);
   const source = useFolderSource(id);
   const { toast } = useToast();
@@ -142,7 +154,8 @@ function FolderFile({ id, path }: { id: string; path: string }) {
   return (
     <PageScaffold
       title={name}
-      back={phone ? `/folders/${id}` : "/folders"}
+      back="/"
+      backOn="phone"
       width="full"
       padded={false}
       media={<Icon icon={fileIconOf(path)} size={20} />}
@@ -175,6 +188,7 @@ function FileBody({
   source: ReturnType<typeof useFolderSource>;
 }) {
   const workspaces = useWorkspaces();
+  const files = useFilesPanel();
   const folder = workspaces.data?.find((w) => w.id === id);
   if (source.isPending) return <ViewerSkeleton />;
   if (source.isError) {
@@ -182,7 +196,11 @@ function FileBody({
     return <LoadFailed err={source.error} onRetry={() => void source.refetch()} />;
   }
   const crumbs = (last: string[]) => [
-    { label: folder?.name ?? "Folder", to: `/folders/${encodeURIComponent(id)}` },
+    // Opens Files on this folder and keeps the file open: no navigation.
+    {
+      label: folder?.name ?? "Folder",
+      onClick: () => files?.open({ revealWorkspaceId: id }),
+    },
     ...last.map((label) => ({ label })),
   ];
   const parts = path.split("/");
@@ -205,7 +223,7 @@ function FileBody({
   );
 }
 
-type Crumbs = { label: string; to?: string }[];
+type Crumbs = { label: string; to?: string; onClick?: () => void }[];
 
 /** The folder is gone from the list (deleted), or never was. */
 function FolderGone() {
@@ -214,7 +232,11 @@ function FolderGone() {
       icon={FolderSimpleDashedIcon}
       title="This folder isn't here any more."
       description="It was removed from this space."
-      action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
+      action={
+        <Link className="polvo-link" to="/">
+          Back to Workspace
+        </Link>
+      }
     />
   );
 }
@@ -252,7 +274,7 @@ function FileGone({ id, path, branch }: { id: string; path: string; branch: stri
         <Button
           onClick={() => {
             tabs.closeContent(fileTabId(id, path));
-            void navigate("/folders");
+            void navigate("/");
           }}
         >
           Close tab
@@ -272,7 +294,11 @@ function FolderProblem({ reason }: { reason: string }) {
     <ViewerNotice
       icon={FolderSimpleDashedIcon}
       title={words}
-      action={<Link className="polvo-link" to="/settings/workspaces">Open Folders settings</Link>}
+      action={
+        <Link className="polvo-link" to="/settings/workspaces">
+          Open Folders settings
+        </Link>
+      }
     />
   );
 }
@@ -338,7 +364,13 @@ function CopyImage(p: { id: string; path: string; bytes: number; mime: string })
 }
 
 /** A page or PDF framed from where `src` serves it. */
-export function Framed({ frame, src }: { frame: FramePreview; src: { src: string | null; failed: boolean } }) {
+export function Framed({
+  frame,
+  src,
+}: {
+  frame: FramePreview;
+  src: { src: string | null; failed: boolean };
+}) {
   const name = frame.path.slice(frame.path.lastIndexOf("/") + 1);
   return frame.kind === "html" ? (
     <HtmlFrame {...src} name={name} />

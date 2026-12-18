@@ -1,4 +1,4 @@
-/* The Folders sidebar (FoldersSidebar.tsx) under the sidebar's band, laid out like the chat list
+/* The Files panel (FoldersSidebar.tsx), the right sidebar and drawer, laid out like the chat list
    (layout.css .roster__scroll): the same inset around the rows, the same small mono title with
    the rows' own indent, the kit's small icon buttons. Tokens only. */
 
@@ -9,16 +9,6 @@
   min-width: 0;
   min-height: 0;
 }
-.folders-home--phone {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-}
-.folders-home--phone > .folders-side {
-  padding-top: var(--polvo-top-edge, 0);
-}
 .folders-side__bar {
   display: flex;
   flex: none;
@@ -28,20 +18,26 @@
   min-height: 44px;
   padding: var(--polvo-space-1) var(--polvo-space-2) var(--polvo-space-1) var(--polvo-space-3);
 }
+/* the docked column: its band is as tall and as sunken as the two bars beside it, so the top of the
+   window stays one band */
+.folders-side--sidebar > .folders-side__bar {
+  box-sizing: border-box;
+  height: var(--shell-bar-h);
+  min-height: 0;
+  padding-top: var(--polvo-top-edge);
+  padding-bottom: 0;
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+}
+/* the drawer: a plain band with the close button at its end, (the drawer panel keeps clear of the status bar) */
+.folders-side--drawer > .folders-side__bar {
+  border-bottom: 1px solid var(--polvo-border);
+}
 .folders-side__title {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   font-weight: var(--polvo-label-weight);
-}
-/* On a phone it is the screen's title: left, in the heading face, like every other section. */
-.folders-home--phone .folders-side__title {
-  font-family: var(--polvo-font-heading);
-  font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-heading-weight);
-  letter-spacing: var(--polvo-heading-tracking-sm);
-  text-transform: none;
-  color: var(--polvo-text);
 }
 .folders-side__actions {
   display: flex;

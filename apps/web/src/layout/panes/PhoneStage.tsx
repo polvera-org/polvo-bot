@@ -1,4 +1,5 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { Icon, IconButton, PaneGlyph, WindowTab, WindowTabs } from "@polvo/ui";
 import {
   useEffect,
@@ -13,6 +14,7 @@ import { useLocation } from "react-router";
 import { useGoBack } from "../../lib/back";
 import { useIsPhone } from "../../lib/viewport";
 import { parentOfThread } from "../../routes/chat/parent";
+import { useFilesPanel } from "../filesPanel";
 import { OpenChatsButton } from "../OpenChatsMenu";
 import { groupSpoken, groupState, TabMark, tabHint, TabMedia } from "../TabStrip";
 import type { OpenChat } from "../useTabThreads";
@@ -346,7 +348,7 @@ export function pairRects(tab: Pick<StageTab, "root" | "focus">): {
 /** Where Up goes from the pane on screen: the chat list (or its parent), never a pair. */
 function upOf(chat: OpenChat | null): string {
   if (!chat) return "/";
-  if (chat.kind === "file" || chat.kind === "space") return "/folders";
+  if (chat.kind === "file" || chat.kind === "space") return "/";
   return chat.thread ? parentOfThread(chat.thread, true) : "/";
 }
 
@@ -360,6 +362,7 @@ export function PhoneHeader() {
   const { tabs, activeTab, activeLeafId, selectTab } = useStage();
   const { pathname } = useLocation();
   const phone = useIsPhone();
+  const files = useFilesPanel();
   const strip = useRef<HTMLDivElement>(null);
   const active = activeTab?.id ?? null;
   const pane = activeTab?.panes.find((p) => p.leafId === activeLeafId) ?? null;
@@ -420,6 +423,15 @@ export function PhoneHeader() {
         })}
       </WindowTabs>
       {group ? <OpenChatsButton /> : null}
+      {files ? (
+        <IconButton
+          icon={<Icon icon={FolderIcon} />}
+          aria-label="Files"
+          aria-controls={files.id}
+          aria-expanded={files.isOpen}
+          onClick={() => files.open()}
+        />
+      ) : null}
     </header>
   );
 }

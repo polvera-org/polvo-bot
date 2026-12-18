@@ -1,5 +1,4 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
@@ -9,7 +8,6 @@ import type { CallScreenArea, NavSectionId } from "@polvo/shared";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
-import { tabAddressOf } from "./panes/address";
 
 /**
  * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
@@ -19,7 +17,7 @@ import { tabAddressOf } from "./panes/address";
  * GitHub (the repositories the bot account reaches, #625) is the app's one GitHub entry.
  */
 export type PlaceId =
-  "overview" | "chats" | "review" | "automations" | "folders" | "github" | "settings";
+  "overview" | "chats" | "review" | "automations" | "github" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -28,6 +26,8 @@ export interface Place {
   to: string;
   /** A Phosphor glyph, bold unless asked otherwise (`weight="fill"` marks the current place). */
   icon: IconGlyph;
+  /** Other words the jump sheet finds the place by (its old name). */
+  keywords?: string;
   /** Pinned to the foot of the strip. */
   foot?: boolean;
 }
@@ -39,10 +39,9 @@ export const PLACES: readonly Place[] = [
     to: "/office",
     icon: house(HouseIcon),
   },
-  { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
+  { id: "chats", label: "Workspace", to: "/", icon: house(ChatCircleIcon), keywords: "chats" },
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
-  { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon) },
   { id: "github", label: "GitHub", to: "/github", icon: house(GithubLogoIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
@@ -92,7 +91,10 @@ const SEGMENTS: Record<string, PlaceId> = {
   office: "overview",
   review: "review",
   automations: "automations",
-  folders: "folders",
+  // File panes, and the Files sidebar's old address, are part of the Workspace.
+  folders: "chats",
+  // An empty pane's address (`/tabs/<id>`) keeps Workspace lit.
+  tabs: "chats",
   github: "github",
   settings: "settings",
   agents: "settings",
@@ -106,9 +108,6 @@ const clean = (pathname: string) => pathname.replace(/\/+$/, "") || "/";
 
 /** The place a path belongs to, or null for a path the app does not know. */
 export function placeOf(pathname: string): PlaceId | null {
-  // An empty pane's "Or browse your files" (`/tabs/<id>/files`) is the Folders place's sidebar
-  // beside that pane; any other empty pane address belongs to no place.
-  if (tabAddressOf(pathname)?.files) return "folders";
   return SEGMENTS[clean(pathname).split("/")[1] ?? ""] ?? null;
 }
 
@@ -154,7 +153,7 @@ export function areaOf(pathname: string): CallScreenArea {
  * in a screen report when the screen on show gave none.
  */
 export const AREA_NAMES: Record<CallScreenArea, string> = {
-  home: "Chats",
+  home: "Workspace",
   chat: "Chat",
   call: "Call",
   agents: "Agents",

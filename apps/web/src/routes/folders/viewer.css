@@ -35,6 +35,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* a crumb that acts in place (opens Files on its folder) reads as the link beside it */
+.file-head__crumb-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
 .file-head__crumb + .file-head__crumb::before {
   content: "›";
   color: var(--polvo-text-subtle);

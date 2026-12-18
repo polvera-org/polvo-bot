@@ -30,14 +30,14 @@ export function ChatFileScreen() {
   const ref = parseChatFileUrl(useLocation().pathname);
   if (!ref) {
     return (
-      <PageScaffold title="File" back="/folders" width="full" padded={false}>
+      <PageScaffold title="File" back="/" backOn="phone" width="full" padded={false}>
         <div className="file-screen">
           <ViewerNotice
             icon={FileXIcon}
             title="This isn't a file polvo can open."
             action={
-              <Link className="polvo-link" to="/folders">
-                Back to Folders
+              <Link className="polvo-link" to="/">
+                Back to Workspace
               </Link>
             }
           />

@@ -6,7 +6,7 @@ import { useAgents, useWorkspaces } from "../../api";
 import { useAgentStatus } from "../../api/agentProfile";
 import { useSpaceRoots } from "../../api/spaceFiles";
 import { getTabLayout, putTabLayout } from "../../api/tabLayout";
-import { useIsPhone } from "../../lib/viewport";
+import { useIsDesktop, useIsPhone } from "../../lib/viewport";
 import { isSpaceTabId, parseSpaceTabId } from "../../routes/folders/spaceUrls";
 import { isChangeContentId } from "../../routes/folders/changeUrls";
 import { isFileTabId, parseFileTabId } from "../../routes/folders/urls";
@@ -38,6 +38,7 @@ import {
   prune,
   reorderTabs,
 } from "./ops";
+import { filesDrawerState } from "../filesPanel";
 import { layoutStore, useLayoutStore, type DropNotice } from "./store";
 import { ask } from "./guard";
 import { startSync } from "./sync";
@@ -257,8 +258,7 @@ export function useStage(): Stage {
     const state: ClosesTab = { closesTab: tabId };
     if (nextTab) void navigate(urlOfTab(nextTab, store.layout), { replace: true, state });
     else {
-      const home = active !== null && (parseFileTabId(active) !== null || isSpaceTabId(active));
-      void navigate(home ? "/folders" : "/", { replace: true, state });
+      void navigate("/", { replace: true, state });
       focusNewChat();
     }
   };
@@ -394,6 +394,11 @@ function useSyncLayout(spaceId: string | null, active: { current: string | null 
   );
 }
 
+/** The state an arrival at an old `/tabs/<id>/files` carries on a drawer layout. */
+const FILES_ARRIVAL = filesDrawerState();
+const filesArrival = (pathname: string, desktop: boolean) =>
+  !desktop && tabAddressOf(pathname)?.files === true ? FILES_ARRIVAL : undefined;
+
 /**
  * Keeps the invariants of the open tabs (docs/plans/chat-shell.design.md, section 4), and their
  * sync with the server. Mounted once, by the shell, on every width: the phone has no strip but
@@ -423,6 +428,9 @@ export function useKeepStage(): void {
   useSyncLayout(spaceId, activeRef);
   // An empty pane's address, `/tabs/<id>`: the tab it names, as a string the effect can key on.
   const tabAddress = tabAddressOf(pathname)?.tabId ?? null;
+  // An old `/tabs/<id>/files` bookmark asks for Files: the drawer's entry rides on the replace
+  // (the docked sidebar opens from the shell).
+  const filesState = filesArrival(pathname, useIsDesktop());
   const contents = contentsOf(layout);
   const { threads, gone } = useTabThreads(contents);
   const workspaces = useWorkspaces().data;
@@ -478,7 +486,7 @@ export function useKeepStage(): void {
         change((l) => (whereIs(l, active) ? l : openContent(l, active, "tab", Date.now()).layout));
       } else {
         const now = resolveArrival(layoutStore.read(spaceId).layout, address, onStage.current, 0);
-        if (now.kind === "replace") void navigate(now.to, { replace: true });
+        if (now.kind === "replace") void navigate(now.to, { replace: true, state: filesState });
       }
       return;
     }
@@ -492,11 +500,13 @@ export function useKeepStage(): void {
     });
     if (!arrival) return;
     if (arrival.kind === "stage") onStage.current = arrival.place.tabId;
-    else if (arrival.kind === "replace") void navigate(arrival.to, { replace: true });
+    else if (arrival.kind === "replace") {
+      void navigate(arrival.to, { replace: true, state: filesState });
+    }
     else if (arrival.kind === "refused") {
       toast({ id: "panes-refused", title: refusalWords(arrival.refused), variant: "info" });
     }
-  }, [spaceId, active, tabAddress, pathname, address, canOpen, remoteRev, change, navigate, toast]);
+  }, [spaceId, active, tabAddress, pathname, address, canOpen, remoteRev, change, navigate, toast, filesState]);
 
   const goneKey = [...gone].join(" ");
   // On screen: every pane of the tab on stage, a pane hidden by zoom too (it is mounted, and the

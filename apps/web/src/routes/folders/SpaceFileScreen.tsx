@@ -40,21 +40,21 @@ import { FileViewer, ViewerNotice, ViewerSkeleton, type FramePreview } from "./F
 
 import "./space-edit.css";
 
-const backToFolders = (
-  <Link className="polvo-link" to="/folders">
-    Back to Folders
+const backToWorkspace = (
+  <Link className="polvo-link" to="/">
+    Back to Workspace
   </Link>
 );
 
 /** `/folders/space/*` when the address names no space file (a bare handle, a bad segment). */
 export function NotASpaceFile() {
   return (
-    <PageScaffold title="File" back="/folders" width="full" padded={false}>
+    <PageScaffold title="File" back="/" backOn="phone" width="full" padded={false}>
       <div className="file-screen">
         <ViewerNotice
           icon={FileXIcon}
           title="This isn't a file polvo can open."
-          action={backToFolders}
+          action={backToWorkspace}
         />
       </div>
     </PageScaffold>
@@ -191,7 +191,7 @@ function ReadFailure({
         icon={FolderSimpleDashedIcon}
         title="This folder isn't here any more."
         description="It was removed from this space."
-        action={backToFolders}
+        action={backToWorkspace}
       />
     );
   }
@@ -201,7 +201,7 @@ function ReadFailure({
         icon={FileXIcon}
         title="This file isn't here any more."
         description="It was moved, renamed or deleted."
-        action={backToFolders}
+        action={backToWorkspace}
       />
     );
   }
@@ -427,9 +427,7 @@ function DiscardDialog({
 }
 
 function SpaceFile({ path }: { path: string }) {
-  // Up: on a phone the space's folder list (no sidebar beside the file); wide, the sidebar's root.
   const phone = useIsPhone();
-  const up = phone ? "/folders/space" : "/folders";
   const handle = path.split("/")[0] ?? "";
   // the folder-relative path: what Copy path puts on the clipboard, never the handle
   const rest = path.slice(handle.length + 1);
@@ -505,7 +503,8 @@ function SpaceFile({ path }: { path: string }) {
     <PageScaffold
       title={name}
       documentTitle={label ? `${name} · ${label}` : name}
-      back={up}
+      back="/"
+      backOn="phone"
       width="full"
       padded={false}
       media={<Icon icon={fileIconOf(name)} size={20} />}
@@ -534,7 +533,7 @@ function SpaceFile({ path }: { path: string }) {
         onClose={() => setDeleting(false)}
         onDeleted={() => {
           toast({ title: `${name} deleted` });
-          void navigate(up, { replace: true });
+          void navigate("/", { replace: true });
         }}
       />
     </PageScaffold>

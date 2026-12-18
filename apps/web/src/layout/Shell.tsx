@@ -1,4 +1,5 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Fab, Icon, IconButton } from "@polvo/ui";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -8,12 +9,16 @@ import { useKeepThreadsFresh, usePushPresence } from "../api";
 import { useRecordNav } from "../lib/navLedger";
 import { useNotificationClicks } from "../lib/push";
 import { useViewport, type Viewport } from "../lib/viewport";
+import { FoldersPane } from "../routes/folders/FoldersSidebar";
 import { BarSlot } from "./barSlot";
 import { CallBar, useCallBarShown } from "./CallBar";
+import { FilesDrawer, useFilesDrawerControl } from "./FilesDrawer";
+import { FilesPanelContext } from "./filesPanel";
 import { JumpSheet } from "./JumpSheet";
 import { LiveCallProvider } from "./LiveCall";
 import { PlaceStrip } from "./MainDock";
 import { MenuButton } from "./MenuButton";
+import { tabAddressOf } from "./panes/address";
 import { PhoneHeader } from "./panes/PhoneStage";
 import { useKeepStage } from "./panes/useStage";
 import { NavDrawer, NavDrawerProvider, useNavDrawerControl } from "./NavDrawer";
@@ -21,10 +26,12 @@ import { Roster } from "./Roster";
 import { ScreenReport } from "./ScreenReport";
 import { SidebarHandle } from "./SidebarHandle";
 import { SidebarRoot } from "./sidebarRoot";
+import { placeOf } from "./places";
 import { sidebarOf } from "./sidebars";
-import { useSidebarWidth } from "./sidebarWidth";
+import { defaultWidth, FILES_DEFAULT, RIGHT_FILES_SIDEBAR, useSidebarWidths } from "./sidebarWidth";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { TopBar } from "./TopBar";
+import { useFilesPanelControl } from "./useFilesPanelControl";
 
 /**
  * A route can ask for the whole width on a tablet by setting `handle: { focus: true }` in its
@@ -68,40 +75,70 @@ export function Shell() {
 }
 
 /**
- * The sidebar's side of the frame: the place's own sidebar where there is room for one beside the
+ * The sidebars' side of the frame: the place's own sidebar where there is room for one beside the
  * page (null for the agents), the list it shows for `PageScaffold` (null where it is not beside
- * the page), and its resizable edge. A drag shows its width on the frame element directly (no
- * render per move, `SidebarHandle`); its end commits it to `useSidebarWidth`.
+ * the page), their resizable edges, and the files sidebar's (`docked`, desktop in the Workspace).
+ * A drag shows its width on the frame element directly (no render per move, `SidebarHandle`); its
+ * end commits it to `useSidebarWidths`, which also keeps the two from squeezing the stage.
  */
-function useSidebar(pathname: string, viewport: Viewport, focus: boolean) {
+function useSidebar(pathname: string, viewport: Viewport, focus: boolean, docked: boolean) {
   const phone = viewport === "phone";
   const sidebar = phone ? null : sidebarOf(pathname);
   const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
-  const width = useSidebarWidth(viewport === "tablet" ? "tablet" : "desktop");
+  const sized = viewport === "tablet" ? "tablet" : "desktop";
+  const { left, right } = useSidebarWidths(sized, docked);
   const [resizing, setResizing] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
-  const preview = useCallback(
+  const previewLeft = useCallback(
     (w: number) => frameRef.current?.style.setProperty("--shell-side-w", `${w}px`),
     [],
   );
-  // A picked width only; without one the frame's own widths apply (layout.css).
-  const frameStyle =
-    !phone && width.picked !== null
-      ? ({ "--shell-side-w": `${width.picked}px` } as CSSProperties)
-      : undefined;
+  const previewRight = useCallback(
+    (w: number) => frameRef.current?.style.setProperty("--shell-files-w", `${w}px`),
+    [],
+  );
+  // A picked or clamped width only; without one the frame's own widths apply (layout.css). A
+  // width the window forced narrower than the default is written too, so the CSS never wins.
+  const frameStyle: CSSProperties | undefined = phone
+    ? undefined
+    : {
+        ...(left.picked !== null || left.shown !== defaultWidth(sized)
+          ? { "--shell-side-w": `${left.shown}px` }
+          : {}),
+        ...(docked && (right.picked !== null || right.shown !== FILES_DEFAULT)
+          ? { "--shell-files-w": `${right.shown}px` }
+          : {}),
+      } as CSSProperties;
   const handle = phone ? null : (
-    <SidebarHandle width={width} onDragging={setResizing} onPreview={preview} />
+    <SidebarHandle
+      width={left}
+      otherWidth={docked ? right.shown : 0}
+      onDragging={setResizing}
+      onPreview={previewLeft}
+    />
+  );
+  const filesHandle = (
+    <SidebarHandle
+      width={right}
+      side="right"
+      spec={RIGHT_FILES_SIDEBAR}
+      otherWidth={left.shown}
+      label="Resize the files sidebar"
+      onDragging={setResizing}
+      onPreview={previewRight}
+    />
   );
   return {
     sidebar,
     sidebarRoot,
     // The aside's name: the place's sidebar's, or the agents'.
-    label: sidebar?.label ?? "Chats",
+    label: sidebar?.label ?? "Agents",
     body: sidebar ? <sidebar.Body /> : null,
     frameRef,
     frameStyle,
     resizing,
     handle,
+    filesHandle,
   };
 }
 
@@ -119,11 +156,20 @@ function Frame() {
   const jumping = jumpAt === pathname;
   // The end of the top bar, where the screen on stage portals its controls.
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
-  const { sidebar, sidebarRoot, label, body, frameRef, frameStyle, resizing, handle } = useSidebar(
-    pathname,
-    viewport,
-    focus,
-  );
+  const desktop = viewport === "desktop";
+  const inWorkspace = placeOf(pathname) === "chats";
+  // Files: a docked right sidebar on desktop, a right drawer on phone and tablet, in the Workspace.
+  const filesDrawer = useFilesDrawerControl(!desktop, inWorkspace);
+  const files = useFilesPanelControl({ desktop, inWorkspace, drawer: filesDrawer });
+  const { sidebar, sidebarRoot, label, body, frameRef, frameStyle, resizing, handle, filesHandle } =
+    useSidebar(pathname, viewport, focus, files.docked);
+  // An old `/tabs/<id>/files` bookmark: the arrival replaces it by the tab's address, and Files
+  // opens (the drawer's own entry comes with that replace, `useKeepStage`).
+  const legacyFiles = tabAddressOf(pathname)?.files === true;
+  const openFiles = files.control.open;
+  useEffect(() => {
+    if (legacyFiles && desktop) openFiles();
+  }, [legacyFiles, desktop, openFiles]);
   useRecordNav();
   const nav = useNavDrawerControl(phone);
   useKeepThreadsFresh();
@@ -146,6 +192,7 @@ function Frame() {
   const cls = [
     "shell",
     pathname === "/" && "shell--home",
+    files.docked && "shell--files",
     focus && "shell--focus",
     callOnTop && "shell--call-top",
     resizing && "shell--resizing",
@@ -155,56 +202,82 @@ function Frame() {
   const newAgent = () => void navigate("/agents/new");
 
   return (
-    <NavDrawerProvider control={nav.control}>
-      <div ref={frameRef} className={cls} style={frameStyle}>
-        {callOnTop ? <CallBar place="top" /> : null}
-        <aside className="shell__roster" aria-label={label}>
-          <header className="roster__bar">
-            {phone ? <MenuButton /> : null}
-            <SpaceSwitcher />
-            <IconButton
-              className="on-band"
-              icon={<Icon icon={MagnifyingGlassIcon} />}
-              aria-label="Search"
-              onClick={() => setJumpAt(pathname)}
-            />
-            {phone || sidebar ? null : (
+    <FilesPanelContext.Provider value={files.control}>
+      <NavDrawerProvider control={nav.control}>
+        <div ref={frameRef} className={cls} style={frameStyle}>
+          {callOnTop ? <CallBar place="top" /> : null}
+          <aside className="shell__roster" aria-label={label}>
+            <header className="roster__bar">
+              {phone ? <MenuButton /> : null}
+              <SpaceSwitcher />
               <IconButton
                 className="on-band"
-                icon={<Icon icon={PlusIcon} />}
-                aria-label="New agent"
-                onClick={newAgent}
+                icon={<Icon icon={MagnifyingGlassIcon} />}
+                aria-label="Search"
+                onClick={() => setJumpAt(pathname)}
               />
-            )}
-          </header>
-          {calling && !callOnTop ? <CallBar place="side" /> : null}
-          {body}
-          <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
-            <Roster />
-          </div>
-          {phone ? (
-            <div className="roster__fab">
-              <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
+              {phone || sidebar ? null : (
+                <IconButton
+                  className="on-band"
+                  icon={<Icon icon={PlusIcon} />}
+                  aria-label="New agent"
+                  onClick={newAgent}
+                />
+              )}
+              {phone ? (
+                <IconButton
+                  className="on-band"
+                  icon={<Icon icon={FolderIcon} />}
+                  aria-label="Files"
+                  aria-controls={filesDrawer.id}
+                  aria-expanded={filesDrawer.isOpen}
+                  onClick={filesDrawer.open}
+                />
+              ) : null}
+            </header>
+            {calling && !callOnTop ? <CallBar place="side" /> : null}
+            {body}
+            <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
+              <Roster />
             </div>
+            {phone ? (
+              <div className="roster__fab">
+                <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
+              </div>
+            ) : null}
+            {handle}
+          </aside>
+          {phone ? null : <PlaceStrip className="shell__strip" />}
+          {phone ? null : <TopBar contextRef={setBarSlot} />}
+          <PhoneHeader />
+          {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
+          <main className="shell__stage" id="shell-stage" tabIndex={-1}>
+            <BarSlot.Provider value={phone ? null : barSlot}>
+              <SidebarRoot.Provider value={sidebarRoot}>
+                <Outlet />
+              </SidebarRoot.Provider>
+            </BarSlot.Provider>
+          </main>
+          {desktop && files.sidebarOpen ? (
+            <aside
+              id={files.control.id}
+              className="shell__files"
+              aria-label="Files"
+              hidden={!inWorkspace}
+            >
+              <FoldersPane variant="sidebar" />
+              {filesHandle}
+            </aside>
           ) : null}
-          {handle}
-        </aside>
-        {phone ? null : <PlaceStrip className="shell__strip" />}
-        {phone ? null : <TopBar contextRef={setBarSlot} />}
-        <PhoneHeader />
-        {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
-        <main className="shell__stage" id="shell-stage" tabIndex={-1}>
-          <BarSlot.Provider value={phone ? null : barSlot}>
-            <SidebarRoot.Provider value={sidebarRoot}>
-              <Outlet />
-            </SidebarRoot.Provider>
-          </BarSlot.Provider>
-        </main>
-        <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
-        {nav.control?.isOpen ? (
-          <NavDrawer control={nav.control} onClose={nav.close} onGo={nav.go} />
-        ) : null}
-      </div>
-    </NavDrawerProvider>
+          <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
+          {nav.control?.isOpen ? (
+            <NavDrawer control={nav.control} onClose={nav.close} onGo={nav.go} />
+          ) : null}
+          {filesDrawer.isOpen ? (
+            <FilesDrawer control={filesDrawer} onClose={filesDrawer.close} onGo={filesDrawer.go} />
+          ) : null}
+        </div>
+      </NavDrawerProvider>
+    </FilesPanelContext.Provider>
   );
 }
