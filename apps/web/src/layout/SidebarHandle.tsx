@@ -1,9 +1,15 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 
-import { clampWidth, SIDEBAR_MIN, widthAfterKey, type SidebarWidth } from "./sidebarWidth";
+import {
+  clampWidth,
+  LEFT_SIDEBAR,
+  widthAfterKey,
+  type SidebarSpec,
+  type SidebarWidth,
+} from "./sidebarWidth";
 
 /**
- * The sidebar's right edge, which the owner drags to make it narrower or wider (tablet and
+ * The sidebar's inner edge (its right edge, or with `side="right"` its left edge), which the owner drags to make it narrower or wider (tablet and
  * desktop only; the shell leaves it out on a phone). It is a focusable separator, so the keyboard
  * does the same: arrows step, Shift steps further, Home and End go to the ends. A double-click,
  * or Enter, puts the frame's width back.
@@ -18,16 +24,27 @@ export function SidebarHandle({
   width,
   onDragging,
   onPreview,
+  side = "left",
+  spec = LEFT_SIDEBAR,
+  otherWidth = 0,
+  label = "Resize the sidebar",
 }: {
   width: SidebarWidth;
+  /** Which side of the page the sidebar is on: the handle is on its inner edge. */
+  side?: "left" | "right";
+  /** The sidebar's limits; the agents sidebar's by default. */
+  spec?: SidebarSpec;
+  /** The sidebar on the other side, if shown: the stage keeps its room beside both. */
+  otherWidth?: number;
+  label?: string;
   /** The frame marks itself while a drag is on (no text selection, the resize cursor everywhere). */
   onDragging: (dragging: boolean) => void;
   /** Show this width on the frame now, without a render. */
   onPreview: (width: number) => void;
 }) {
-  // While a drag is on: where the sidebar starts on screen (the pointer's x minus it is the
-  // width), and the width it is at. Null when no drag is on.
-  const drag = useRef<{ left: number; width: number; moved: boolean } | null>(null);
+  // While a drag is on: where the sidebar's outer edge is on screen (the pointer's distance from it
+  // is the width), and the width it is at. Null when no drag is on.
+  const drag = useRef<{ edge: number; width: number; moved: boolean } | null>(null);
   // The unmount cleanup must reach the latest callbacks, not the first render's.
   const dragging = useRef(onDragging);
   const keep = useRef(width.set);
@@ -52,8 +69,9 @@ export function SidebarHandle({
     if (e.button !== 0) return;
     e.preventDefault();
     const aside = e.currentTarget.parentElement;
+    const box = aside?.getBoundingClientRect();
     drag.current = {
-      left: aside ? aside.getBoundingClientRect().left : 0,
+      edge: box ? (side === "right" ? box.right : box.left) : 0,
       width: width.shown,
       moved: false,
     };
@@ -62,7 +80,8 @@ export function SidebarHandle({
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (drag.current === null) return;
-    const next = clampWidth(e.clientX - drag.current.left, window.innerWidth);
+    const wide = side === "right" ? drag.current.edge - e.clientX : e.clientX - drag.current.edge;
+    const next = clampWidth(wide, window.innerWidth, spec, otherWidth);
     if (next === drag.current.width) return;
     drag.current.width = next;
     drag.current.moved = true;
@@ -89,7 +108,11 @@ export function SidebarHandle({
       width.reset();
       return;
     }
-    const next = widthAfterKey(width.shown, e.key, e.shiftKey, window.innerWidth);
+    const next = widthAfterKey(width.shown, e.key, e.shiftKey, window.innerWidth, {
+      spec,
+      otherWidth,
+      side,
+    });
     if (next === null) return;
     e.preventDefault();
     width.set(next);
@@ -99,13 +122,13 @@ export function SidebarHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize the sidebar"
-      aria-valuemin={SIDEBAR_MIN}
+      aria-label={label}
+      aria-valuemin={spec.min}
       aria-valuemax={width.max}
       aria-valuenow={width.shown}
       tabIndex={0}
       title="Drag to resize. Double-click or Enter to reset."
-      className="shell__resize"
+      className={side === "right" ? "shell__resize shell__resize--right" : "shell__resize"}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={end}
