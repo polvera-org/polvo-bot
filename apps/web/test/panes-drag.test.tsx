@@ -2,10 +2,21 @@
 // edge splits there; a pane header dropped on an edge moves the pane, on the centre swaps; the
 // preview shows the zone while the pointer is over it; the refusals say their sentence; a drop over
 // no pane does nothing; the tablet and phone have no drag.
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { zoneAt, hoverFor } from "../src/layout/panes/dragState";
+import {
+  dragDrop,
+  dragEnd,
+  dragOver,
+  hoverFor,
+  isContentDrag,
+  isDragging,
+  useDrag,
+  zoneAt,
+  type ContentDrag,
+  type PaneHover,
+} from "../src/layout/panes/dragState";
 import { leavesOf } from "../src/layout/panes/tree";
 import { refusalWords } from "../src/layout/panes/words";
 import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
@@ -351,5 +362,148 @@ describe("no drag on a tablet or a phone", () => {
     renderApp(`/chat/${ZINE}`, { ...polvera, viewport: "phone" });
     await waitFor(() => expect(document.querySelector("[data-leaf]")).not.toBeNull());
     expect(document.querySelector(".pane__drag")).toBeNull();
+  });
+});
+
+describe("dragging a sidebar item (content drag): where it would land", () => {
+  const item: ContentDrag = { kind: "content", content: "c-chat", label: "Ayan" };
+  const box = (el: HTMLElement, left: number, top: number, width: number, height: number) => {
+    el.getBoundingClientRect = () =>
+      ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+  };
+  const leafEl = (id: string, flags: { empty?: boolean; grouped?: boolean }, b: number[]) => {
+    const el = document.createElement("section");
+    el.dataset.leaf = id;
+    if (flags.empty) el.dataset.empty = "true";
+    if (flags.grouped) el.dataset.grouped = "true";
+    box(el, b[0]!, b[1]!, b[2]!, b[3]!);
+    return el;
+  };
+  /** A root holding the given panes (side by side, 400 wide each) and a stage box 800 x 300. */
+  const stage = (...panes: HTMLElement[]) => {
+    const root = document.createElement("div");
+    const main = document.createElement("main");
+    main.id = "shell-stage";
+    box(main, 0, 100, 800, 300);
+    root.append(main, ...panes);
+    return root;
+  };
+  const pane = (flags: { empty?: boolean; grouped?: boolean }, i = 0) =>
+    leafEl(`p${i}`, flags, [i * 400, 100, 400, 300]);
+
+  afterEach(() => dragEnd());
+
+  it("an empty pane takes the item anywhere inside it: 'Open here'", () => {
+    const root = stage(pane({ empty: true, grouped: true }));
+    for (const [x, y] of [
+      [200, 250],
+      [5, 105],
+      [395, 395],
+    ] as const) {
+      expect(hoverFor(item, x, y, root)).toEqual({
+        leafId: "p0",
+        zone: "center",
+        word: "Open here",
+      });
+    }
+  });
+
+  it("a filled pane's edge splits there, in a group or a plain tab", () => {
+    for (const grouped of [true, false]) {
+      const root = stage(pane({ grouped }));
+      expect(hoverFor(item, 395, 250, root)).toEqual({ leafId: "p0", zone: "right" });
+      expect(hoverFor(item, 200, 105, root)).toEqual({ leafId: "p0", zone: "top" });
+    }
+  });
+
+  it("the centre of a filled pane replaces it in a group, and shows nothing on a plain tab", () => {
+    expect(hoverFor(item, 200, 250, stage(pane({ grouped: true })))).toEqual({
+      leafId: "p0",
+      zone: "center",
+      word: "Replace",
+    });
+    expect(hoverFor(item, 200, 250, stage(pane({})))).toBeNull();
+  });
+
+  it("an item is never mistaken for a plain tab: it has no leaf, yet the centre is not 'plain'", () => {
+    // a plain tab dragged on a group pane's centre shows nothing; an item shows Replace there
+    const root = stage(pane({ grouped: true }));
+    expect(hoverFor({ tabId: "t" }, 200, 250, root)).toBeNull();
+    expect(hoverFor(item, 200, 250, root)).toMatchObject({ word: "Replace" });
+  });
+
+  it("with no pane at all, inside the stage is 'Open in new tab'; outside it, nothing", () => {
+    const root = stage();
+    expect(hoverFor(item, 400, 250, root)).toEqual({
+      leafId: null,
+      zone: "center",
+      word: "Open in new tab",
+    });
+    expect(hoverFor(item, 400, 50, root)).toBeNull();
+    expect(hoverFor(item, 900, 250, root)).toBeNull();
+    // with panes on the stage, a point over none of them is not the empty stage
+    expect(hoverFor(item, 900, 250, stage(pane({})))).toBeNull();
+    // a stage that is not laid out (zero box) takes nothing
+    const flat = stage();
+    box(flat.querySelector<HTMLElement>("#shell-stage")!, 0, 0, 0, 0);
+    expect(hoverFor(item, 0, 0, flat)).toBeNull();
+  });
+
+  it("keeps the old results for a tab or a pane: no word, same zones", () => {
+    const root = stage(pane({ grouped: true }), pane({ grouped: true }, 1));
+    expect(hoverFor({ tabId: "t", leafId: "p9" }, 200, 250, root)).toEqual({
+      leafId: "p0",
+      zone: "center",
+    });
+    expect(hoverFor({ tabId: "t", leafId: "p0" }, 200, 250, root)).toBeNull();
+    expect(hoverFor({ tabId: "t" }, 790, 250, root)).toEqual({ leafId: "p1", zone: "right" });
+  });
+});
+
+describe("the one drag in progress, with a sidebar item", () => {
+  const item: ContentDrag = { kind: "content", content: "c-chat", label: "Ayan" };
+  afterEach(() => dragEnd());
+
+  it("isDragging reads synchronously and ends with the drag", () => {
+    expect(isDragging()).toBe(false);
+    dragOver(item, { x: 1, y: 1 });
+    expect(isDragging()).toBe(true);
+    dragOver(item, null);
+    expect(isDragging()).toBe(false);
+  });
+
+  it("isContentDrag tells an item from a tab or a pane", () => {
+    expect(isContentDrag(item)).toBe(true);
+    expect(isContentDrag({ tabId: "t" })).toBe(false);
+    expect(isContentDrag({ tabId: "t", leafId: "p" })).toBe(false);
+  });
+
+  it("dragOver emits for a new item or hover, not for the same one again, and tells items from tabs", () => {
+    const { result } = renderHook(() => useDrag());
+    act(() => dragOver(item, { x: 1, y: 1 }));
+    const first = result.current;
+    act(() => dragOver({ ...item }, { x: 2, y: 2 })); // an equal item, no hover either side
+    expect(result.current).toBe(first);
+    act(() => dragOver({ ...item, content: "c-other" }, { x: 2, y: 2 }));
+    expect(result.current).not.toBe(first);
+    const second = result.current;
+    // a tab with the same (undefined) ids as nothing is a different source from an item
+    act(() => dragOver({ tabId: "t" }, { x: 2, y: 2 }));
+    expect(result.current).not.toBe(second);
+    expect(result.current?.source).toEqual({ tabId: "t" });
+    act(() => dragOver({ tabId: "t" }, { x: 3, y: 3 }));
+    const third = result.current;
+    act(() => dragOver({ tabId: "t" }, { x: 4, y: 4 }));
+    expect(result.current).toBe(third);
+    act(() => dragEnd());
+    expect(result.current).toBeNull();
+  });
+
+  it("dragDrop answers for an item as for a tab, and ends the drag", () => {
+    dragOver(item, { x: 1, y: 1 });
+    expect(dragDrop(item, { x: 1, y: 1 })).toBeNull();
+    expect(isDragging()).toBe(false);
+    const hover: PaneHover | null = dragDrop({ tabId: "t" }, { x: 1, y: 1 });
+    expect(hover).toBeNull();
   });
 });
