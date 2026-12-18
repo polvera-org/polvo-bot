@@ -133,6 +133,7 @@ function PaneHeader({
  * another pane makes that one active.
  */
 export function PaneFrame({
+  tab,
   pane,
   info,
   children,
@@ -172,6 +173,7 @@ export function PaneFrame({
       data-leaf={info.leafId}
       data-empty={pane?.content === null ? "true" : undefined}
       data-grouped={info.grouped ? "true" : undefined}
+      data-untabbed={tab === null ? "true" : undefined}
       aria-label={info.grouped ? (pane?.chat?.title ?? emptyPaneWords.label) : undefined}
       aria-current={info.grouped && info.active ? "true" : undefined}
       onPointerDownCapture={take}

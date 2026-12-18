@@ -6,7 +6,7 @@
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { dragEnd, isDragging } from "../src/layout/panes/dragState";
+import { dragDrop, dragEnd, hoverFor, isDragging } from "../src/layout/panes/dragState";
 import { reportDirty } from "../src/layout/panes/guard";
 import { leavesOf } from "../src/layout/panes/tree";
 import { AGENT, SPACE, threadOf, WORKSPACE } from "../src/mock/fixtures/ids";
@@ -209,6 +209,35 @@ describe("an agent's row onto the stage", () => {
     fireEvent.mouseMove(document, { clientX: 8, clientY: 6 });
     expect(isDragging()).toBe(false);
     fireEvent.mouseUp(document, { clientX: 8, clientY: 6 });
+  });
+});
+
+describe("a screen that is in no tab yet", () => {
+  // The app adopts a routed chat into a tab at once in jsdom, so the transient state is staged on
+  // the DOM a pane draws: an untabbed pane's `data-leaf` is its content id, not a leaf of the layout.
+  const pane = (attrs: string) => {
+    document.body.innerHTML = `<main id="shell-stage"><section data-leaf="c-1" ${attrs}></section></main>`;
+    layOut();
+    BOXES.set("c-1", STAGE);
+  };
+  const source = { kind: "content", content: "file-1", label: "a.txt" } as const;
+
+  it("offers nothing over it, so the drop does nothing either", () => {
+    pane('data-grouped="false" data-untabbed="true"');
+    expect(hoverFor(source, 790, 250)).toBeNull();
+    expect(hoverFor(source, 400, 250)).toBeNull();
+    expect(dragDrop(source, { x: 790, y: 250 })).toBeNull();
+  });
+
+  it("a pane of a tab still offers its edge (control)", () => {
+    pane("");
+    expect(hoverFor(source, 790, 250)).toMatchObject({ leafId: "c-1", zone: "right" });
+  });
+
+  it("the pane frame marks itself untabbed only without a tab", async () => {
+    renderApp(`/chat/${ZINE}`, polvera);
+    await waitFor(() => expect(document.querySelector("[data-leaf]")).not.toBeNull());
+    expect(document.querySelector("[data-leaf]")!.hasAttribute("data-untabbed")).toBe(false);
   });
 });
 
