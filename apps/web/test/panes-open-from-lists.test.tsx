@@ -85,7 +85,7 @@ describe("a file from the Folders tree", () => {
   });
 
   it("no menu without any tab: a plain click already opens a tab", async () => {
-    renderApp("/folders", polvera);
+    renderApp("/", polvera);
     const u = user();
     const book = await tree("book");
     await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
@@ -93,13 +93,13 @@ describe("a file from the Folders tree", () => {
     expect(within(book).queryByRole("button", { name: /^More actions for/ })).toBeNull();
   });
 
-  it("on Folders with no file open, a split goes beside the tab seen last, which comes on stage", async () => {
+  it("on the Workspace home with no file open, a split goes beside the tab seen last, which comes on stage", async () => {
     const u = user();
     saveLayout(
       SPACE.polvera,
       layoutOf(tabOf(1, leaf("rev", REVIEW), { at: 5 }), tabOf(2, leaf("zine", ZINE), { at: 9 })),
     );
-    const { router } = renderApp("/folders", polvera);
+    const { router } = renderApp("/", polvera);
     const book = await tree("book");
     await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
     await u.click(await menuOf(book, "package.json"));
@@ -109,15 +109,15 @@ describe("a file from the Folders tree", () => {
     expect(layout().tabs[1]!.root).toMatchObject({ t: "split", dir: "row" });
     expect(contents(1)).toEqual([ZINE, PKG]);
     expect(path(router)).toBe(fileUrl(BOOK, "package.json"));
-    // a page was left for the stage: Back returns to Folders
+    // a page was left for the stage: Back returns to the Workspace home
     expect(router.state.historyAction).toBe("PUSH");
     expect(await screen.findByPlaceholderText("Message Zine Editor")).toBeInTheDocument();
   });
 
-  it("on Folders with no file open, Open in new tab adds a tab", async () => {
+  it("on the Workspace home with no file open, Open in new tab adds a tab", async () => {
     const u = user();
     saveLayout(SPACE.polvera, layoutOf(tabOf(1, leaf("zine", ZINE))));
-    const { router } = renderApp("/folders", polvera);
+    const { router } = renderApp("/", polvera);
     const book = await tree("book");
     await u.click(await within(book).findByRole("treeitem", { name: /^book/ }));
     await u.click(await menuOf(book, "package.json"));
@@ -129,21 +129,22 @@ describe("a file from the Folders tree", () => {
   it("no menu on a phone: a phone does not split", async () => {
     const u = user();
     renderApp(fileUrl(BOOK, "README.md"), { ...polvera, viewport: "phone" });
-    const menu = await screen.findAllByRole(
-      "button",
-      { name: /^Open navigation/ },
-      { timeout: 3000 },
-    );
-    await u.click(menu[0]!);
+    const files = await screen.findAllByRole("button", { name: "Files" }, { timeout: 3000 });
+    await u.click(files[0]!);
     const book = await tree("book");
     await within(book).findByRole("treeitem", { name: /package\.json/ });
     expect(within(book).queryByRole("button", { name: /^More actions for/ })).toBeNull();
   });
 
-  it("a tablet splits, so it has the menu", async () => {
+  it("a tablet splits, so it has the menu; the pick closes the Files drawer", async () => {
+    const u = user();
     renderApp(fileUrl(BOOK, "README.md"), { ...polvera, viewport: "tablet" });
+    await u.click(await screen.findByRole("button", { name: "Files" }, { timeout: 3000 }));
     const book = await tree("book");
-    expect(await menuOf(book, "package.json")).toBeInTheDocument();
+    await u.click(await menuOf(book, "package.json"));
+    await u.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    expect(contents()).toEqual([README, PKG]);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Files" })).toBeNull());
   });
 });
 
@@ -189,7 +190,7 @@ describe("a space file from Polvo's own files", () => {
 const ZINE = threadOf(AGENT.polZine);
 const RESEARCH = threadOf(AGENT.polResearch);
 const REVIEW = threadOf(AGENT.polReview);
-const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const roster = () => screen.findByRole("complementary", { name: "Agents" }, { timeout: 3000 });
 /** The agent's row in the sidebar: the link its menu is asked on. */
 const agentRow = async (name: RegExp) =>
   within(await roster()).findByRole("link", { name }, { timeout: 3000 });
@@ -317,7 +318,7 @@ describe("an agent from the sidebar", () => {
       { timeout: 3000 },
     );
     await u.click(nav[0]!);
-    const drawer = await screen.findByRole("region", { name: "Chats" }, { timeout: 3000 });
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" }, { timeout: 3000 });
     const researcher = await within(drawer).findByRole("link", { name: /^Researcher/ });
     expect(rightClick(researcher)).toBe(false);
     expect(screen.queryByRole("menu")).toBeNull();

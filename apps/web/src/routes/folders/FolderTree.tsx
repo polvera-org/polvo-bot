@@ -298,6 +298,8 @@ export function FolderTree({
   state,
   selected,
   refreshSignal,
+  onOpenFile,
+  onClose,
 }: {
   workspace: Workspace;
   state: TreeState;
@@ -305,6 +307,10 @@ export function FolderTree({
   selected: string | null;
   /** Counts up when the band's Refresh is pressed. */
   refreshSignal: number;
+  /** Replaces the plain navigation when a row is picked (the drawer closes itself with it). */
+  onOpenFile?: (url: string) => void;
+  /** Called after a row menu opened a file, so a drawer closes even where nothing navigates. */
+  onClose?: () => void;
 }) {
   const spaceId = useActiveSpaceId();
   const navigate = useNavigate();
@@ -374,16 +380,20 @@ export function FolderTree({
         >
           <OpenItems
             full={choices.full}
-            onOpen={(mode) => choices.open(fileTabId(ws.id, e.path), mode)}
+            onOpen={(mode) => {
+              choices.open(fileTabId(ws.id, e.path), mode);
+              onClose?.();
+            }}
           />
         </Menu>
       )
     : undefined;
   const items = buildFolderItems({ ws, open, selected, source: sourceQ.data, lists, actionsOf });
 
+  const go = (url: string) => (onOpenFile ? onOpenFile(url) : void navigate(url));
   const onActivate = (id: string) => {
     if (id.startsWith("~settings:")) {
-      void navigate("/settings/workspaces");
+      go("/settings/workspaces");
       return;
     }
     if (id.startsWith("~retry:")) {
@@ -393,7 +403,7 @@ export function FolderTree({
       return;
     }
     if (id.startsWith("~")) return;
-    void navigate(fileUrl(ws.id, id.slice(ws.id.length + 1)));
+    go(fileUrl(ws.id, id.slice(ws.id.length + 1)));
   };
 
   const box = useRef<HTMLDivElement>(null);
@@ -404,7 +414,7 @@ export function FolderTree({
   }, [selected, items.length]);
 
   return (
-    <div className="folders-tree" ref={box}>
+    <div className="folders-tree" ref={box} data-workspace-id={ws.id}>
       <TreeView
         items={items}
         onToggle={state.toggle}

@@ -1,7 +1,9 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { Icon, IconButton } from "@polvo/ui";
 
+import { useFilesPanel } from "./filesPanel";
 import { NewChatMenu } from "./NewChatMenu";
 import { OpenChatsMenu } from "./OpenChatsMenu";
 import { StageTools } from "./panes/StageTools";
@@ -21,10 +23,11 @@ function openAnything() {
 /**
  * The bar at the top of the stage on tablet and desktop: the open chats as window tabs, "+" and
  * "⌄" right after them, then the search ("Open anything"), and at the far end, while a tab is on stage, its pane count and split
- * buttons, then the controls of the active pane (it puts them there itself). On any other screen the tabs stay, with none selected.
+ * buttons, then the controls of the active pane (it puts them there itself) and the Files toggle. On any other screen the tabs stay, with none selected.
  */
 export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) => void }) {
   useTabKeys();
+  const files = useFilesPanel();
   return (
     <header className="shell__bar">
       <TabStrip />
@@ -51,6 +54,17 @@ export function TopBar({ contextRef }: { contextRef?: (el: HTMLElement | null) =
       <div className="shell-bar__gap" />
       <StageTools />
       <div className="shell-bar__context" ref={contextRef} />
+      {files ? (
+        <IconButton
+          className="on-band"
+          icon={<Icon icon={FolderIcon} />}
+          aria-label="Files"
+          title="Files"
+          aria-pressed={files.isOpen}
+          aria-controls={files.id}
+          onClick={files.toggle}
+        />
+      ) : null}
     </header>
   );
 }

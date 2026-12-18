@@ -19,7 +19,7 @@ import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 const polvera = { spaceId: SPACE.polvera };
 const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
 const dock = () => screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 });
-const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const roster = () => screen.findByRole("complementary", { name: "Agents" }, { timeout: 3000 });
 /** Settings' own sidebar, which takes the chat list's place in Settings on wider screens. */
 const settingsSide = () =>
   screen.findByRole("complementary", { name: "Settings" }, { timeout: 3000 });
@@ -51,13 +51,12 @@ describe("places", () => {
       "/office",
       "/review",
       "/automations",
-      "/folders",
       "/github",
       "/settings",
       "/settings/",
     ])
       expect(isRoot(p)).toBe(true);
-    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/folders/x"])
+    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/folders", "/folders/x"])
       expect(isRoot(p)).toBe(false);
   });
 
@@ -94,7 +93,7 @@ describe("shell: the strip of places", () => {
         .getAllByRole("link")
         .filter((l) => l.getAttribute("aria-current") === "page")
         .map((l) => l.getAttribute("data-tip"));
-    expect(current()).toEqual(["Chats"]);
+    expect(current()).toEqual(["Workspace"]);
     expect(within(nav).getAllByRole("link")[0]).toHaveAccessibleName("Home");
 
     for (const [label, to, title] of [
@@ -107,7 +106,7 @@ describe("shell: the strip of places", () => {
       expect(await h1()).toHaveTextContent(title);
       expect(current()).toEqual([label]);
     }
-    await user.click(within(await dock()).getByRole("link", { name: /^Chats/ }));
+    await user.click(within(await dock()).getByRole("link", { name: /^Workspace/ }));
     expect(path(router)).toBe("/");
   });
 
@@ -130,7 +129,7 @@ describe("shell: the strip of places", () => {
     expect(document.activeElement).toBe(links[0]);
   });
 
-  it("on a phone there is no dock: the places are in the drawer, Home and Folders too", async () => {
+  it("on a phone there is no dock: the places are in the drawer, Home and Workspace too", async () => {
     const user = userEvent.setup();
     renderApp("/", { ...polvera, viewport: "phone" });
     await h1();
@@ -141,7 +140,7 @@ describe("shell: the strip of places", () => {
       within(nav)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/github", "/settings"]);
+    ).toEqual(["/office", "/", "/review", "/automations", "/github", "/settings"]);
     expect(nav).not.toHaveClass("polvo-dock");
   });
 
@@ -154,11 +153,11 @@ describe("shell: the strip of places", () => {
     );
   });
 
-  it("away from Chats, says how many conversations are waiting", async () => {
+  it("away from the Workspace, says how many conversations are waiting", async () => {
     renderApp("/settings", { ...polvera, resume: false });
     // Zine Editor and the digest routine are unread; Lesson Writer waits for an OK.
     expect(
-      await within(await dock()).findByRole("link", { name: "Chats, 3 waiting for you" }),
+      await within(await dock()).findByRole("link", { name: "Workspace, 3 waiting for you" }),
     ).toBeInTheDocument();
   });
 
@@ -172,19 +171,28 @@ describe("shell: the strip of places", () => {
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   });
 
-  it("on a phone, Folders is reachable from the drawer", async () => {
+  it("on a phone, Files is a drawer from the right, opened from the Workspace's bar", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/", { ...polvera, viewport: "phone" });
     await h1();
+    // Folders is no place of the navigation drawer any more
     await user.click((await screen.findAllByRole("button", { name: /^Open navigation/ }))[0]!);
-    await user.click(within(await dock()).getByRole("link", { name: "Folders" }));
-    await waitFor(() => expect(path(router)).toBe("/folders"));
-    expect(await screen.findByRole("heading", { name: "Folders" })).toBeInTheDocument();
+    expect(within(await dock()).queryByRole("link", { name: "Folders" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Files" }));
+    const drawer = await screen.findByRole("dialog", { name: "Files" });
+    expect(within(drawer).getByRole("heading", { name: "Files" })).toBeInTheDocument();
+    expect(path(router)).toBe("/");
   });
 
-  it("on a phone, a folder's file screen has a back arrow to the Folders list", async () => {
-    renderApp(`/folders/${WORKSPACE.polBook}/README.md`, { ...polvera, viewport: "phone" });
-    expect(await screen.findByRole("button", { name: "Back" })).toBeInTheDocument();
+  it("on a phone, a folder's file screen has a back arrow to the Workspace", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/folders/${WORKSPACE.polBook}/README.md`, {
+      ...polvera,
+      viewport: "phone",
+    });
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(path(router)).toBe("/"));
   });
 
   it("does not count the chat that is open", async () => {
@@ -201,7 +209,7 @@ describe("shell: the strip of places", () => {
   it("with the chat list on screen, the arrow carries nothing", async () => {
     renderApp("/settings/general", { ...polvera, resume: false });
     expect(await h1()).toHaveTextContent("General");
-    await within(await dock()).findByRole("link", { name: "Chats, 3 waiting for you" });
+    await within(await dock()).findByRole("link", { name: "Workspace, 3 waiting for you" });
     expect(screen.queryByTestId("back-waiting")).toBeNull();
   });
 });
@@ -570,7 +578,7 @@ describe("shell: signing out and first run", () => {
     await user.click(await screen.findByRole("button", { name: "Open the chat without sending" }));
     await waitFor(() => expect(path(router)).toMatch(/^\/chat\//), { timeout: 3000 });
     // One chat: the main agent's.
-    const chats = await screen.findByRole("complementary", { name: "Chats" });
+    const chats = await screen.findByRole("complementary", { name: "Agents" });
     expect(await within(chats).findByText("Ori")).toBeInTheDocument();
     expect(within(chats).queryByText("Pixel")).toBeNull();
     expect(screen.getByRole("button", { name: /Space: Sam's space/ })).toBeInTheDocument();

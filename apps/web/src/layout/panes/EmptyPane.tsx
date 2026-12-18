@@ -1,16 +1,14 @@
 import { AgentAvatar, Button } from "@polvo/ui";
 import { useId, useState } from "react";
-import { useNavigate } from "react-router";
 
 import { useAgents, useThreads } from "../../api";
 import { useAgentStatus } from "../../api/agentProfile";
 import { useNavPrefs } from "../../api/navPrefs";
 import { agentSeed } from "../../lib/agents";
 import { useTabTitle } from "../../lib/title";
-import { useIsPhone } from "../../lib/viewport";
 import { homeEntries, teamOf } from "../../routes/chat/Home";
+import { useFilesPanel } from "../filesPanel";
 import { faceOfThread } from "../status";
-import { tabsUrl } from "./address";
 import { ChatPicker } from "./ChatPicker";
 import { usePane, usePaneActive } from "./paneContext";
 import { useStage } from "./useStage";
@@ -22,14 +20,12 @@ import "../../routes/chat/chat.css";
  * An empty pane (the mockup's "Who do you need?"): the team as on Home, in the sidebar's order,
  * smaller. A face opens that agent's chat picker in this pane (#799): its chats not open in this
  * group, or a new one. Choosing a face creates nothing. The active one names the browser tab
- * "New pane". "Or browse your files" (not on a phone, which has no Folders sidebar beside a pane)
- * makes this pane the active one and goes to `/tabs/<tabId>/files`: the same pane with the
- * Folders sidebar, where a file picked fills it (blueprint 2.12).
+ * "New pane". "Or browse your files" makes this pane the active one and opens the Files panel
+ * (the right sidebar, or the drawer on a phone and tablet): a file picked there fills it.
  */
 export function EmptyPane({ leafId }: { leafId: string }) {
   const titleId = useId();
-  const navigate = useNavigate();
-  const phone = useIsPhone();
+  const files = useFilesPanel();
   const tabId = usePane()?.tabId ?? null;
   const { focusPane } = useStage();
   const [picked, setPicked] = useState<string | null>(null);
@@ -72,13 +68,13 @@ export function EmptyPane({ leafId }: { leafId: string }) {
           </li>
         ))}
       </ul>
-      {phone || tabId === null ? null : (
+      {files === null || tabId === null ? null : (
         <Button
           variant="ghost"
           className="pane-empty__files"
           onClick={() => {
             focusPane(leafId);
-            void navigate(tabsUrl(tabId, true));
+            files.open();
           }}
         >
           Or browse your files

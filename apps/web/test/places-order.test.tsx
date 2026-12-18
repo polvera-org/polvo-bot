@@ -19,7 +19,6 @@ describe("orderPlaces", () => {
       "chats",
       "review",
       "automations",
-      "folders",
       "github",
       "settings",
     ]);
@@ -31,15 +30,14 @@ describe("orderPlaces", () => {
       "chats",
       "overview",
       "review",
-      "folders",
       "github",
       "settings",
     ]);
   });
 
-  it("puts Folders after the stored places and before Settings when the order predates it", () => {
+  it("puts the places it predates after the stored ones and before Settings", () => {
     const stored = ["review", "chats", "overview", "automations"];
-    expect(ids(orderPlaces(stored))).toEqual([...stored, "folders", "github", "settings"]);
+    expect(ids(orderPlaces(stored))).toEqual([...stored, "github", "settings"]);
   });
 
   it("keeps Settings last even when the list names it, and ignores unknown and repeated ids", () => {
@@ -49,7 +47,6 @@ describe("orderPlaces", () => {
       "overview",
       "chats",
       "automations",
-      "folders",
       "github",
       "settings",
     ]);
@@ -59,11 +56,11 @@ describe("orderPlaces", () => {
 describe("storedAfterMove", () => {
   it("gives the moved places the seats the shown ones held, and never stores Settings", () => {
     const full = orderPlaces([]);
-    const shown = full.filter((p) => p.id !== "overview" && p.id !== "folders").map((p) => p.id);
+    const shown = full.filter((p) => p.id !== "overview" && p.id !== "github").map((p) => p.id);
     // A place that is not among the shown ones keeps its seat when the others are reordered.
     expect(
-      storedAfterMove(full, shown, ["automations", "review", "chats", "github", "settings"]),
-    ).toEqual(["overview", "automations", "review", "chats", "folders", "github"]);
+      storedAfterMove(full, shown, ["automations", "review", "chats", "settings"]),
+    ).toEqual(["overview", "automations", "review", "chats", "github"]);
   });
 });
 
@@ -79,19 +76,18 @@ describe("the strip", () => {
     const put = await server.fetch("/api/me/nav-prefs", {
       method: "PUT",
       headers: { "content-type": "application/json", "x-space-id": SPACE.polvera },
-      body: JSON.stringify({ sectionOrder: ["folders", "review"] }),
+      body: JSON.stringify({ sectionOrder: ["github", "review"] }),
     });
     expect(put.ok).toBe(true);
     mountApp("/office");
     const nav = await strip();
     await waitFor(() =>
       expect(names(nav)).toEqual([
-        "folders",
+        "github",
         "review",
         "overview",
         "chats",
         "automations",
-        "github",
         "settings",
       ]),
     );
@@ -107,7 +103,6 @@ describe("the strip", () => {
         "chats",
         "review",
         "automations",
-        "folders",
         "github",
         "settings",
       ]),
@@ -120,7 +115,6 @@ describe("the strip", () => {
         "overview",
         "chats",
         "automations",
-        "folders",
         "github",
         "settings",
       ]),
@@ -157,20 +151,18 @@ describe("the drawer strip", () => {
         "chats",
         "review",
         "automations",
-        "folders",
         "github",
         "settings",
       ]),
     );
-    nav.getByRole("link", { name: /^Folders/ }).focus();
+    nav.getByRole("link", { name: /^Automations/ }).focus();
     await user.keyboard(" {ArrowUp} ");
     await waitFor(() =>
       expect(places()).toEqual([
         "overview",
         "chats",
-        "review",
-        "folders",
         "automations",
+        "review",
         "github",
         "settings",
       ]),

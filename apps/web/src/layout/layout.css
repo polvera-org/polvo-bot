@@ -42,8 +42,8 @@ a.link {
 /* ---- frame: strip + chat list + stage, or stage alone on a phone (docs/design/ux.md, "Layouts") ----
    Breakpoints (the same numbers are in src/lib/viewport.ts):
      phone   < 768        one pane at a time; the strip is in the navigation drawer (NavDrawer)
-     tablet  768 – 1099   strip 56px + list 304px + stage
-     desktop >= 1100      strip 56px + list 320px + stage
+     tablet  768 – 1099   strip 56px + list 304px + stage (Files is a drawer)
+     desktop >= 1100      strip 56px + list 320px + stage (+ Files 280px in the Workspace)
    From 768px the list's width can be dragged (`SidebarHandle`): the shell then sets
    --shell-side-w, which replaces 304/320 (src/layout/sidebarWidth.ts holds the limits).
    Both panes are always rendered; these rules only decide which one shows.
@@ -83,6 +83,7 @@ a.link {
 }
 .shell__stage {
   grid-area: stage;
+  position: relative;
   min-width: 0;
   min-height: 0;
 }
@@ -94,6 +95,30 @@ a.link {
   .shell {
     grid-template-columns: 56px var(--shell-side-w, 320px) minmax(0, 1fr);
   }
+  /* The Workspace with Files docked on the right (`.shell--files`, set only there): a fourth
+     column that spans the bar and the stage rows. Off the Workspace the class is off and the
+     grid is three columns again, with no empty track. */
+  .shell--files {
+    grid-template:
+      "strip roster bar files" var(--shell-bar-h)
+      "strip roster stage files" minmax(0, 1fr)
+      / 56px var(--shell-side-w, 320px) minmax(0, 1fr) var(--shell-files-w, 280px);
+  }
+}
+/* The files sidebar (desktop; tablet and phone have the drawer). It stays mounted while hidden
+   off the Workspace, so the tree keeps its scroll; `display: flex` would beat the hidden
+   attribute, so say it. */
+.shell__files {
+  grid-area: files;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--polvo-border);
+}
+.shell__files[hidden] {
+  display: none;
 }
 
 /* The list's right edge, to drag (tablet and desktop; not rendered on a phone). A strip 9px wide

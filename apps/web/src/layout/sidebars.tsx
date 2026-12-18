@@ -1,16 +1,15 @@
 import type { ComponentType } from "react";
 
-import { FoldersSidebar } from "../routes/folders/FoldersSidebar";
 import { SettingsSidebar } from "../routes/settings/SettingsSidebar";
 import { placeOf, type PlaceId } from "./places";
 
 /**
  * A place's own sidebar, shown under the sidebar's band (the space and Search) on tablet and
  * desktop in place of the agents, to move around inside that place. A place without one keeps the
- * agents: that is the default, and what Chats is for.
+ * agents: that is the default, and what Workspace is for.
  */
 export interface PlaceSidebar {
-  /** The sidebar's name for assistive tech ("Settings"); the agents' one is "Chats". */
+  /** The sidebar's name for assistive tech ("Settings"); the agents' one is "Agents". */
   label: string;
   /** What fills the sidebar under its band. It scrolls itself. */
   Body: ComponentType;
@@ -26,7 +25,6 @@ export interface PlaceSidebar {
  * place's route folder; the shell does the rest (the band, the resize handle, the phone).
  */
 const PLACE_SIDEBARS: Partial<Record<PlaceId, PlaceSidebar>> = {
-  folders: { label: "Folders", Body: FoldersSidebar, root: "/folders" },
   settings: { label: "Settings", Body: SettingsSidebar, root: "/settings" },
 };
 

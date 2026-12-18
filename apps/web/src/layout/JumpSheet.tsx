@@ -82,7 +82,7 @@ function useJumps(): Jump[] {
       label: place.label,
       to: place.to,
       icon: <Icon icon={place.icon} />,
-      haystack: place.label.toLowerCase(),
+      haystack: `${place.label} ${place.keywords ?? ""}`.toLowerCase(),
     });
   }
   // The settings, the pages behind Advanced included: tucked away is never unfindable.

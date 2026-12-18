@@ -30,14 +30,14 @@ async function expectView(path: string, heading?: string | RegExp) {
   // The frame is there: the sidebar (the place's own, else the chat list) and the strip with its
   // places, Home first.
   expect(
-    screen.getByRole("complementary", { name: sidebarOf(path)?.label ?? "Chats" }),
+    screen.getByRole("complementary", { name: sidebarOf(path)?.label ?? "Agents" }),
   ).toBeInTheDocument();
   const dock = screen.getByRole("navigation", { name: "Main" });
   expect(
     within(dock)
       .getAllByRole("link")
       .map((l) => l.getAttribute("href")),
-  ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/github", "/settings"]);
+  ).toEqual(["/office", "/", "/review", "/automations", "/github", "/settings"]);
 }
 
 const agent = AGENT.polZine;

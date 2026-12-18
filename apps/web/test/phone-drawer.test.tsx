@@ -29,7 +29,7 @@ describe("phone navigation drawer", () => {
   beforeEach(resetNavLedger);
 
   it("has no dock on any screen, and a menu button on a root and a deep screen", async () => {
-    for (const to of ["/", "/review", "/settings/general", "/folders"]) {
+    for (const to of ["/", "/review", "/settings/general"]) {
       const { unmount } = renderApp(to, phone);
       await menu();
       expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
@@ -57,7 +57,6 @@ describe("phone navigation drawer", () => {
         "chats",
         "review",
         "automations",
-        "folders",
         "github",
         "settings",
       ]),
@@ -69,19 +68,21 @@ describe("phone navigation drawer", () => {
     expect(current[0]).toHaveFocus();
   });
 
-  it("shows the place's own sidebar: Folders and Settings; the agents elsewhere", async () => {
+  it("shows the place's own sidebar: Settings; the agents elsewhere", async () => {
     const u = user();
-    const { router } = renderApp("/folders", phone);
+    const { router } = renderApp("/review", phone);
     await u.click(await menu());
-    expect(await screen.findByRole("region", { name: "Folders" })).toBeInTheDocument();
+    // The drawer's side is the agents' list (named "Agents", like the list inside it).
+    await screen.findAllByRole("region", { name: "Agents" });
+    expect(within(dialog()!).getAllByRole("region", { name: "Agents" })).toHaveLength(2);
     await u.click(within(await strip()).getByRole("link", { name: "Settings" }));
     await waitFor(() => expect(path(router)).toBe("/settings"));
     await u.click(await menu());
     expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
     await u.click(within(await strip()).getByRole("link", { name: /^Review/ }));
     await u.click(await menu());
-    const side = await screen.findByRole("region", { name: "Chats" });
-    expect(await within(side).findByRole("region", { name: "Agents" })).toBeInTheDocument();
+    await screen.findAllByRole("region", { name: "Agents" });
+    expect(within(dialog()!).getAllByRole("region", { name: "Agents" })).toHaveLength(2);
   });
 
   it("goes to a place and closes; the current place just closes", async () => {

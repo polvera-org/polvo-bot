@@ -82,7 +82,7 @@ export function Home() {
   const agents = useAgents().data ?? [];
   const statuses = useAgentStatus().data ?? [];
   const paused = new Set(statuses.filter((s) => s.paused).map((s) => s.agentId));
-  useTabTitle("Chats");
+  useTabTitle("Workspace");
   const team = teamOf(threads.data ?? [], agents);
   // Agents with no chat yet (chats are made on first use): a tap makes it and opens it.
   const loaded = threads.isSuccess;

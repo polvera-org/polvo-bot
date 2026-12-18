@@ -99,12 +99,16 @@ export function contentOfPath(pathname: string): string | null {
   return parseFileTabId(id) ? id : null;
 }
 
-/** The address of a tab whose active pane is empty; `files` with the Folders sidebar beside it. */
-export function tabsUrl(tabId: string, files = false): string {
-  return `/${TABS}/${encodeURIComponent(tabId)}${files ? "/files" : ""}`;
+/** The address of a tab whose active pane is empty. */
+export function tabsUrl(tabId: string): string {
+  return `/${TABS}/${encodeURIComponent(tabId)}`;
 }
 
-/** `/tabs/<tabId>` and `/tabs/<tabId>/files`, read; null for any other path. */
+/**
+ * `/tabs/<tabId>` and `/tabs/<tabId>/files`, read; null for any other path. The `/files` suffix is
+ * only a legacy bookmark (the Files sidebar is no longer a route): it opens Files and is replaced
+ * by the tab's own address.
+ */
 export function tabAddressOf(pathname: string): { tabId: string; files: boolean } | null {
   const parts = clean(pathname).split("/");
   if (parts[1] !== TABS || !parts[2] || parts.length > 4) return null;
@@ -206,8 +210,9 @@ export type Arrival =
  *   Open in several tabs: the pane `?pane=` names, else the tab on stage's, else the first.
  * - A content not open, while the tab on stage has an empty active pane: it fills that pane.
  * - A content not open, otherwise: a new plain tab at the end (evicting as `openContent` does).
- * - `/tabs/<id>` (and `/files`): that tab on stage when its focus pane is empty; else replace with
- *   that pane's content URL; no such tab: replace with `/`.
+ * - `/tabs/<id>`: that tab on stage when its focus pane is empty; else replace with that pane's
+ *   content URL; no such tab: replace with `/`. A legacy `/tabs/<id>/files` is replaced by
+ *   `/tabs/<id>` (the shell opens Files for it) when the focus pane is empty.
  */
 export function resolveArrival(
   layout: TabLayout,
@@ -222,6 +227,7 @@ export function resolveArrival(
     const leaf = tab && focusLeaf(tab);
     if (!tab || !leaf) return { kind: "replace", to: "/" };
     if (leaf.c !== null) return { kind: "replace", to: urlOfTab(tab, layout) };
+    if (address.files) return { kind: "replace", to: tabsUrl(tab.id) };
     const place = { tabId: tab.id, leafId: leaf.id };
     return { kind: "stage", layout: touch(layout, tab.id, leaf.id, at), place };
   }

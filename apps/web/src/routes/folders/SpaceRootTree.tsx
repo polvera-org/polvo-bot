@@ -51,7 +51,14 @@ interface BuildInput {
 }
 
 /** The visible rows, flattened: the space, then the roots, then whatever is open below them. */
-function buildItems({ spaceName, open, arrived, roots, treeOf, actionsOf }: BuildInput): TreeItem[] {
+function buildItems({
+  spaceName,
+  open,
+  arrived,
+  roots,
+  treeOf,
+  actionsOf,
+}: BuildInput): TreeItem[] {
   const rootOpen = open.has(ROOT_ID);
   const out: TreeItem[] = [
     {
@@ -155,7 +162,15 @@ function buildItems({ spaceName, open, arrived, roots, treeOf, actionsOf }: Buil
  * behind a confirmation. A root and the space row have none, nor does a member's folder. A root
  * shows its name and avatar, never its handle. A branch is fetched when it opens.
  */
-export function SpaceRootTree() {
+export function SpaceRootTree({
+  onOpenFile,
+  onClose,
+}: {
+  /** Replaces the plain navigation when a file is picked (the drawer closes itself with it). */
+  onOpenFile?: (url: string) => void;
+  /** Called after a row menu opened a file, so a drawer closes even where nothing navigates. */
+  onClose?: () => void;
+} = {}) {
   const spaceId = useActiveSpaceId();
   const space = useActiveSpace().space;
   const spaceName = space?.name || "This space";
@@ -191,7 +206,10 @@ export function SpaceRootTree() {
           {opens ? (
             <OpenItems
               full={choices.full}
-              onOpen={(mode) => choices.open(spaceTabId(e.path), mode)}
+              onOpen={(mode) => {
+                choices.open(spaceTabId(e.path), mode);
+                onClose?.();
+              }}
             />
           ) : null}
           {opens && canChange ? <MenuSeparator /> : null}
@@ -209,7 +227,7 @@ export function SpaceRootTree() {
         </Menu>
       );
     },
-    [choices, canChange],
+    [choices, canChange, onClose],
   );
 
   // arrival at a space file URL opens the row's ancestors
@@ -227,9 +245,15 @@ export function SpaceRootTree() {
     [open, rootOpen],
   );
   const trees = useQueries({
-    queries: openPaths.map((path) => ({ ...spaceTreeQuery(spaceId, path), enabled: spaceId !== null })),
+    queries: openPaths.map((path) => ({
+      ...spaceTreeQuery(spaceId, path),
+      enabled: spaceId !== null,
+    })),
   });
-  const treeOf = useMemo(() => new Map(openPaths.map((p, i) => [p, trees[i]!])), [openPaths, trees]);
+  const treeOf = useMemo(
+    () => new Map(openPaths.map((p, i) => [p, trees[i]!])),
+    [openPaths, trees],
+  );
 
   const items = useMemo(
     () =>
@@ -256,7 +280,9 @@ export function SpaceRootTree() {
       return;
     }
     if (id.startsWith("~")) return;
-    void navigate(spaceFileUrl(id));
+    const url = spaceFileUrl(id);
+    if (onOpenFile) onOpenFile(url);
+    else void navigate(url);
   };
 
   // the arrival row is scrolled into view once it is drawn
@@ -267,11 +293,11 @@ export function SpaceRootTree() {
     if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
   }, [arrived, items.length]);
 
-  // a deleted folder is closed; the open file, when it went, gives way to Folders
+  // a deleted folder is closed; the open file, when it went, gives way to the Workspace home
   const onDeleted = (gone: { path: string }) => {
     if (open.has(gone.path)) toggle(gone.path);
     if (arrived && (arrived === gone.path || arrived.startsWith(`${gone.path}/`))) {
-      void navigate("/folders");
+      void navigate("/");
     }
   };
 

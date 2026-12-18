@@ -173,7 +173,7 @@ export function NavDrawer({
     >
       <div ref={bodyRef} className="nav-drawer__body" onClickCapture={onClickCapture}>
         <PlaceStrip variant="drawer" className="nav-drawer__strip" />
-        <section className="nav-drawer__side" aria-label={sidebar?.label ?? "Chats"}>
+        <section className="nav-drawer__side" aria-label={sidebar?.label ?? "Agents"}>
           {sidebar ? (
             <sidebar.Body />
           ) : (

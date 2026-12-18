@@ -71,13 +71,13 @@ describe("file tabs", () => {
     expect(saved()).toEqual([CHAT.zineGlossary]);
   });
 
-  it("closing the only tab, a file, goes to /folders", async () => {
+  it("closing the only tab, a file, goes to the Workspace home", async () => {
     const u = user();
     const { router } = renderApp(fileUrl(BOOK, "README.md"), polvera);
     const tabs = await strip();
     await tabs.findByRole("tab", { name: "README.md, in book" });
     await u.click(tabs.getByRole("button", { name: 'Close the tab "README.md · book"' }));
-    await waitFor(() => expect(path(router)).toBe("/folders"));
+    await waitFor(() => expect(path(router)).toBe("/"));
     expect(saved()).toEqual([]);
   });
 

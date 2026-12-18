@@ -301,8 +301,8 @@ describe("a group on a phone", () => {
 
   it("there is no header away from the tabs", async () => {
     saveLayout(SPACE.polvera, PAIR());
-    renderApp("/folders", phone);
-    await screen.findByRole("heading", { name: /Folders/ });
+    renderApp("/review", phone);
+    await screen.findByRole("heading", { name: /Review/ });
     expect(document.querySelector(".phone-header")).toBeNull();
   });
 

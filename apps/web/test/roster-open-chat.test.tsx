@@ -9,7 +9,7 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { box } from "./chat-helpers";
 import { mountApp, startMockServer } from "./helpers";
 
-const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const roster = () => screen.findByRole("complementary", { name: "Agents" }, { timeout: 3000 });
 const agentLink = async (name: RegExp) =>
   within(await roster()).findByRole("link", { name }, { timeout: 3000 });
 

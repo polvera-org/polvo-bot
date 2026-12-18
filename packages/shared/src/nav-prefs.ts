@@ -11,7 +11,6 @@ export const NAV_SECTION_IDS = [
   "chats",
   "review",
   "automations",
-  "folders",
   "github",
 ] as const;
 export type NavSectionId = (typeof NAV_SECTION_IDS)[number];

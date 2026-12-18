@@ -228,7 +228,7 @@ describe("space root tree, delete", () => {
     expect(screen.queryByRole("button", { name: /^More actions for/ })).toBeNull();
   });
 
-  it("deleting the open file's folder leaves for Folders", async () => {
+  it("deleting the open file's folder leaves for the Workspace home", async () => {
     const user = userEvent.setup();
     mount(spaceFileUrl("shared/notes/glossary.md"));
     await screen.findByRole("treeitem", { name: /glossary\.md/ });
@@ -236,7 +236,7 @@ describe("space root tree, delete", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Delete folder…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete notes?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete folder" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/folders$/));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/));
   });
 });
 

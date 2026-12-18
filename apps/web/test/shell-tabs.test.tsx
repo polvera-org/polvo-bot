@@ -37,7 +37,7 @@ const names = async () =>
 const selectedTab = async () =>
   (await strip()).queryAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true");
 const path = (router: Router) => router.state.location.pathname;
-const roster = () => screen.findByRole("complementary", { name: "Chats" });
+const roster = () => screen.findByRole("complementary", { name: "Agents" });
 const bar = () => document.querySelector<HTMLElement>(".shell__bar")!;
 
 /** Main chats' tab names: the agent alone, or with its unread count. */

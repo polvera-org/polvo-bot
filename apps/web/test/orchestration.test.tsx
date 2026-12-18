@@ -7,7 +7,7 @@ import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
-const roster = () => screen.findByRole("complementary", { name: "Chats" });
+const roster = () => screen.findByRole("complementary", { name: "Agents" });
 
 /** A JSON call to the mock, as the app makes it, in the polvera space. */
 function api(server: ReturnType<typeof renderApp>["server"], path: string, init: RequestInit = {}) {
