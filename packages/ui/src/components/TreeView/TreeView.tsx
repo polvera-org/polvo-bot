@@ -241,9 +241,13 @@ export function TreeView({
 /**
  * Carrying a row with the left mouse button: a press that moves 6 px becomes a drag, reported to
  * `onDragMove` until `onDrop` (release) or a cancel (Escape, window blur, unmount). The click the
- * release would make on the row is swallowed.
+ * release would make on the row is swallowed. A row that is itself a link (a list row's overlay
+ * anchor) is carried too: the browser's own drag of a link is stopped while one is carried.
+ *
+ * `startDrag(event, id, ignore)`: a press on `ignore` (a selector, default the tree's buttons,
+ * links and inputs) never starts a drag. Call it from the row's `mousedown`.
  */
-function useRowDrag(onDragMove: TreeViewProps["onDragMove"], onDrop: TreeViewProps["onDrop"]) {
+export function useRowDrag(onDragMove: TreeViewProps["onDragMove"], onDrop: TreeViewProps["onDrop"]) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const carry = useRef<Carry | null>(null);
   const handlers = useRef({ onDragMove, onDrop });
@@ -275,11 +279,11 @@ function useRowDrag(onDragMove: TreeViewProps["onDragMove"], onDrop: TreeViewPro
   useEffect(() => () => cancel(false), [cancel]);
 
   const startDrag = useCallback(
-    (event: ReactMouseEvent<HTMLElement>, id: string) => {
+    (event: ReactMouseEvent<HTMLElement>, id: string, ignore: string = DRAG_IGNORE) => {
       if (event.button !== 0 || event.defaultPrevented) return;
       const row = event.currentTarget;
       const target = event.target instanceof Element ? event.target : null;
-      const ignored = target?.closest(DRAG_IGNORE);
+      const ignored = target?.closest(ignore);
       if (ignored && row.contains(ignored)) return;
       cancel(false);
       const c: Carry = {
@@ -316,11 +320,15 @@ function useRowDrag(onDragMove: TreeViewProps["onDragMove"], onDrop: TreeViewPro
         cancel(true);
       };
       const onBlur = () => cancel(false);
+      // a link under the pointer would start the browser's own drag, which ends our mouse events
+      const onNativeDrag = (e: Event) => e.preventDefault();
+      document.addEventListener("dragstart", onNativeDrag);
       document.addEventListener("mousemove", onMove);
       document.addEventListener("mouseup", onUp);
       document.addEventListener("keydown", onKey, true);
       window.addEventListener("blur", onBlur);
       c.stop = () => {
+        document.removeEventListener("dragstart", onNativeDrag);
         document.removeEventListener("mousemove", onMove);
         document.removeEventListener("mouseup", onUp);
         document.removeEventListener("keydown", onKey, true);
