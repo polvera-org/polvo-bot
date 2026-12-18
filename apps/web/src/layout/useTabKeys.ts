@@ -89,6 +89,12 @@ const FOLLOW_CAP_MS = 3000;
 /** Quiet time after the active pane changed before the caret goes there (a second key may follow). */
 const FOLLOW_SETTLE_MS = 80;
 
+/** After the last key, the follow stays on this long: its move may still be on its way. */
+const FOLLOW_KEY_WINDOW_MS = 600;
+
+/** When the last key that asked for a follow was pressed. */
+let lastKeyAt = 0;
+
 /** The key's caret follow still waiting, if any: a newer key takes it over, keeping its start. */
 let following: { from: string | null; stop: () => void } | null = null;
 
@@ -113,15 +119,21 @@ function focusPaneBox(pane: Element | null): void {
 function focusActivePane(): void {
   const from = following ? following.from : activeLeaf();
   following?.stop();
+  lastKeyAt = Date.now();
   let settle: ReturnType<typeof setTimeout> | undefined;
-  const done = () => {
-    stop();
+  let end: ReturnType<typeof setTimeout> | undefined;
+  // The caret goes to the active pane at each quiet moment, but the follow lives on until the
+  // window after the last key has passed: a first move that lands early must not end it while a
+  // newer key's move is still expected (it would then land with nobody to take the caret there).
+  const land = () => {
     focusPaneBox(document.querySelector(".pane--active"));
+    end = setTimeout(stop, Math.max(0, lastKeyAt + FOLLOW_KEY_WINDOW_MS - Date.now()));
   };
   const check = () => {
     if (activeLeaf() === from) return;
     clearTimeout(settle);
-    settle = setTimeout(done, FOLLOW_SETTLE_MS);
+    clearTimeout(end);
+    settle = setTimeout(land, FOLLOW_SETTLE_MS);
   };
   const observer = new MutationObserver(check);
   observer.observe(document.body, {
@@ -130,20 +142,30 @@ function focusActivePane(): void {
     attributes: true,
     attributeFilter: ["class", "data-leaf"],
   });
-  const cap = setTimeout(done, FOLLOW_CAP_MS);
+  const cap = setTimeout(() => {
+    stop();
+    focusPaneBox(document.querySelector(".pane--active"));
+  }, FOLLOW_CAP_MS);
   const entry = {
     from,
     stop: () => {
       observer.disconnect();
       document.removeEventListener("pointerdown", entry.stop, true);
+      document.removeEventListener("focusin", leaves, true);
       clearTimeout(cap);
       clearTimeout(settle);
+      clearTimeout(end);
       if (following === entry) following = null;
     },
   };
   following = entry;
   // The owner took the pointer: where they click is where the caret goes, not where the key went.
   document.addEventListener("pointerdown", entry.stop, true);
+  // The same when the keyboard took the caret out of the panes (a button, the search field).
+  const leaves = (e: FocusEvent) => {
+    if (!(e.target instanceof Element) || !e.target.closest("[data-leaf]")) entry.stop();
+  };
+  document.addEventListener("focusin", leaves, true);
   const stop = entry.stop;
   check();
 }

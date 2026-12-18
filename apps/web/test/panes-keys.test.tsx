@@ -64,6 +64,19 @@ const contentsOf = () => leavesOf(stored().tabs[0]!.root).map((l) => l.c);
 
 afterEach(() => vi.unstubAllGlobals());
 
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const leafOfCaret = () => document.activeElement?.closest("[data-leaf]")?.getAttribute("data-leaf");
+
+/** The active pane comes from the address: a slow navigation moves it late, as in a browser. */
+function slowNavigation(router: { navigate: unknown }, ms: number) {
+  const r = router as { navigate: (...a: unknown[]) => Promise<void> };
+  const navigate = r.navigate.bind(router);
+  vi.spyOn(r, "navigate").mockImplementation(
+    (...a: unknown[]) =>
+      new Promise<void>((done) => setTimeout(() => void navigate(...a).then(done), ms)),
+  );
+}
+
 describe("focus", () => {
   it("Alt+arrows and Alt+H/J/K/L move the active pane that way, and stop at an edge", async () => {
     group3();
@@ -99,15 +112,7 @@ describe("focus", () => {
     const { router } = renderApp(`/chat/${ZINE}`, polvera);
     await screen.findByPlaceholderText("Message Zine Editor");
     // The active pane comes from the address: a slow navigation moves it late, as in a browser.
-    const navigate = router.navigate.bind(router) as (...a: unknown[]) => Promise<void>;
-    vi.spyOn(router, "navigate").mockImplementation(
-      ((...a: unknown[]) =>
-        new Promise<void>((done) =>
-          setTimeout(() => void navigate(...a).then(done), 400),
-        )),
-    );
-    const leafOfCaret = () =>
-      document.activeElement?.closest("[data-leaf]")?.getAttribute("data-leaf");
+    slowNavigation(router, 400);
     press("KeyL");
     // Past the old two-frame wait, before the move: the caret has not been taken anywhere yet.
     await new Promise((r) => setTimeout(r, 100));
@@ -122,12 +127,51 @@ describe("focus", () => {
     press("KeyL");
     await waitFor(() => expect(pathOf(router)).toBe(`/chat/${RESEARCH}`), { timeout: 3000 });
     await waitFor(() => expect(leafOfCaret()).toBe(paneId("res")), { timeout: 2000 });
+    // Gaps of 150 ms, the class a real second key falls in (not all inside the settle time).
     press("KeyJ");
+    await wait(150);
     press("KeyK");
+    await wait(150);
     press("KeyJ");
     await waitFor(() => expect(pathOf(router)).toBe(`/chat/${REVIEW}`), { timeout: 4000 });
     await waitFor(() => expect(leafOfCaret()).toBe(paneId("rev")), { timeout: 2000 });
   });
+
+  it("two keys 150 ms apart with slow moves end with the caret in the last pane", async () => {
+    // Zine | package.json above Review: Right then Down, both from Zine (the first move has not
+    // shown when the second key is pressed), so the first move lands on the file, the last on Review.
+    saveLayout(
+      SPACE.polvera,
+      layoutOf(
+        tabOf(1, col([row([leaf("zine", ZINE), leaf("pkg", PKG)]), leaf("rev", REVIEW)]), {
+          focus: "zine",
+          name: "Tabs refactor",
+        }),
+      ),
+    );
+    const { router } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    slowNavigation(router, 400);
+    press("ArrowRight");
+    await wait(150);
+    press("ArrowDown");
+    await waitFor(() => expect(pathOf(router)).toBe(`/chat/${REVIEW}`), { timeout: 3000 });
+    await wait(1000);
+    expect(leafOfCaret()).toBe(paneId("rev"));
+  });
+
+  it("a key that moves nothing does not pull the caret back from where the keyboard went", async () => {
+    group3();
+    renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    press("KeyH"); // the left edge: nothing moves, the follow waits for the cap
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    await wait(3300);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  }, 8000);
 
   it("in a plain tab the keys keep their browser meaning", async () => {
     plain(ZINE, REVIEW);
