@@ -12,16 +12,16 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 
 ## Props
 
-| Prop              | Type                     | Default  | Notes                                              |
-| ----------------- | ------------------------ | -------- | -------------------------------------------------- |
-| `open`            | `boolean`                | required |                                                    |
-| `onClose`         | `() => void`             | required | Escape (focus inside), the scrim and a swipe toward its edge |
-| `label`           | `string`                 | required | `aria-label` of the dialog                         |
-| `id`              | `string`                 | -        | for the opener's `aria-controls`                   |
-| `initialFocusRef` | `RefObject<HTMLElement>` | -        | defaults to the first focusable                    |
-| `returnFocusRef`  | `RefObject<HTMLElement>` | -        | defaults to the element focused when it opened     |
-| `side`            | `"start" \| "end"`      | `"start"` | the edge it slides in from; `"end"` is the right edge in a left-to-right page |
-| `className`       | `string`                 | -        | `ref` forwarded to the panel                       |
+| Prop              | Type                     | Default   | Notes                                                                         |
+| ----------------- | ------------------------ | --------- | ----------------------------------------------------------------------------- |
+| `open`            | `boolean`                | required  |                                                                               |
+| `onClose`         | `() => void`             | required  | Escape (focus inside), the scrim and a swipe toward its edge                  |
+| `label`           | `string`                 | required  | `aria-label` of the dialog                                                    |
+| `id`              | `string`                 | -         | for the opener's `aria-controls`                                              |
+| `initialFocusRef` | `RefObject<HTMLElement>` | -         | defaults to the first focusable                                               |
+| `returnFocusRef`  | `RefObject<HTMLElement>` | -         | defaults to the element focused when it opened                                |
+| `side`            | `"start" \| "end"`       | `"start"` | the edge it slides in from; `"end"` is the right edge in a left-to-right page |
+| `className`       | `string`                 | -         | `ref` forwarded to the panel                                                  |
 
 ## Behaviour
 
