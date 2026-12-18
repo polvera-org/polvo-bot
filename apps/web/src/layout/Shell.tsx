@@ -19,6 +19,7 @@ import { LiveCallProvider } from "./LiveCall";
 import { PlaceStrip } from "./MainDock";
 import { MenuButton } from "./MenuButton";
 import { tabAddressOf } from "./panes/address";
+import { DropPreview } from "./panes/DropPreview";
 import { PhoneHeader } from "./panes/PhoneStage";
 import { useKeepStage } from "./panes/useStage";
 import { NavDrawer, NavDrawerProvider, useNavDrawerControl } from "./NavDrawer";
@@ -257,6 +258,8 @@ function Frame() {
                 <Outlet />
               </SidebarRoot.Provider>
             </BarSlot.Provider>
+            {/* The empty stage has no pane to preview on: a sidebar item opens as a tab (#824). */}
+            <DropPreview leafId={null} />
           </main>
           {desktop && files.sidebarOpen ? (
             <aside

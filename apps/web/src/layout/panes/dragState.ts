@@ -110,7 +110,7 @@ function overEmptyStage(x: number, y: number, root: ParentNode): boolean {
   );
 }
 
-/** What a sidebar item over a point would do (a pane marks itself `data-empty` and `data-grouped`). */
+/** What a sidebar item over a point would do (a pane marks itself `data-empty`, `data-grouped` and, outside any tab, `data-untabbed`). */
 function contentHover(x: number, y: number, root: ParentNode): Hover | null {
   const over = leafUnder(x, y, root);
   if (!over) {
@@ -119,6 +119,9 @@ function contentHover(x: number, y: number, root: ParentNode): Hover | null {
       : null;
   }
   const { leafId, zone, node } = over;
+  // a screen drawn before its tab exists is no pane of the layout (its `data-leaf` is its content):
+  // a drop could not find it, so it offers nothing
+  if (node.dataset.untabbed === "true") return null;
   if (node.dataset.empty === "true") return { leafId, zone: "center", word: "Open here" };
   if (zone !== "center") return { leafId, zone };
   // the middle of a filled pane: replace it in a group; a plain tab's only pane has nothing to swap

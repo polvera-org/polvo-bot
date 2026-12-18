@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { IconButton, Menu, MenuItem, TreeView, type TreeItem } from "../src/index.js";
+import { IconButton, Menu, MenuItem, TreeView, useRowDrag, type TreeItem } from "../src/index.js";
 
 const items: TreeItem[] = [
   { id: "src", label: "src", depth: 0, kind: "branch", expanded: true },
@@ -400,5 +400,56 @@ describe("TreeView", () => {
       await user.keyboard("{Shift>}{F10}{/Shift}");
       expect(await screen.findByRole("menuitem", { name: "Delete…" })).toBeInTheDocument();
     });
+  });
+});
+
+describe("useRowDrag", () => {
+  function Rows({
+    onMove,
+    onDrop,
+  }: {
+    onMove: (id: string, p: unknown) => void;
+    onDrop: (id: string) => void;
+  }) {
+    const { draggingId, startDrag } = useRowDrag(onMove, onDrop);
+    return (
+      <ul>
+        <li
+          data-testid="row"
+          data-dragging={draggingId === "a"}
+          onMouseDown={(e) => startDrag(e, "a", "input")}
+        >
+          <a href="/a">link</a>
+          <input aria-label="field" />
+        </li>
+      </ul>
+    );
+  }
+
+  it("carries a row that is a link, and stops the browser's own link drag meanwhile", () => {
+    const onMove = vi.fn();
+    const onDrop = vi.fn();
+    render(<Rows onMove={onMove} onDrop={onDrop} />);
+    const link = screen.getByRole("link");
+    fireEvent.mouseDown(link, { clientX: 0, clientY: 0, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 20, clientY: 0 });
+    expect(onMove).toHaveBeenCalledWith("a", { x: 20, y: 0 });
+    const native = createEvent.dragStart(link);
+    fireEvent(link, native);
+    expect(native.defaultPrevented).toBe(true);
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 0 });
+    expect(onDrop).toHaveBeenCalledWith("a", { x: 30, y: 0 });
+    // after the drop the browser's drag is its own again
+    const later = createEvent.dragStart(link);
+    fireEvent(link, later);
+    expect(later.defaultPrevented).toBe(false);
+  });
+
+  it("a press on what `ignore` names never starts a drag", () => {
+    const onMove = vi.fn();
+    render(<Rows onMove={onMove} onDrop={vi.fn()} />);
+    fireEvent.mouseDown(screen.getByLabelText("field"), { clientX: 0, clientY: 0, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 40, clientY: 0 });
+    expect(onMove).not.toHaveBeenCalled();
   });
 });

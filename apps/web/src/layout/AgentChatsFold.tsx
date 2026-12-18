@@ -2,11 +2,12 @@ import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
-import { Button, ChatRow, Icon, IconButton } from "@polvo/ui";
+import { Button, ChatRow, Icon, IconButton, useRowDrag } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useNavigate } from "react-router";
 
 import type { Thread } from "../api";
 import { chatAgo } from "../lib/dates";
+import { useContentDrag } from "./panes/useContentDrag";
 
 /** One chat in the fold: an icon (home for the main chat) that carries its state in its colour, the chat's name, the short age of the owner's last message. */
 function FoldRow({
@@ -27,9 +28,26 @@ function FoldRow({
   const asking = thread.state === "waiting_approval";
   const busy = thread.state === "working" || thread.state === "compacting";
   const unread = thread.unreadCount;
+  // Desktop: the row can be carried onto the stage, to open that chat there (#824).
+  const carry = useContentDrag();
+  const source = { kind: "content", content: thread.id, label: name } as const;
+  const { draggingId, startDrag } = useRowDrag(
+    (_id, point) => carry.move(source, point),
+    (_id, point) => carry.drop(source, point, { keep: true }),
+  );
   return (
     <ChatRow
-      className="roster-chat"
+      className={draggingId === thread.id ? "roster-chat roster-chat--dragging" : "roster-chat"}
+      // the row is its own handle: the agent above it must not lift with it
+      onMouseDown={
+        carry.desktop
+          ? (e) => {
+              e.stopPropagation();
+              // the row is a link: only a field in it keeps its own press
+              startDrag(e, thread.id, "input");
+            }
+          : undefined
+      }
       data-testid="fold-chat"
       name={name}
       avatar={

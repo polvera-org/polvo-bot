@@ -34,6 +34,7 @@ import {
 import { PaneFrame } from "./PaneFrame";
 import { PairsStage, pairView } from "./PhoneStage";
 import { setStageSize } from "./stageSize";
+import { layoutStore, useLayoutStore } from "./store";
 import { staysOnTab, useStageLayout } from "./usePanes";
 import { useStage, type Stage, type StagePane, type StageTab } from "./useStage";
 import { emptyPaneWords } from "./words";
@@ -324,6 +325,7 @@ function StageGuard({
 }) {
   const layout = useStageLayout();
   const guard = useGuard();
+  const { spaceId } = useLayoutStore();
   const asking = describeDirty(guard.dirty, order, activeLeafId);
   const question = guard.question?.description ?? null;
   // what the question says stays while it closes, after the pane that asked has gone
@@ -336,7 +338,13 @@ function StageGuard({
       !isPassing() &&
       paneAddress(currentLocation.pathname, currentLocation.search) !==
         paneAddress(nextLocation.pathname, nextLocation.search) &&
-      !staysOnTab(layout, paneAddress(nextLocation.pathname, nextLocation.search), stageTabId),
+      !staysOnTab(
+        // read now: a split or a fill writes the layout and moves the address in one go, before
+        // this component has drawn the new layout
+        spaceId ? layoutStore.read(spaceId).layout : layout,
+        paneAddress(nextLocation.pathname, nextLocation.search),
+        stageTabId,
+      ),
   );
   return (
     <LeaveDialog

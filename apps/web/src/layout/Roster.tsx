@@ -35,12 +35,14 @@ import { chatTime } from "../lib/dates";
 import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
 import { AgentChatsFold, FoldCaret } from "./AgentChatsFold";
+import { dragEnd } from "./panes/dragState";
 import {
   useOpenChoices,
   useOpenOnRightClick,
   type OpenChoice,
   type OpenChoices,
 } from "./panes/OpenItems";
+import { useRosterDrag, type RosterRow } from "./rosterDrag";
 import { subjectOf } from "./places";
 import { orderRows } from "./roster-order";
 import { SlotMeter } from "./SlotMeter";
@@ -420,6 +422,7 @@ export function Roster() {
   const openAgentId = useOpenAgentId(threads.data, subject.threadId);
   const { agentOrder, agentOpen, save } = useNavPrefs();
   const choices = useOpenChoices();
+  const dragOf = useRosterDrag();
   // Open by default for the agent whose chat is on show; a saved choice wins, on any device.
   const isOpen = (agentId: string, active: boolean) =>
     agentOpen.find((o) => o.agentId === agentId)?.open ?? active;
@@ -475,8 +478,7 @@ export function Roster() {
     );
   }
 
-  type Row = { id: string; label: string; main?: Thread; agent?: Agent };
-  const rows = orderRows<Row>(
+  const rows = orderRows<RosterRow>(
     [
       ...people.map((t) => ({ id: t.agentId ?? t.id, label: t.title, main: t })),
       ...newcomers.map((a) => ({ id: a.id, label: a.name, agent: a })),
@@ -490,14 +492,19 @@ export function Roster() {
       <SlotMeter />
       <NeedsYou />
       <ChatList aria-label="Agents">
-        {/* Drag a row, or Space then the arrows on its link. The poll waits while one is held. */}
+        {/* Drag a row, or Space then the arrows on its link. The poll waits while one is held. A row
+            let go over the stage (desktop) opens its chat there instead (#824). */}
         <Reorderable
           axis="vertical"
           itemAs="li"
           itemClassName="roster-agent"
           items={rows.map((r) => ({ id: r.id, label: r.label }))}
           onReorder={(ids) => save({ agentOrder: ids })}
-          onLiftChange={holdThreadsPoll}
+          onLiftChange={(on) => {
+            holdThreadsPoll(on);
+            if (!on) dragEnd();
+          }}
+          {...dragOf(rows, othersOf)}
           renderItem={({ id }) => {
             const row = rows.find((r) => r.id === id)!;
             if (!row.main) {

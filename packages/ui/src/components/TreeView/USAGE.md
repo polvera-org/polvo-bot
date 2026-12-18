@@ -31,6 +31,8 @@ One tab stop (the last focused row, else the selected one, else the first). Up/D
 
 A row with `draggable` can be carried with the mouse: left button, after the pointer moves 6 px. The tree only reports where the pointer is (`onDragMove`, `onDrop`); the caller decides what is under it and draws any preview. The row gets `polvo-tree__row--dragging` while carried, and the click the release would make on it is swallowed. Presses on the row's `actions`, a `button`, a link or an input never start a drag. Escape, the window losing focus and unmounting cancel with `onDragMove(id, null)`; after Escape the release is still swallowed and drops nothing. Mouse only: keys, the row menu and touch scrolling are unchanged.
 
+The same carry is exported as `useRowDrag(onDragMove, onDrop)` for a list that is not a tree (the sidebar's chats under an agent): `startDrag(event, id, ignore?)` from the row's `mousedown`, `draggingId` while carried. `ignore` is the selector of what never starts a drag (default: the tree's actions, buttons, links and inputs); a row that is itself a link passes `"input"`, and the browser's own link drag is stopped while one is carried.
+
 ## Example
 
 ```tsx

@@ -12,6 +12,7 @@ import {
   MenuItem,
   MenuSeparator,
   TreeView,
+  type TreeDragPoint,
   type TreeItem,
 } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
@@ -19,7 +20,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate } from "react-router";
 
 import { spaceTreeQuery, useSpaceRoots } from "../../api/spaceFiles";
+import type { ContentDrag } from "../../layout/panes/dragState";
 import { OpenItems, useOpenChoices } from "../../layout/panes/OpenItems";
+import { useContentDrag } from "../../layout/panes/useContentDrag";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { DeleteSpacePathDialog, type SpaceDeleteTarget } from "./DeleteSpacePathDialog";
@@ -48,6 +51,8 @@ interface BuildInput {
   treeOf: Map<string, UseQueryResult<SpaceFilesTreeDto>>;
   /** The row menu of a file or folder inside a root, or null. Roots and the space row have none. */
   actionsOf: (e: FolderEntryDto) => ReactNode;
+  /** File rows can be carried onto the stage (desktop, #824). */
+  draggable: boolean;
 }
 
 /** The visible rows, flattened: the space, then the roots, then whatever is open below them. */
@@ -58,6 +63,7 @@ function buildItems({
   roots,
   treeOf,
   actionsOf,
+  draggable,
 }: BuildInput): TreeItem[] {
   const rootOpen = open.has(ROOT_ID);
   const out: TreeItem[] = [
@@ -130,6 +136,7 @@ function buildItems({
       icon: fileIcon(e.name),
       selected: e.path === arrived,
       actions: actionsOf(e),
+      draggable,
     });
   };
 
@@ -236,6 +243,8 @@ export function SpaceRootTree({
     if (arrivedKeys.length > 0) reveal(arrivedKeys);
   }, [arrivedKeys, reveal]);
 
+  const carry = useContentDrag();
+  const desktop = carry.desktop;
   const rootList: SpaceFilesRoot[] = useMemo(() => roots.data?.roots ?? [], [roots.data]);
   const rootOpen = open.has(ROOT_ID);
 
@@ -264,11 +273,16 @@ export function SpaceRootTree({
         roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
         treeOf,
         actionsOf,
+        draggable: desktop,
       }),
-    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf, actionsOf],
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf, actionsOf, desktop],
   );
 
   const onToggle = toggle;
+
+  // a file row carried out onto the stage opens where it is let go; files are never reordered
+  const sourceOf = (id: string): ContentDrag | null =>
+    id.startsWith("~") ? null : { kind: "content", content: spaceTabId(id), label: id.split("/").pop() ?? id };
 
   const onActivate = (id: string) => {
     if (id === "~retry:roots") {
@@ -308,6 +322,18 @@ export function SpaceRootTree({
         onToggle={onToggle}
         onActivate={onActivate}
         aria-label="Polvo's own files"
+        {...(desktop
+          ? {
+              onDragMove: (id: string, point: TreeDragPoint | null) => {
+                const source = sourceOf(id);
+                if (source) carry.move(source, point);
+              },
+              onDrop: (id: string, point: TreeDragPoint) => {
+                const source = sourceOf(id);
+                if (source) carry.drop(source, point, { keep: false });
+              },
+            }
+          : {})}
       />
       <DeleteSpacePathDialog
         target={deleting}

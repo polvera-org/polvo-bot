@@ -13,6 +13,7 @@ import { layoutRects, neighbour, roomOn, type Dir } from "./geometry";
 import { ask } from "./guard";
 import {
   closeLeaf,
+  dropContent,
   dropLeaf,
   keptZoom,
   openContent,
@@ -116,6 +117,19 @@ export interface PaneActions {
   closePane: (leafId?: string) => void;
   /** Swaps the active pane with its neighbour in `dir`; the focus follows its content. */
   swapWithNeighbour: (dir: Dir) => void;
+  /**
+   * A sidebar item (an agent's chat, a file) let go on a pane of the tab on stage, or on the empty
+   * stage (`targetLeafId` null: it opens as a tab of its own). An empty pane is filled, an edge
+   * splits, the centre of a group's filled pane replaces it (asking first when that pane holds
+   * unsaved text; not when the content is already in the tab, which only takes the focus), and the
+   * centre of a plain tab's only pane does nothing (`dropContent`).
+   */
+  dropContent: (
+    content: string,
+    targetLeafId: string | null,
+    zone: DropZone,
+    opts?: { keep?: boolean },
+  ) => void;
   /** A dragged plain tab or pane let go on a pane of the tab on stage (`dropLeaf`). */
   drop: (source: DragSource, targetLeafId: string, zone: DropZone) => void;
   /** A border of the tab on stage moved: one write, on release. */
@@ -219,6 +233,30 @@ export function paneActions(deps: PaneDeps): PaneActions {
     });
   };
 
+  const open: PaneActions["open"] = (content, asked, hereLeafId, opts) => {
+    const leafId = hereLeafId ?? activeLeafId;
+    const now = stageTab();
+    const taken = now && leafId !== null ? findLeaf(now.root, leafId)?.c !== null : true;
+    const mode = opts?.ifEmpty && taken ? "tab" : asked;
+    const target = openTarget(read(), mode, stageTabId, leafId);
+    const dir = mode === "below" ? "col" : "row";
+    const next = apply(
+      (l) => openContent(l, content, mode, Date.now(), { ...room(), target, keep: opts?.keep }),
+      dir,
+    );
+    if (!next) return;
+    if (target !== null) settleZoom(target.tabId);
+    // The pane it landed in: the target's tab focuses it; a tab of its own is its first place.
+    const tab = mode !== "tab" && target !== null ? tabOf(next, target.tabId) : null;
+    const found = tab ? null : whereIs(next, content);
+    const url = tab
+      ? urlOfTab(tab, next)
+      : found
+        ? urlOfPlace(next, { tabId: found.tab.id, leafId: found.leaf.id })
+        : urlOfContent(content);
+    go(url, mode !== "tab" && target !== null && stageTabId !== null);
+  };
+
   return {
     focusPane,
     focusNeighbour: (dir) => {
@@ -227,28 +265,44 @@ export function paneActions(deps: PaneDeps): PaneActions {
       const next = neighbour(layoutRects(tab.root), activeLeafId, dir);
       if (next !== null) focusPane(next);
     },
-    open: (content, asked, hereLeafId, opts) => {
-      const leafId = hereLeafId ?? activeLeafId;
-      const now = stageTab();
-      const taken = now && leafId !== null ? findLeaf(now.root, leafId)?.c !== null : true;
-      const mode = opts?.ifEmpty && taken ? "tab" : asked;
-      const target = openTarget(read(), mode, stageTabId, leafId);
-      const dir = mode === "below" ? "col" : "row";
-      const next = apply(
-        (l) => openContent(l, content, mode, Date.now(), { ...room(), target, keep: opts?.keep }),
-        dir,
-      );
-      if (!next) return;
-      if (target !== null) settleZoom(target.tabId);
-      // The pane it landed in: the target's tab focuses it; a tab of its own is its first place.
-      const tab = mode !== "tab" && target !== null ? tabOf(next, target.tabId) : null;
-      const found = tab ? null : whereIs(next, content);
-      const url = tab
-        ? urlOfTab(tab, next)
-        : found
-          ? urlOfPlace(next, { tabId: found.tab.id, leafId: found.leaf.id })
-          : urlOfContent(content);
-      go(url, mode !== "tab" && target !== null && stageTabId !== null);
+    open,
+    dropContent: (content, targetLeafId, zone, opts) => {
+      const tab = stageTab();
+      const leaf = tab && targetLeafId !== null ? findLeaf(tab.root, targetLeafId) : null;
+      // The empty stage (or a pane that is gone): a tab of its own.
+      if (!tab || !leaf) {
+        open(content, "tab", undefined, opts);
+        return;
+      }
+      const place = () => {
+        const dir = zone === "top" || zone === "bottom" ? "col" : "row";
+        const next = apply(
+          (l) =>
+            dropContent(
+              l,
+              content,
+              { tabId: tab.id, leafId: leaf.id },
+              zone,
+              Date.now(),
+              { ...room(), keep: opts?.keep },
+            ),
+          dir,
+        );
+        if (!next) return;
+        // a split shows its new pane: a zoom on one pane ends
+        if (zone !== "center") setZoom(tab.id, null);
+        else settleZoom(tab.id);
+        follow(next);
+      };
+      // The centre of a group's filled pane replaces it: unsaved text there is asked about first,
+      // unless the content is already in this tab (then it only takes the focus).
+      const replaces =
+        zone === "center" &&
+        isGroup(tab) &&
+        leaf.c !== null &&
+        !leavesOf(tab.root).some((l) => l.c === content);
+      if (replaces) ask([leaf.id], activeLeafId, place);
+      else place();
     },
     split: (dir, leafId) => {
       const from = leafId ?? activeLeafId;

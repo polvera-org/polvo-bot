@@ -11,7 +11,15 @@ import type {
   FolderSourceDto,
   FolderTreeDto,
 } from "@polvo/shared";
-import { Icon, IconButton, Menu, TreeView, useToast, type TreeItem } from "@polvo/ui";
+import {
+  Icon,
+  IconButton,
+  Menu,
+  TreeView,
+  useToast,
+  type TreeDragPoint,
+  type TreeItem,
+} from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router";
@@ -21,6 +29,8 @@ import { diskTreeQuery, useFolderSource, useRefreshFolder } from "../../api/fold
 import { folderTreeQuery } from "../../api/folders";
 import type { Workspace } from "../../api";
 import { OpenItems, useOpenChoices } from "../../layout/panes/OpenItems";
+import type { ContentDrag } from "../../layout/panes/dragState";
+import { useContentDrag } from "../../layout/panes/useContentDrag";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { fileIconOf } from "./fileKind";
 import { AheadBehind, ChangesCount, GitMark, statusWords } from "./GitMark";
@@ -102,11 +112,13 @@ interface BuildInput {
   lists: ReadonlyMap<string, UseQueryResult<Listing>>;
   /** A file row's menu (open it in a new tab or a split, #631); none when missing or null. */
   actionsOf?: (e: Entry) => ReactNode;
+  /** File rows can be carried onto the stage (desktop, #824). */
+  draggable?: boolean;
 }
 
 /** The folder's visible rows: its root, and under it whatever is open. */
 export function buildFolderItems(input: BuildInput): TreeItem[] {
-  const { ws, open, selected, source, lists, actionsOf } = input;
+  const { ws, open, selected, source, lists, actionsOf, draggable } = input;
   const id = rootKey(ws.id);
   const label = sourceLabel(source, ws.defaultBranch);
   if (ws.status === "cloning") {
@@ -251,6 +263,7 @@ export function buildFolderItems(input: BuildInput): TreeItem[] {
       disabled: e.kind !== "file",
       trailing: e.kind === "file" ? <GitMark status={e.status} /> : undefined,
       actions: e.kind === "file" ? actionsOf?.(e) : undefined,
+      draggable: draggable && e.kind === "file",
     });
   };
 
@@ -388,7 +401,23 @@ export function FolderTree({
         </Menu>
       )
     : undefined;
-  const items = buildFolderItems({ ws, open, selected, source: sourceQ.data, lists, actionsOf });
+  const carry = useContentDrag();
+  const items = buildFolderItems({
+    ws,
+    open,
+    selected,
+    source: sourceQ.data,
+    lists,
+    actionsOf,
+    draggable: carry.desktop,
+  });
+  // a file row carried out onto the stage opens where it is let go; files are never reordered
+  const sourceOf = (id: string): ContentDrag | null => {
+    const prefix = `${ws.id}:`;
+    if (!id.startsWith(prefix)) return null;
+    const path = id.slice(prefix.length);
+    return { kind: "content", content: fileTabId(ws.id, path), label: path.split("/").pop() ?? path };
+  };
 
   const go = (url: string) => (onOpenFile ? onOpenFile(url) : void navigate(url));
   const onActivate = (id: string) => {
@@ -420,6 +449,18 @@ export function FolderTree({
         onToggle={state.toggle}
         onActivate={onActivate}
         aria-label={ws.name}
+        {...(carry.desktop
+          ? {
+              onDragMove: (id: string, point: TreeDragPoint | null) => {
+                const source = sourceOf(id);
+                if (source) carry.move(source, point);
+              },
+              onDrop: (id: string, point: TreeDragPoint) => {
+                const source = sourceOf(id);
+                if (source) carry.drop(source, point, { keep: false });
+              },
+            }
+          : {})}
       />
     </div>
   );
