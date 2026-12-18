@@ -197,3 +197,59 @@
 .pane-picker__new > :first-child {
   align-self: stretch;
 }
+
+/* ---- a drag over a pane (blueprint 2.12): the half it would fill, or the whole pane to swap ---- */
+.pane--dragging {
+  position: relative;
+}
+.pane--lifted > .pane__head {
+  opacity: 0.55;
+}
+.pane__drag {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  height: 100%;
+  /* the header stays where it is: what moves is the preview */
+  transform: none !important;
+  transition: none !important;
+}
+.drop-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+.drop-preview__fill {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  background-color: color-mix(in srgb, var(--polvo-accent-subtle) 70%, transparent);
+  border: 2px solid var(--polvo-text);
+}
+.drop-preview__fill--left {
+  inset: 0 50% 0 0;
+}
+.drop-preview__fill--right {
+  inset: 0 0 0 50%;
+}
+.drop-preview__fill--top {
+  inset: 0 0 50% 0;
+}
+.drop-preview__fill--bottom {
+  inset: 50% 0 0 0;
+}
+.drop-preview__fill--center {
+  inset: 0;
+  border-style: dashed;
+}
+.drop-preview__word {
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  font-weight: 600;
+  color: var(--polvo-text);
+  background-color: var(--polvo-bg);
+  border: 1px solid var(--polvo-border);
+}

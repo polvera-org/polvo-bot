@@ -13,10 +13,12 @@ const ITEMS = [
 ];
 
 function Harness({
+  keyboard,
   pinned,
   onActivate,
   onReorder,
 }: {
+  keyboard?: boolean;
   pinned?: string[];
   onActivate?: (id: string) => void;
   onReorder?: (ids: string[]) => void;
@@ -27,6 +29,7 @@ function Harness({
       items={items}
       axis="horizontal"
       pinned={pinned}
+      keyboard={keyboard}
       onReorder={(ids) => {
         onReorder?.(ids);
         setItems(ids.map((id) => ITEMS.find((i) => i.id === id)!));
@@ -61,6 +64,23 @@ describe("moveAmong", () => {
 });
 
 describe("Reorderable", () => {
+  it("with keyboard off, Space and the arrows do nothing and nothing is announced", async () => {
+    const user = userEvent.setup();
+    const onReorder = vi.fn();
+    render(<Harness keyboard={false} onReorder={onReorder} />);
+    screen.getByRole("button", { name: "Alpha" }).focus();
+    await user.keyboard(" {ArrowRight}{ArrowRight} ");
+    expect(names()).toEqual(["Alpha", "Bravo", "Charlie", "Settings"]);
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((n) => n.textContent)
+        .join(""),
+    ).toBe("");
+    expect(document.querySelector(".polvo-reorderable__item--lifted")).toBeNull();
+  });
+
   it("lifts with Space, moves with arrows, drops with Space, and keeps focus", async () => {
     const user = userEvent.setup();
     const onReorder = vi.fn();
@@ -196,6 +216,69 @@ describe("Reorderable", () => {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true });
     alpha.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("swallows the immediate click on the carried item, then allows the next real click", async () => {
+    const onActivate = vi.fn();
+    render(<Harness onActivate={onActivate} />);
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 10 });
+    // browser's synchronous post-mouseup click on the same item is swallowed
+    fireEvent.click(alpha);
+    expect(onActivate).not.toHaveBeenCalled();
+    // a later real click on the same item works
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(alpha);
+    expect(onActivate).toHaveBeenCalledWith("a");
+  });
+
+  it("does not swallow a click on another control immediately after a drag ends", () => {
+    const onOutside = vi.fn();
+    render(
+      <>
+        <Reorderable
+          items={ITEMS}
+          axis="horizontal"
+          onReorder={() => undefined}
+          renderItem={(item) => <button type="button">{item.label}</button>}
+        />
+        <button type="button" onClick={onOutside}>
+          Outside
+        </button>
+      </>,
+    );
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 200, clientY: 200 });
+    fireEvent.click(screen.getByRole("button", { name: "Outside" }));
+    expect(onOutside).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears its post-drag click guard on unmount", () => {
+    const onNext = vi.fn();
+    const { unmount } = render(
+      <Reorderable
+        items={ITEMS}
+        axis="horizontal"
+        onReorder={() => undefined}
+        renderItem={(item) => <button type="button">{item.label}</button>}
+      />,
+    );
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 10 });
+    unmount();
+    render(
+      <button type="button" onClick={onNext}>
+        Next
+      </button>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
   });
 });
 

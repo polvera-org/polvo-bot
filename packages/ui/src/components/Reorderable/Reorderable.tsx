@@ -4,6 +4,7 @@ import {
   TouchSensor,
   useSensor,
   useSensors,
+  type DragCancelEvent,
   type DragEndEvent,
   type DragStartEvent,
   type Announcements,
@@ -63,6 +64,12 @@ export interface ReorderableProps {
   itemClassName?: string;
   /** Switch dragging off: items draw as they are. */
   disabled?: boolean;
+  /**
+   * Space, the arrows and Escape lift and move an item. Default true. Switch it off where the
+   * items cannot be reordered by keyboard (a single item whose drag goes somewhere else), so a
+   * press of Space does not lift something the arrows cannot move.
+   */
+  keyboard?: boolean;
   /** Called with true when an item is lifted (pointer or keyboard) and false when it is let go. */
   onLiftChange?: (lifted: boolean) => void;
   /**
@@ -113,22 +120,75 @@ const SILENT: Announcements = {
 };
 
 /**
- * The click that follows a drag, when the pointer is let go over the item it carried: dnd-kit
- * stops it reaching React, but the browser would still follow a link's href. Swallow it whole.
+ * dnd-kit's `AbstractPointerSensor.detach` leaves its capture-phase `document` click listener up
+ * for 50 ms after a drag ends, even after unmount. `useSwallowClick` handles the post-drag click
+ * itself (scoped to the carried item, cleared on the next task and on unmount), so flush dnd-kit's
+ * document listeners as soon as the sensor ends or cancels.
  */
-function swallowNextClick() {
-  const stop = (event: Event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    cleanup();
+function withoutDanglingListeners<T extends { onEnd: () => void; onCancel: () => void }>(
+  props: T,
+  ref: { sensor?: object },
+): T {
+  const flush = () =>
+    (
+      ref.sensor as { documentListeners?: { removeAll?: () => void } } | undefined
+    )?.documentListeners?.removeAll?.();
+  return {
+    ...props,
+    onEnd: () => (flush(), props.onEnd()),
+    onCancel: () => (flush(), props.onCancel()),
   };
-  const cleanup = () => {
-    document.removeEventListener("click", stop, true);
-    clearTimeout(timer);
-  };
-  document.addEventListener("click", stop, true);
-  // no click came (the pointer was let go elsewhere): do not eat the next, real one
-  const timer = setTimeout(cleanup, 100);
+}
+
+class ReorderMouseSensor extends MouseSensor {
+  constructor(props: ConstructorParameters<typeof MouseSensor>[0]) {
+    const ref: { sensor?: object } = {};
+    super(withoutDanglingListeners(props, ref));
+    ref.sensor = this;
+  }
+}
+
+class ReorderTouchSensor extends TouchSensor {
+  constructor(props: ConstructorParameters<typeof TouchSensor>[0]) {
+    const ref: { sensor?: object } = {};
+    super(withoutDanglingListeners(props, ref));
+    ref.sensor = this;
+  }
+}
+
+/**
+ * The click that follows a drag, when the pointer is let go over the item it carried: the browser
+ * dispatches it right after `mouseup` in the same task, and would follow a link's `href` or click a
+ * button. Swallow it only when the target is inside that carried item, clear on the next task (so a
+ * later real click is never eaten) and on unmount (so it never leaks past the component).
+ */
+function useSwallowClick(): (node: HTMLElement | undefined) => void {
+  const active = useRef<(() => void) | null>(null);
+  const clear = useCallback(() => {
+    const fn = active.current;
+    active.current = null;
+    fn?.();
+  }, []);
+  useEffect(() => clear, [clear]);
+  return useCallback(
+    (node: HTMLElement | undefined) => {
+      clear();
+      if (!node) return;
+      const stop = (event: Event) => {
+        if (!(event.target instanceof Node) || !node.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        clear();
+      };
+      const timer = setTimeout(clear, 0);
+      active.current = () => {
+        document.removeEventListener("click", stop, true);
+        clearTimeout(timer);
+      };
+      document.addEventListener("click", stop, true);
+    },
+    [clear],
+  );
 }
 
 /** Where a mouse or touch event happened; the touch that ended for a `touchend`. */
@@ -335,6 +395,7 @@ export function Reorderable({
   itemAs = "div",
   itemClassName,
   disabled = false,
+  keyboard = true,
   onLiftChange,
   onDragMove,
   onDropOutside,
@@ -342,8 +403,8 @@ export function Reorderable({
 }: ReorderableProps) {
   const words = { ...STRINGS, ...strings };
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(ReorderMouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(ReorderTouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
   );
 
   const byId = new Map(items.map((i) => [i.id, i]));
@@ -380,6 +441,7 @@ export function Reorderable({
   );
 
   const carried = useCarryOut(nodes, onDragMove, onDropOutside, disabled);
+  const swallowClick = useSwallowClick();
 
   // A move re-inserts the node, which can drop focus in some browsers; put it back.
   useLayoutEffect(() => {
@@ -397,7 +459,7 @@ export function Reorderable({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>, id: string) => {
-    if (disabled || pinned.includes(id)) return;
+    if (disabled || !keyboard || pinned.includes(id)) return;
     const handle = nodes.current.get(id)?.querySelector<HTMLElement>(FOCUSABLE);
     if (event.target !== handle) return;
     if (!preview) {
@@ -456,8 +518,8 @@ export function Reorderable({
   };
   const onDragEnd = (event: DragEndEvent) => {
     setLifted(false);
-    swallowNextClick();
     const from = String(event.active.id);
+    swallowClick(nodes.current.get(from));
     if (carried.droppedOutside(from)) {
       setMessage(words.droppedOutside(byId.get(from)?.label ?? from));
       return;
@@ -467,10 +529,10 @@ export function Reorderable({
     say("dropped", from, next);
     if (!same(next, live)) onReorder(next);
   };
-  const onDragCancel = () => {
+  const onDragCancel = (event: DragCancelEvent) => {
     carried.cancel();
     setLifted(false);
-    swallowNextClick();
+    swallowClick(nodes.current.get(String(event.active.id)));
   };
 
   return (

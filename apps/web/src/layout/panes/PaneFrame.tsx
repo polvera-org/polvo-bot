@@ -3,10 +3,13 @@ import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { SquareSplitHorizontalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitHorizontal";
 import { SquareSplitVerticalIcon } from "@phosphor-icons/react/dist/csr/SquareSplitVertical";
-import { Icon, IconButton } from "@polvo/ui";
+import { Icon, IconButton, Reorderable } from "@polvo/ui";
 import type { ReactNode, SyntheticEvent } from "react";
 
+import { useIsDesktop } from "../../lib/viewport";
 import { TabMark, TabMedia } from "../TabStrip";
+import { dragDrop, dragEnd, dragOver, useDrag } from "./dragState";
+import { DropPreview } from "./DropPreview";
 import type { PaneInfo } from "./paneContext";
 import { usePaneMenu } from "./PaneMenu";
 import { useStage, type StagePane, type StageTab } from "./useStage";
@@ -22,26 +25,25 @@ import "./panes.css";
  */
 function PaneHeader({
   pane,
+  tabId,
   leafId,
   zoomed,
   pairs,
 }: {
   pane: StagePane | null;
+  tabId: string;
   leafId: string;
   zoomed: boolean;
   pairs: PaneInfo["pairs"];
 }) {
-  const { split, toggleZoom, closePane } = useStage();
+  const { split, toggleZoom, closePane, drop } = useStage();
+  const desktop = useIsDesktop();
   const chat = pane?.chat ?? null;
   const marked = chat?.face === "working" || chat?.face === "needs-you";
-  return (
-    // A double click on the header zooms the pane, or shows all again (the mockup's rule).
-    <header
-      className="pane__head"
-      onDoubleClick={(e) => {
-        if (!(e.target as Element).closest("button")) toggleZoom(leafId);
-      }}
-    >
+  const source = { tabId, leafId };
+  const label = chat?.label ?? emptyPaneWords.label;
+  const face = (
+    <>
       {chat ? (
         <span className="pane__media">
           <TabMedia chat={chat} size={20} />
@@ -88,6 +90,38 @@ function PaneHeader({
           onClick={() => closePane(leafId)}
         />
       </span>
+    </>
+  );
+  return (
+    // A double click on the header zooms the pane, or shows all again (the mockup's rule).
+    <header
+      className="pane__head"
+      onDoubleClick={(e) => {
+        if (!(e.target as Element).closest("button")) toggleZoom(leafId);
+      }}
+    >
+      {desktop ? (
+        // The header is the handle: a press and a move carries the pane; a drop on a pane moves
+        // or swaps it (blueprint 2.12). Its buttons still click; the tablet and phone have no drag.
+        <Reorderable
+          axis="horizontal"
+          items={[{ id: leafId, label }]}
+          itemClassName="pane__drag"
+          keyboard={false}
+          onReorder={() => undefined}
+          onDragMove={(_id, point) => dragOver(source, point)}
+          onDropOutside={(_id, point) => {
+            const hover = dragDrop(source, point);
+            if (hover) drop(source, hover.leafId, hover.zone);
+          }}
+          onLiftChange={(on) => {
+            if (!on) dragEnd();
+          }}
+          renderItem={() => face}
+        />
+      ) : (
+        face
+      )}
     </header>
   );
 }
@@ -113,6 +147,7 @@ export function PaneFrame({
   // In a group, a pane alone on the stage while the others are hidden is the zoomed one.
   const zoom = useZoom(info.tabId);
   const zoomed = info.grouped && info.shown && zoom === info.leafId;
+  const drag = useDrag();
   // The pane's own buttons act on it without making it active first (Close pane must not move
   // the address to the pane it closes).
   const take =
@@ -121,7 +156,14 @@ export function PaneFrame({
           if (!(e.target as Element).closest(".pane__tools")) focusPane(info.leafId);
         }
       : undefined;
-  const cls = ["pane", info.grouped && "pane--group", info.grouped && info.active && "pane--active"]
+  const cls = [
+    "pane",
+    info.grouped && "pane--group",
+    info.grouped && info.active && "pane--active",
+    // a plain tab's pane has no box of its own for the preview until a drag is on
+    drag?.hover?.leafId === info.leafId && "pane--dragging",
+    drag?.source.leafId === info.leafId && "pane--lifted",
+  ]
     .filter(Boolean)
     .join(" ");
   return (
@@ -134,11 +176,12 @@ export function PaneFrame({
       onFocusCapture={take}
     >
       {info.grouped ? (
-        <PaneHeader pane={pane} leafId={info.leafId} zoomed={zoomed} pairs={info.pairs} />
+        <PaneHeader pane={pane} tabId={info.tabId} leafId={info.leafId} zoomed={zoomed} pairs={info.pairs} />
       ) : null}
       <div className="pane__body" onContextMenu={menu.onContextMenu}>
         {children}
       </div>
+      <DropPreview leafId={info.leafId} />
       {menu.menu}
     </section>
   );
