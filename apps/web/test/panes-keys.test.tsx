@@ -73,6 +73,12 @@ describe("focus", () => {
     await waitFor(() => expect(pathOf(router)).toBe(PKG_URL));
     press("KeyL");
     await waitFor(() => expect(pathOf(router)).toBe(`/chat/${RESEARCH}`));
+    // The caret follows the active pane: it leaves the box the key came from.
+    await waitFor(() =>
+      expect(document.activeElement?.closest("[data-leaf]")?.getAttribute("data-leaf")).toBe(
+        paneId("res"),
+      ),
+    );
     press("KeyJ");
     await waitFor(() => expect(pathOf(router)).toBe(`/chat/${REVIEW}`));
     press("KeyK");

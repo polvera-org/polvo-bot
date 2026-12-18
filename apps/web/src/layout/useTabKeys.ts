@@ -84,6 +84,22 @@ function leaveZoom(e: KeyboardEvent, stage: Stage): void {
   if (tab && tab.group && zoomOf(tab.id) !== null) stage.toggleZoom();
 }
 
+/**
+ * Puts the keyboard in the active pane once the move has landed (its message box, else its title),
+ * as a click does: the caret that sent the key must not stay in the pane left behind.
+ */
+function focusActivePane(): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const pane = document.querySelector(".pane--active");
+      const target =
+        pane?.querySelector<HTMLElement>('textarea, input:not([type="hidden"])') ??
+        pane?.querySelector<HTMLElement>(".pane__title");
+      target?.focus({ preventScroll: true });
+    }),
+  );
+}
+
 /** A key with Alt held (and Shift for a swap), with nothing modal open. */
 function altKey(e: KeyboardEvent, stage: Stage, viewport: Viewport): void {
   const { tabs, activeTab } = stage;
@@ -95,6 +111,7 @@ function altKey(e: KeyboardEvent, stage: Stage, viewport: Viewport): void {
     if (dir && group) {
       handled();
       stage.swapWithNeighbour(dir);
+      focusActivePane();
     }
     return;
   }
@@ -103,6 +120,7 @@ function altKey(e: KeyboardEvent, stage: Stage, viewport: Viewport): void {
     if (!group) return;
     handled();
     stage.focusNeighbour(dir);
+    focusActivePane();
     return;
   }
   const digit = digitIndex(e.code);
@@ -126,11 +144,13 @@ function otherKey(e: KeyboardEvent, stage: Stage, viewport: Viewport, handled: (
       if (viewport !== "desktop" || activeTab === null || activeLeafId === null) return;
       handled();
       stage.split(e.code === "Backslash" ? "row" : "col");
+      focusActivePane();
       return;
     case "KeyF":
       if (!group) return;
       handled();
       stage.toggleZoom();
+      focusActivePane();
       return;
     case "KeyR":
       if (!activeTab || !group) return;
