@@ -21,6 +21,8 @@ export interface TooltipTriggerProps {
   onMouseLeave: () => void;
   onFocus: () => void;
   onBlur: () => void;
+  /** Closes the hint. Call it from the trigger's own `contextmenu` handler: a menu opens there. */
+  onContextMenu: () => void;
 }
 
 export interface TooltipProps {
@@ -66,6 +68,10 @@ export function Tooltip({ trigger, content, placement = "bottom-start", classNam
   const onMouseLeave = useCallback(() => setHover(false), []);
   const onFocus = useCallback(() => setFocus(true), []);
   const onBlur = useCallback(() => setFocus(false), []);
+  const onContextMenu = useCallback(() => {
+    setHover(false);
+    setFocus(false);
+  }, []);
 
   const triggerProps: TooltipTriggerProps = {
     ref: setTriggerRef,
@@ -74,6 +80,7 @@ export function Tooltip({ trigger, content, placement = "bottom-start", classNam
     onMouseLeave,
     onFocus,
     onBlur,
+    onContextMenu,
   };
 
   return (
