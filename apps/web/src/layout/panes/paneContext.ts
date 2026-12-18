@@ -14,6 +14,11 @@ export interface PaneInfo {
   grouped: boolean;
   /** On screen now (false for a pane hidden by zoom). */
   shown: boolean;
+  /**
+   * On a phone or a tablet a group's panes are drawn in pairs (`PhoneStage`): no splitting, and a
+   * pane that is the odd one out already has the whole stage. Absent on a desktop.
+   */
+  pairs?: { alone: boolean };
 }
 
 /** `null`: a routed screen, as today. */
@@ -61,4 +66,18 @@ export function usePaneDirty(dirty: boolean, description: string): void {
     report(leafId, dirty ? description : null);
     return () => report(leafId, null);
   }, [report, leafId, dirty, description]);
+}
+
+/**
+ * Opens a content beside the pane that holds this screen: a split to its right, or a plain tab on
+ * a phone (which does not split, blueprint 2.13). The pane host gives it; `null` outside one, and
+ * a control that offers it is not drawn then.
+ */
+export type OpenBeside = (content: string) => void;
+
+export const OpenBesideContext = createContext<OpenBeside | null>(null);
+
+/** How this pane opens a content beside itself, or `null` without a pane host. */
+export function useOpenBeside(): OpenBeside | null {
+  return useContext(OpenBesideContext);
 }

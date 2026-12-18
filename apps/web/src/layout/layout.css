@@ -162,7 +162,8 @@ a.link {
 /* phone: the chat list is the home screen; the places are in the drawer */
 @media (max-width: 767px) {
   .shell {
-    grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr);
+    /* "head": the open tabs on a tab address (`PhoneHeader`); no row when it is not drawn */
+    grid-template: "head" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
   .shell__roster {
     display: none;
@@ -197,7 +198,7 @@ a.link {
 }
 @media (max-width: 767px) {
   .shell--call-top {
-    grid-template: "call" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template: "call" auto "head" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
 }
 
@@ -351,6 +352,16 @@ a.link {
   /* leave the sheet's close button its corner */
   padding-right: calc(var(--polvo-space-3) + var(--polvo-control-h-sm) + var(--polvo-space-2));
   border-bottom: 1px solid var(--polvo-border);
+}
+.jump__keys {
+  margin: var(--polvo-space-2) 0 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+}
+.jump__keys kbd {
+  font: inherit;
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text-muted);
 }
 .jump__results {
   display: grid;

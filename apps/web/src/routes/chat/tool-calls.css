@@ -46,6 +46,14 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
+.tool-diff {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.tool-diff__open {
+  justify-self: start;
+}
 
 /* the last line: how it ended, how long, where, and the tool's own name (only here) */
 .tool-facts {

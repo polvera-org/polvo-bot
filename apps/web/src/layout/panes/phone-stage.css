@@ -1,0 +1,119 @@
+/* A group on a phone or a tablet, and the phone's header (docs/plans/multiplexing-blueprint.md,
+   2.13). Tokens only. */
+
+/* ---- the phone's header on a tab address: Up (groups), the open tabs, the tabs button ---- */
+.phone-header {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  padding: var(--polvo-top-edge) var(--polvo-space-2) 0;
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+}
+/* the header holds the status-bar room: the screen's own bar below it must not take it twice */
+.shell:has(> .phone-header) > .shell__stage {
+  --polvo-top-edge: 0px;
+}
+.phone-header__tabs {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.phone-header__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---- the stage of a group ---- */
+.phone-stage {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.phone-stage__halves {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.phone-stage[data-side] .phone-stage__halves {
+  flex-direction: row;
+}
+.phone-half {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.phone-half + .phone-half {
+  border-top: 1px solid var(--polvo-border-strong);
+}
+.phone-stage[data-side] .phone-half + .phone-half {
+  border-top: 0;
+  border-left: 1px solid var(--polvo-border-strong);
+}
+/* the other half steps aside while one has the full height; it stays in the page, so nothing moves
+   under a focused message box */
+.phone-half[data-folded] {
+  display: none;
+}
+
+/* a pane's buttons are always there: a touch screen has no hover */
+.phone-stage .pane__tools {
+  visibility: visible;
+}
+/* the header and the row of pairs are swiped sideways, so the browser keeps the vertical pan */
+.phone-stage .pane__head,
+.phone-pairs {
+  touch-action: pan-y;
+}
+
+/* ---- the pairs, a second row of tabs ---- */
+.phone-pairs {
+  display: flex;
+  flex: none;
+  gap: var(--polvo-space-1);
+  padding: var(--polvo-space-1) var(--polvo-space-2);
+  background-color: var(--polvo-surface-2);
+  border-bottom: 1px solid var(--polvo-border);
+}
+.phone-pair {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--polvo-space-2);
+  font: inherit;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--polvo-radius-md);
+  cursor: pointer;
+}
+.phone-pair[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--polvo-text);
+  background-color: var(--polvo-bg);
+  border-color: var(--polvo-border-strong);
+}
+.phone-pair__name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.phone-pair__face {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}

@@ -28,11 +28,13 @@ function PaneHeader({
   tabId,
   leafId,
   zoomed,
+  pairs,
 }: {
   pane: StagePane | null;
   tabId: string;
   leafId: string;
   zoomed: boolean;
+  pairs: PaneInfo["pairs"];
 }) {
   const { split, toggleZoom, closePane, drop } = useStage();
   const desktop = useIsDesktop();
@@ -54,25 +56,33 @@ function PaneHeader({
       {marked && chat ? <TabMark chat={chat} selected /> : null}
       <span className="pane__gap" />
       <span className="pane__tools">
-        <IconButton
-          size="sm"
-          icon={<Icon icon={SquareSplitHorizontalIcon} size={14} />}
-          aria-label="Split right"
-          onClick={() => split("row", leafId)}
-        />
-        <IconButton
-          size="sm"
-          icon={<Icon icon={SquareSplitVerticalIcon} size={14} />}
-          aria-label="Split below"
-          onClick={() => split("col", leafId)}
-        />
-        <IconButton
-          size="sm"
-          icon={<Icon icon={zoomed ? CornersInIcon : CornersOutIcon} size={14} />}
-          aria-label={zoomed ? "Show all panes" : "Zoom pane"}
-          aria-pressed={zoomed}
-          onClick={() => toggleZoom(leafId)}
-        />
+        {pairs ? null : (
+          <>
+            <IconButton
+              size="sm"
+              icon={<Icon icon={SquareSplitHorizontalIcon} size={14} />}
+              aria-label="Split right"
+              onClick={() => split("row", leafId)}
+            />
+            <IconButton
+              size="sm"
+              icon={<Icon icon={SquareSplitVerticalIcon} size={14} />}
+              aria-label="Split below"
+              onClick={() => split("col", leafId)}
+            />
+          </>
+        )}
+        {pairs?.alone ? null : (
+          <IconButton
+            size="sm"
+            icon={<Icon icon={zoomed ? CornersInIcon : CornersOutIcon} size={14} />}
+            aria-label={
+              pairs ? (zoomed ? "Show both" : "Full height") : zoomed ? "Show all panes" : "Zoom pane"
+            }
+            aria-pressed={zoomed}
+            onClick={() => toggleZoom(leafId)}
+          />
+        )}
         <IconButton
           size="sm"
           icon={<Icon icon={XIcon} size={14} />}
@@ -166,7 +176,7 @@ export function PaneFrame({
       onFocusCapture={take}
     >
       {info.grouped ? (
-        <PaneHeader pane={pane} tabId={info.tabId} leafId={info.leafId} zoomed={zoomed} />
+        <PaneHeader pane={pane} tabId={info.tabId} leafId={info.leafId} zoomed={zoomed} pairs={info.pairs} />
       ) : null}
       <div className="pane__body" onContextMenu={menu.onContextMenu}>
         {children}
