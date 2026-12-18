@@ -133,6 +133,17 @@ a.link {
     left: 11px;
   }
 }
+/* the files sidebar's handle is on its left edge */
+.shell__resize--right {
+  right: auto;
+  left: -5px;
+}
+@media (pointer: coarse) {
+  .shell__resize--right {
+    right: auto;
+    left: -13px;
+  }
+}
 .shell__resize:focus-visible {
   outline: none;
 }
