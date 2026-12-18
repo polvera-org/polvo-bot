@@ -46,7 +46,8 @@ Design only: no product code, tests or config are in this change.
   - Fallbacks and phone Back targets change from `/folders*` to `"/"`:
     - `useStage.ts:261` (`useStage().close` when closing the last open tab, if it was a file or space file): `"/"` instead of `"/folders"`.
     - `PhoneStage.tsx:349` (`upOf` for phone group Back on a file/space pane): `"/"` instead of `"/folders"`.
-    - `FileScreen.tsx`: `FolderFile` (`:145`, previously `back={phone ? \`/folders/${id}\` : "/folders"}`) **changes** phone Back from the workspace tree to `"/"` with `backOn="phone"` (matching `ThreadScreen`; wide screens show no Back arrow now that `SidebarRoot` is no longer `"/folders"`). `NotAFolderFile` (`:112,:116`), `FolderGone` (`:217`) and `FileGone` (`:255`) change `"/folders"` / `"Back to Folders"` to `"/"` / `"Back to Workspace"`. The folder breadcrumb (`FileScreen.tsx:185`, `to: \`/folders/${encodeURIComponent(id)}\``) stays and routes through `FoldersRedirect` (opens Files, reveals that workspace, goes to `"/"`).
+    - `FileScreen.tsx`: `FolderFile` (`:145`, previously `back={phone ? \`/folders/${id}\` : "/folders"}`) **changes** phone Back from the workspace tree to `"/"` with `backOn="phone"` (matching `ThreadScreen`; wide screens show no Back arrow now that `SidebarRoot` is no longer `"/folders"`). `NotAFolderFile` (`:112,:116`) and `FolderGone` (`:217`) change `"/folders"` / `"Back to Folders"` to `"/"` / `"Back to Workspace"`. `FileGone` (`:255`, the `"Close tab"` button) keeps its `"Close tab"` label and changes `navigate("/folders")` to `navigate("/")`.
+    - **Folder breadcrumb (`FileScreen.tsx:185`) keeps the open file on stage:** previously `FileBody` passed `{ label, to: \`/folders/${encodeURIComponent(id)}\` }` to `FileHeader` (`:67-70`), which navigated to `FoldersHome`. Routing that click through `FoldersRedirect` to `"/"` would unmount `TabStage` and lose the open file (and any open mosaic). Instead, extend `FileHeader`'s crumb item with `onClick?: () => void` (rendering `<button type="button" className="polvo-link file-head__crumb-btn">` in `FileScreen.tsx` + reset rule in `viewer.css`) and wire `FileBody`'s folder crumb (`:185`) to `onClick: () => filesPanel?.open({ revealWorkspaceId: id })` without navigating — opening the Files sidebar/drawer on that workspace while keeping the file open. (`FoldersRedirect` remains for bookmarks and Settings › Folders' `"Browse files"` link at `WorkspacesSettings.tsx:150`, which intentionally leave Settings for Workspace.)
     - `SpaceFileScreen.tsx`: `SpaceFile` (`:432,:508,:537`, previously `phone ? "/folders/space" : "/folders"`) **changes** phone Back and post-delete redirect to `"/"` with `backOn="phone"`; `backToFolders` (`:43-47`) and `NotASpaceFile` (`:52`) change to `"/"` / `"Back to Workspace"` (`backOn="phone"`).
     - `ChatFileScreen.tsx`: both invalid-URL fallbacks at `:33` (`PageScaffold back`) and `:39` (`Link to`) change from `"/folders"` / `"Back to Folders"` to `"/"` (`backOn="phone"`) / `"Back to Workspace"`. (Valid chat files already go back to `/chat/:threadId`.)
     - `SpaceRootTree.tsx:274` (`onDeleted` when the open file or its folder is deleted): `"/"` instead of `"/folders"`.
@@ -162,7 +163,7 @@ Names, files and signatures below are fixed for Steps 1–3.
   ```ts
   export const NAV_SECTION_IDS = ["overview", "chats", "review", "automations", "github"] as const;
   ```
-- `apps/api/src/modules/me/me.routes.ts`: unchanged in logic (line 20 already filters `p.sectionOrder` by `new Set(NAV_SECTION_IDS)`); add a contract test in `apps/api/test/contract/nav-prefs.test.ts` proving a stored row containing `"folders"` reads cleanly without `"folders"` on `GET`, and `PUT` with `"folders"` returns `400 validation_error`.
+- `apps/api/src/modules/me/me.routes.ts`: unchanged in logic (line 20 already filters `p.sectionOrder` by `new Set(NAV_SECTION_IDS)`); add a contract test in `apps/api/test/contract/nav-prefs.test.ts` seeding a stale `"folders"` row directly in the DB via `@polvo/db` (`putNavPrefs((await getSpace(m.spaceId))!.ownerUserId, m.spaceId, { sectionOrder: ["folders", "chats"] })`, since `PUT` now rejects `"folders"` with `400 validation_error`) and proving `GET` strips `"folders"` cleanly.
 - `apps/web/src/layout/places.ts`: add `keywords?: string` to `Place` (mirroring `Destination.keywords` in `destinations.ts:45`), set `keywords: "chats"` on `{ id: "chats", label: "Workspace", ... }`, drop `"folders"` from `PlaceId` / `PLACES`, re-map `SEGMENTS.folders = "chats"`, add `SEGMENTS.tabs = "chats"`, delete line 111's `/tabs/<id>/files` branch, set `AREA_NAMES.home = "Workspace"`.
 - `apps/web/src/layout/JumpSheet.tsx:85`: `haystack: \`${place.label} ${place.keywords ?? ""}\`.toLowerCase()`.
 
@@ -191,6 +192,33 @@ Names, files and signatures below are fixed for Steps 1–3.
     key: FILES_WIDTH_KEY, min: FILES_MIN, max: FILES_MAX, defaultDesktop: FILES_DEFAULT, defaultTablet: FILES_DEFAULT,
   };
 
+  export function defaultWidth(
+    viewport: Exclude<Viewport, "phone">,
+    spec: SidebarSpec = LEFT_SIDEBAR,
+  ): number;
+  export function maxWidthFor(
+    windowWidth: number,
+    spec: SidebarSpec = LEFT_SIDEBAR,
+    otherWidth = 0,
+  ): number;
+  export function clampWidth(
+    width: number,
+    windowWidth: number,
+    spec: SidebarSpec = LEFT_SIDEBAR,
+    otherWidth = 0,
+  ): number;
+  export function widthAfterKey(
+    width: number,
+    key: string,
+    shift: boolean,
+    windowWidth: number,
+    opts?: { spec?: SidebarSpec; otherWidth?: number; side?: "left" | "right" },
+  ): number | null;
+  /** Reads `spec.key` from localStorage and clamps to `[spec.min, spec.max]` (try/catch). */
+  export function readStoredWidth(spec: SidebarSpec = LEFT_SIDEBAR): number | null;
+  /** Writes or removes `spec.key` in localStorage (try/catch). */
+  export function storeWidth(width: number | null, spec: SidebarSpec = LEFT_SIDEBAR): void;
+
   /** Deterministic dual-sidebar resolution: right yields to left first, then left yields. */
   export function resolveSidebarWidths(
     windowWidth: number,
@@ -204,9 +232,22 @@ Names, files and signatures below are fixed for Steps 1–3.
     rightShown: number;
     rightMax: number;
   };
+
+  /** Backwards-compatible single-sidebar hook (defaults to LEFT_SIDEBAR, otherWidth = 0). */
+  export function useSidebarWidth(
+    viewport: Exclude<Viewport, "phone">,
+    spec: SidebarSpec = LEFT_SIDEBAR,
+    otherWidth = 0,
+  ): SidebarWidth;
+
+  /** Dual-sidebar hook for Shell: one resize listener, resolved through resolveSidebarWidths. */
+  export function useSidebarWidths(
+    viewport: Exclude<Viewport, "phone">,
+    filesDocked: boolean,
+  ): { left: SidebarWidth; right: SidebarWidth };
   ```
-  - Existing exports (`SIDEBAR_MIN`, `SIDEBAR_MAX`, `SIDEBAR_WIDTH_KEY`, `defaultWidth`, `maxWidthFor`, `clampWidth`, `widthAfterKey`, `readStoredWidth`, `storeWidth`, `useSidebarWidth`) remain backwards-compatible with default `spec = LEFT_SIDEBAR`, `otherWidth = 0`, `side = "left"`.
-  - `maxWidthFor(win, spec = LEFT_SIDEBAR, otherWidth = 0)` returns `Math.max(spec.min, Math.min(spec.max, Math.floor(win * 0.4), win - STRIP_W - STAGE_MIN - otherWidth))`.
+  - Existing exports (`SIDEBAR_MIN`, `SIDEBAR_MAX`, `SIDEBAR_WIDTH_KEY`, and all functions above) remain backwards-compatible with default `spec = LEFT_SIDEBAR`, `otherWidth = 0`, `side = "left"`.
+  - `maxWidthFor` returns `Math.max(spec.min, Math.min(spec.max, Math.floor(win * 0.4), win - STRIP_W - STAGE_MIN - otherWidth))`.
   - `resolveSidebarWidths` when `filesDocked === false`: `leftMax = maxWidthFor(win, LEFT_SIDEBAR, 0)`, `leftShown = clamp(leftStored ?? defaultWidth(viewport), LEFT_SIDEBAR.min, leftMax)`, `rightShown = 0`, `rightMax = 0`.
   - `resolveSidebarWidths` when `filesDocked === true`:
     1. `leftCap = maxWidthFor(win, LEFT_SIDEBAR, RIGHT_FILES_SIDEBAR.min)`
@@ -214,8 +255,8 @@ Names, files and signatures below are fixed for Steps 1–3.
     3. `rightMax = maxWidthFor(win, RIGHT_FILES_SIDEBAR, leftShown)`
     4. `rightShown = clamp(rightStored ?? RIGHT_FILES_SIDEBAR.defaultDesktop, RIGHT_FILES_SIDEBAR.min, rightMax)`
     5. Interactive handle limits: `leftMax = maxWidthFor(win, LEFT_SIDEBAR, rightShown)`, `rightMax` from step 3.
-  - `Shell` sets `--shell-side-w` whenever `left.picked !== null || left.shown !== leftDefault`, and `--shell-files-w` whenever `right.picked !== null || right.shown !== FILES_DEFAULT`, without writing clamped values back to `localStorage`.
-  - `widthAfterKey(width, key, shift, win, opts?: { spec?: SidebarSpec; otherWidth?: number; side?: "left" | "right" })`: when `side === "right"`, `ArrowLeft` adds `step` and `ArrowRight` subtracts `step`.
+  - `useSidebarWidths` sets `left.picked = leftStored === null ? null : leftShown` (likewise `right.picked`), clamps `left.set` / `right.set` against `rightShown` / `leftShown`, and persists via `storeWidth(next, spec)`. `Shell` sets `--shell-side-w` whenever `left.picked !== null || left.shown !== leftDefault`, and `--shell-files-w` whenever `right.picked !== null || right.shown !== FILES_DEFAULT`, without writing clamped values back to `localStorage`.
+  - `widthAfterKey`: when `opts?.side === "right"`, `ArrowLeft` adds `step` and `ArrowRight` subtracts `step`; `Home` returns `spec.min` and `End` returns `maxWidthFor(windowWidth, spec, otherWidth)`.
 - `apps/web/src/layout/SidebarHandle.tsx`:
   - Adds optional props `side?: "left" | "right"` (default `"left"`), `spec?: SidebarSpec`, `otherWidth?: number`, `label?: string` (default `"Resize the sidebar"`, right passes `"Resize the files sidebar"`).
   - Class: `shell__resize` + `side === "right" && "shell__resize--right"`.
@@ -251,8 +292,9 @@ Names, files and signatures below are fixed for Steps 1–3.
   ```ts
   // FoldersSidebar.tsx (replaces `{ menu?: ReactNode }`; removes unused `FoldersSidebar` wrapper)
   export interface FoldersPaneProps {
+    /** Defaults to "sidebar" (sunken top band, no band close button); "drawer" uses drawer header styling and renders a close IconButton when onClose is given. */
     variant?: "sidebar" | "drawer";
-    /** Close button handler in the band (and passed to trees so tablet ⋯ menu closes the drawer). */
+    /** Close button handler in the drawer band (and passed to trees so tablet ⋯ menu closes the drawer). */
     onClose?: () => void;
     /** Replaces default `navigate(url)` on file or settings activation (drawer passes `onGo`). */
     onOpenFile?: (url: string) => void;
@@ -268,9 +310,14 @@ Names, files and signatures below are fixed for Steps 1–3.
     onOpenFile?: (url: string) => void;
     onClose?: () => void;
   }): JSX.Element;
+
+  // FileScreen.tsx — FileHeader crumb type adds optional in-place action:
+  crumbs: readonly { label: string; to?: string; onClick?: () => void; truncate?: boolean }[];
   ```
-  - `FolderTree`: `onActivate` calls `onOpenFile ? onOpenFile(url) : void navigate(url)` at both `:386` (`~settings:`) and `:396` (file row); `OpenItems` at `:377` calls `choices.open(...)` then `onClose?.()`.
-  - `SpaceRootTree`: `onActivate` calls `onOpenFile ? onOpenFile(url) : void navigate(url)` at `:259`; `OpenItems` at `:194` calls `choices.open(...)` then `onClose?.()`; `onDeleted` at `:274` navigates to `"/"`.
+  - `FoldersPane` reads `useFilesPanel()`: an effect watching `revealWorkspaceId` calls `state.reveal([rootKey(id)])`, scrolls that workspace's tree container (`data-workspace-id={w.id}`) into view if present (silent no-op if deleted), and calls `clearReveal()`. Delete `folderOnly(pathname)` (`FoldersSidebar.tsx:18-26`) and dead `.folders-home--phone` rules (`folders-sidebar.css:12-21,38-45`).
+  - `variant` (`"sidebar" | "drawer"`, default `"sidebar"`): `"sidebar"` adds `.folders-side--sidebar` (sunken band matching `.roster__bar` / `.shell__bar`: `height: var(--shell-bar-h)`, `var(--polvo-surface-2)`, bottom border, `.on-band` buttons, no close button); `"drawer"` adds `.folders-side--drawer` (drawer header styling without `--shell-bar-h` sunken fill, plus an `X` close `IconButton` in `.folders-side__actions` calling `onClose` when provided).
+  - `FolderTree`: `onActivate` calls `onOpenFile ? onOpenFile(url) : void navigate(url)` at both `:386` (`~settings:`) and `:396` (file row); `OpenItems` at `:375` (`onOpen` at `:377`) calls `choices.open(...)` then `onClose?.()`.
+  - `SpaceRootTree`: `onActivate` calls `onOpenFile ? onOpenFile(url) : void navigate(url)` at `:259`; `OpenItems` at `:192` (`onOpen` at `:194`) calls `choices.open(...)` then `onClose?.()`; `onDeleted` at `:274` navigates to `"/"`.
 - `apps/web/src/layout/layout.css` desktop 4-column grid when `.shell--files` (`desktop && inWorkspace && filesOpen`):
   ```css
   .shell__stage {
@@ -300,8 +347,7 @@ Names, files and signatures below are fixed for Steps 1–3.
     display: none;
   }
   ```
-  - Off-Workspace, `.shell--files` is omitted (grid reverts to 3 columns) and `<aside className="shell__files" hidden>` is hidden by `.shell__files[hidden] { display: none; }`.
-  - On desktop, `.shell__files .folders-side__bar` matches `.roster__bar` and `.shell__bar`: `height: var(--shell-bar-h)`, `background-color: var(--polvo-surface-2)`, `border-bottom: 1px solid var(--polvo-border)` (one continuous top band across the whole window), with `.on-band` icon buttons.
+  - Off-Workspace, `.shell--files` is omitted (grid reverts to 3 columns) and `<aside className="shell__files" hidden>` is hidden by `.shell__files[hidden] { display: none; }`. (Desktop band styling comes from `.folders-side--sidebar` above so `.roster__bar`, `.shell__bar` and `.folders-side__bar` form one continuous top band.)
 
 ### 2.5 Drag-and-drop contracts (`apps/web/src/layout/panes/`)
 
@@ -378,7 +424,7 @@ Names, files and signatures below are fixed for Steps 1–3.
   export function isDragging(): boolean;
   export function useDrag(): DragNow | null;
   ```
-  - **Overload guarantee:** `TabStrip.tsx:189-190` and `PaneFrame.tsx:114-115` pass `DragSource` to `dragDrop`, getting `PaneHover | null` (`leafId: string`), so `drop(source, hover.leafId, hover.zone)` typechecks unchanged. `PaneFrame.tsx:165` (`drag?.source.leafId === info.leafId`) typechecks because `ContentDrag` declares `leafId?: never`.
+  - **Overload & `dragOver` guarantee:** `TabStrip.tsx:189-190` and `PaneFrame.tsx:114-115` pass `DragSource` to `dragDrop`, getting `PaneHover | null` (`leafId: string`), so `drop(source, hover.leafId, hover.zone)` typechecks unchanged. `PaneFrame.tsx:165` (`drag?.source.leafId === info.leafId`) typechecks because `ContentDrag` declares `leafId?: never`. Inside `dragState.ts`, `dragOver` replaces `was?.tabId === source.tabId && was.leafId === source.leafId` (`:97-98`, which does not compile on `DragItem`) with a `sameSource(was, source)` helper branching on `isContentDrag` (`ContentDrag`: `a.content === b.content && a.label === b.label`; `DragSource`: `a.tabId === b.tabId && a.leafId === b.leafId`), and `sameHover` (`:81-82`) also checks `a.word === b.word`.
   - **`hoverFor` branching:** checks `isContentDrag(source)` **first** so a `ContentDrag` never falls into `source.leafId === undefined` (the plain-tab branch). For `ContentDrag`:
     - Over an empty `[data-leaf][data-empty="true"]`: `{ leafId, zone: "center", word: "Open here" }` anywhere inside the pane.
     - Over a filled `[data-leaf]` edge: `{ leafId, zone }`.
@@ -428,7 +474,7 @@ Names, files and signatures below are fixed for Steps 1–3.
 | Tree menus & keyboard nav | `TreeView` drag ignores `.polvo-tree__actions`, `button`, `a`, `input`, activates only on mouse `button === 0` after `6 px`, and leaves `Arrow*`/`Enter`/`Space`/`Shift+F10`/right-click untouched. |
 | Roster reorder | `Reorderable` calls `onDropOutside` only when released outside `<ul>`; drops inside `Roster` still reorder vertically; drops in dead space outside panes change nothing. |
 | Legacy URLs & deleted workspaces | `/folders`, `/folders/:workspaceId`, `/folders/space` redirect to `"/"` and open Files (a deleted `:workspaceId` is intentionally a silent no-op reveal on `"/"`, while `/folders/:id/path` still shows `FolderGone`); `/tabs/:tabId/files` opens Files and replaces to `/tabs/:tabId`; all dotted `/folders/...` file URLs keep working through `apps/api/src/static.ts`. |
-| Keyboard shortcuts during drag | `useTabKeys.ts`'s `somethingOpen()` checks synchronous `isDragging()` from `dragState.ts` (never calling the `useDrag()` hook inside a keydown listener), ignoring `Alt+*` while a drag is in flight. |
+| Keyboard shortcuts during drag | `useTabKeys.ts`'s `somethingOpen()` checks synchronous `isDragging()` from `dragState.ts` (never calling the `useDrag()` hook inside a keydown listener), ignoring `Alt+*` while a drag is in flight, and removes the stale `"Not guarded: a drag in flight"` comment at `useTabKeys.ts:53-54`. |
 | What must not break | Settings keeps its own left sidebar; `SplitView` pane resizing and `TabStrip`/`PaneFrame` dragging keep working; `TabStage` `ResizeObserver` continues updating `roomOn(stageSize)`; plain tabs keep their exact look; `CallBar` and `ScreenReport` keep working. |
 
 ---
@@ -455,8 +501,8 @@ Every step targets `v0.5.5`, passes `pnpm check:changed` green on its own, and i
 - **Changes:**
   1. Add `side?: "start" | "end"` to `Drawer` (CSS, RTL, end-edge swipe-to-close).
   2. Add `draggable` + `onDragMove` / `onDrop` to `TreeView` (6 px mouse threshold, actions excluded, trailing click swallowed, Escape/blur/unmount cancel).
-  3. Extend `sidebarWidth.ts` and `SidebarHandle.tsx` with `side`, `SidebarSpec`, `LEFT_SIDEBAR`, `RIGHT_FILES_SIDEBAR`, `STAGE_MIN = 360`, `resolveSidebarWidths` (right-yields-first clamp order), and `otherWidth`; keep existing exports backwards-compatible. Add `filesPanel.ts` (`FILES_OPEN_KEY`, `FilesPanelContext`, `useFilesPanel`).
-  4. Extract `placeInTab` in `panes/ops.ts`, add `dropContent` (reusing `openContent`'s `"here"` and `insertBeside`, enforcing plain-tab centre no-op returning the same `layout` object), and generalize `dragState.ts` (`ContentDrag`, `DragItem`, `PaneHover`, `StageHover`, `Hover`, overloaded `hoverFor`/`dragDrop`, `isDragging`) so `TabStrip` and `PaneFrame` compile and behave unchanged.
+  3. Extend `sidebarWidth.ts` and `SidebarHandle.tsx` with `side`, `SidebarSpec`, `LEFT_SIDEBAR`, `RIGHT_FILES_SIDEBAR`, `STAGE_MIN = 360`, `resolveSidebarWidths` (right-yields-first clamp order), `useSidebarWidths`, and `spec`/`otherWidth` params on `defaultWidth`/`maxWidthFor`/`clampWidth`/`widthAfterKey`/`readStoredWidth`/`storeWidth`/`useSidebarWidth`; keep existing exports backwards-compatible. Add `filesPanel.ts` (`FILES_OPEN_KEY`, `FilesPanelContext`, `useFilesPanel`).
+  4. Extract `placeInTab` in `panes/ops.ts`, add `dropContent` (reusing `openContent`'s `"here"` and `insertBeside`, enforcing plain-tab centre no-op returning the same `layout` object), and generalize `dragState.ts` (`ContentDrag`, `DragItem`, `PaneHover`, `StageHover`, `Hover`, overloaded `hoverFor`/`dragDrop`, `sameSource` branching on `isContentDrag` in `dragOver`, `sameHover` checking `word`, `isDragging`) so `TabStrip` and `PaneFrame` compile and behave unchanged.
 - **Done-checks & tests:** `pnpm --filter @polvo/ui test`, `pnpm --filter @polvo/web exec vitest run test/sidebar-width.test.ts test/panes-ops.test.ts test/panes-properties.test.ts test/panes-drag.test.tsx`, then `pnpm check:changed`. Zero existing tests modified to weaken assertions.
 
 ### Step 2 — Workspace layout, right Files sidebar/drawer, `+` menu, and `/folders` cutover (Size: L · Builder: Ayan · Waits for: Step 1)
@@ -468,14 +514,14 @@ Every step targets `v0.5.5`, passes `pnpm check:changed` green on its own, and i
   - `apps/web/src/layout/{places.ts,sidebars.tsx,Shell.tsx,layout.css,TopBar.tsx,topbar.css,NewChatMenu.tsx,NavDrawer.tsx,JumpSheet.tsx}`, `apps/web/src/layout/FilesDrawer.tsx` (new)
   - `apps/web/src/layout/panes/{EmptyPane.tsx,address.ts,useStage.ts,PhoneStage.tsx,phone-stage.css}`
   - `apps/web/src/routes/chat/Home.tsx`
-  - `apps/web/src/routes/folders/{FoldersSidebar.tsx,folders-sidebar.css,FolderTree.tsx,SpaceRootTree.tsx,index.tsx,FileScreen.tsx,SpaceFileScreen.tsx,ChatFileScreen.tsx}`, replace `FoldersHome.tsx` with `FoldersRedirect.tsx`
+  - `apps/web/src/routes/folders/{FoldersSidebar.tsx,folders-sidebar.css,FolderTree.tsx,SpaceRootTree.tsx,index.tsx,FileScreen.tsx,viewer.css,SpaceFileScreen.tsx,ChatFileScreen.tsx}`, replace `FoldersHome.tsx` with `FoldersRedirect.tsx`
   - Tests listed in section 5.2 (Step 2).
 - **Changes:**
   1. Remove `"folders"` from `NAV_SECTION_IDS`, `PLACES`, `PLACE_SIDEBARS`; re-map `SEGMENTS.folders = "chats"`, add `SEGMENTS.tabs = "chats"`, remove `places.ts:111`'s `/tabs/<id>/files` branch; rename `"Chats"` place label, `AREA_NAMES.home` and `Home` tab title to `"Workspace"`; add `Place.keywords = "chats"` and wire `place.keywords` in `JumpSheet.tsx:85`; update left aside/drawer `aria-label` from `"Chats"` to `"Agents"` in `Shell.tsx:99` and `NavDrawer.tsx:176`.
-  2. Wire the 4-column desktop grid (`.shell--files` in Workspace only, `.shell__files[hidden] { display: none; }`, `.shell__stage { position: relative; }`), right `<aside className="shell__files" aria-label="Files">` with `SidebarHandle side="right"`, `resolveSidebarWidths` clamping, `FoldersPane` (`variant="sidebar"`, heading `"Files"`), continuous top band styling, and `TopBar` Files toggle button.
-  3. Wire `FilesDrawer` for phone and tablet (`useFilesDrawerControl`, right-edge swipe, `Files` button in `.roster__bar` on phone `/` and in `PhoneHeader`, `onOpenFile` + `onClose` threaded through `FoldersPane` into both `FolderTree` and `SpaceRootTree`).
+  2. Wire the 4-column desktop grid (`.shell--files` in Workspace only, `.shell__files[hidden] { display: none; }`, `.shell__stage { position: relative; }`), right `<aside className="shell__files" aria-label="Files">` with `SidebarHandle side="right"`, `useSidebarWidths` clamping, `FoldersPane` (`variant="sidebar"`, heading `"Files"`, consuming `revealWorkspaceId` from `useFilesPanel()`), continuous top band styling, and `TopBar` Files toggle button.
+  3. Wire `FilesDrawer` for phone and tablet (`useFilesDrawerControl`, right-edge swipe, `Files` button in `.roster__bar` on phone `/` and in `PhoneHeader`, `onOpenFile` + `onClose` threaded through `FoldersPane` (`variant="drawer"`) into both `FolderTree` and `SpaceRootTree`).
   4. Replace `NewChatMenu`'s folder drill-down (and delete dead `.new-menu__*` CSS in `topbar.css`) with `"Or browse your files"` calling `filesPanel.openAndShow()`. Update `EmptyPane` to call `focusPane(leafId)` + `filesPanel.open()` (enabled on phone too).
-  5. Replace `FoldersHome` with `FoldersRedirect` (opens Files, sets `revealWorkspaceId`, replaces to `"/"`); drop `tabsUrl`'s `files` param, have `resolveArrival` replace `/tabs/:id/files` to `/tabs/:id` (and `Shell`'s `Frame` open Files on `tabAddressOf(pathname)?.files`); switch `useStage.ts:261`, `PhoneStage.tsx:349`, `FileScreen.tsx:112,116,145,217,255`, `SpaceFileScreen.tsx:44,52,432`, `ChatFileScreen.tsx:33,39`, and `SpaceRootTree.tsx:274` fallbacks/phone Back to `"/"` (`backOn="phone"`, `"Back to Workspace"`).
+  5. Replace `FoldersHome` with `FoldersRedirect` (opens Files, sets `revealWorkspaceId`, replaces to `"/"`); drop `tabsUrl`'s `files` param, have `resolveArrival` replace `/tabs/:id/files` to `/tabs/:id` (and `Shell`'s `Frame` open Files on `tabAddressOf(pathname)?.files`); extend `FileHeader` with `onClick` so `FileScreen.tsx:185`'s folder crumb opens Files on that workspace without leaving the open file; switch `useStage.ts:261`, `PhoneStage.tsx:349`, `FileScreen.tsx:112,116,145,217` (and `FileGone` `"Close tab"` at `:255` to `navigate("/")`), `SpaceFileScreen.tsx:44,52,432`, `ChatFileScreen.tsx:33,39`, and `SpaceRootTree.tsx:274` fallbacks/phone Back to `"/"` (`backOn="phone"`, `"Back to Workspace"` where applicable).
 - **Done-checks & tests:** `pnpm --filter @polvo/shared test`, `POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/nav-prefs.test.ts`, targeted web tests (section 5.2), `pnpm check:changed`, plus full screenshot & `agent-browser` pass (section 5.3).
 
 ### Step 3 — Drag from sidebars into panes (Size: M · Builder: Ayan · Waits for: Step 1, Step 2)
@@ -492,7 +538,7 @@ Every step targets `v0.5.5`, passes `pnpm check:changed` green on its own, and i
   2. Add `data-empty` / `data-grouped` on `PaneFrame`, widen `DropPreview` to `{ leafId: string | null }` printing `hover.word ?? "Swap"`, and mount `<DropPreview leafId={null} />` inside `<main className="shell__stage">` in `Shell.tsx` for empty-stage `"Open in new tab"` previews on `"/"`.
   3. Wire `onDragMove`, `onDropOutside` and composed `onLiftChange` on `Roster`'s `<Reorderable>` (desktop only; deferred `useOpenAgentChat` for `NewAgentRow`) and drag-out on `AgentChatsFold`'s `FoldRow`.
   4. Wire `draggable={e.kind === "file" && desktop}`, `onDragMove` and `onDrop` in `FolderTree` and `SpaceRootTree`.
-  5. Guard `useTabKeys.ts`'s `somethingOpen()` with `isDragging()`; update `apps/web/src/layout/DESIGN.md`; add changelog fragment.
+  5. Guard `useTabKeys.ts`'s `somethingOpen()` with `isDragging()` and update/remove the stale `"Not guarded: a drag in flight"` comment at `useTabKeys.ts:53-54` (plus `:9-10`); update `apps/web/src/layout/DESIGN.md`; add changelog fragment.
 - **Done-checks & tests:** `pnpm --filter @polvo/web exec vitest run test/panes-drag.test.tsx test/sidebar-drag.test.tsx test/panes-open-from-lists.test.tsx test/roster-fold.test.tsx test/folders-sidebar.test.tsx test/panes-keys.test.tsx`, `pnpm check:changed`, and live `agent-browser` drag verification (section 5.3).
 
 ### Parallelism note
@@ -508,7 +554,7 @@ Run strictly sequentially **`1 → 2 → 3`**. Steps 2 and 3 overlap on three fi
 | Step | Checks |
 | --- | --- |
 | 1 | `Drawer` `side="end"` in LTR and RTL, focus trap, Escape, scrim, right-swipe close. `TreeView` drag ignores `.polvo-tree__actions`, doesn't fire under 6 px, swallows post-drag click, leaves `Arrow*`/`Space`/`Enter`/`Shift+F10` intact. `resolveSidebarWidths` never lets `56 + left + right + 360 > win`, right yields before left on shrink, right-side `ArrowLeft` widens / `ArrowRight` narrows. `dropContent` shares `placeInTab` with `openContent`, is property-checked against all 7 `TabLayout` invariants, and returns the exact same `layout` object on plain-tab `"center"`. `dragState.ts` leaves `TabStrip`/`PaneFrame`/`DropPreview` compiling and passing unchanged. |
-| 2 | Zero DB migrations; `GET /api/me/nav-prefs` drops stale `"folders"` cleanly and `PUT` rejects it with `400`. Left strip has no Folders icon; Workspace is lit on `/`, `/chat/*`, `/folders/*`, `/tabs/*`; agents stay visible when clicking a file pane. Files sidebar is hidden on Review, Office, Automations, GitHub, Settings with `.shell--files` removed and `.shell__files[hidden]{display:none}`; clicking Files in `TopBar` from Review switches to Workspace with Files open. Both sidebars resize independently, respect `STAGE_MIN = 360`, and clamp right-first without overwriting `localStorage`. Phone has Files button on `/` and `PhoneHeader`, right-edge swipe opens `FilesDrawer`, picking a file (from `FolderTree` or `SpaceRootTree`) closes it, Back closes it, pair swipe doesn't collide. Tablet opens `FilesDrawer` as overlay without crushing the stage and closes it after `⋯` menu open. `+` has no folder drill-down and opens Files via `"Or browse your files"`. `/folders`, `/folders/:id` (incl. deleted id), `/tabs/:id/files` redirect cleanly. Screenshots checked in light and dark at all widths, zero console/page errors. |
+| 2 | Zero DB migrations; `GET /api/me/nav-prefs` drops stale `"folders"` cleanly (seeded directly via `@polvo/db`) and `PUT` rejects it with `400`. Left strip has no Folders icon; Workspace is lit on `/`, `/chat/*`, `/folders/*`, `/tabs/*`; agents stay visible when clicking a file pane. Files sidebar is hidden on Review, Office, Automations, GitHub, Settings with `.shell--files` removed and `.shell__files[hidden]{display:none}`; clicking Files in `TopBar` from Review switches to Workspace with Files open. Both sidebars resize independently, respect `STAGE_MIN = 360`, and clamp right-first without overwriting `localStorage`. Phone has Files button on `/` and `PhoneHeader`, right-edge swipe opens `FilesDrawer`, picking a file (from `FolderTree` or `SpaceRootTree`) closes it, Back closes it, pair swipe doesn't collide. Tablet opens `FilesDrawer` as overlay without crushing the stage and closes it after `⋯` menu open. `+` has no folder drill-down and opens Files via `"Or browse your files"`. Clicking the folder breadcrumb in `FileScreen` opens Files on that workspace without leaving the open file; `/folders`, `/folders/:id` (incl. deleted id), `/tabs/:id/files` redirect cleanly. Screenshots checked in light and dark at all widths, zero console/page errors. |
 | 3 | Dragging an agent row (with or without a main chat), fold row, or file row onto a pane edge splits on all 4 edges (`left`, `right`, `top`, `bottom`); onto an empty pane fills it (`"Open here"`); onto a filled group pane centre replaces it (`"Replace"`) and asks `LeaveDialog` if dirty; dragging an already-open dirty file onto its own tab focuses it without losing the draft; onto a filled plain tab centre is a no-op with no preview; onto empty `/` stage opens a new tab (`"Open in new tab"`). Cancelled drag on a newcomer agent makes zero `POST` requests. `Alt+*` shortcuts are ignored mid-drag. Roster vertical reorder (pointer and keyboard), agent right-click menu, and file tree `⋯` / Delete menus still pass every existing test. |
 
 ### 5.2 Existing tests that change + new tests
@@ -522,7 +568,7 @@ Verified against `origin/v0.5.5` (`c07014021`). Unchanged after verification (no
 | `apps/web/test/panes-ops.test.ts`, `panes-properties.test.ts` | 1 | Add `dropContent` unit + invariant tests (all 4 edges, centre empty/group, plain-tab centre returns exact same `layout`, `keep`, already-in-tab focus, refusals) |
 | `apps/web/test/panes-drag.test.tsx` | 1, 3 | Step 1: unit tests for `hoverFor`/`dragDrop`/`isDragging` with `ContentDrag`. Step 3: integration tests alongside new `sidebar-drag.test.tsx` |
 | `packages/shared/test/folder-files.test.ts` | 2 | `:70` update `NAV_SECTION_IDS` assertion (no `"folders"`) |
-| `apps/api/test/contract/nav-prefs.test.ts` | 2 | `:81-84` replace `"saves the folders section"` with tolerant `GET` (stale `"folders"`) + `400` on `PUT` |
+| `apps/api/test/contract/nav-prefs.test.ts` | 2 | `:81-84` replace `"saves the folders section"` with `400` on `PUT` + tolerant `GET` over a stale `"folders"` row seeded directly via `putNavPrefs((await getSpace(m.spaceId))!.ownerUserId, m.spaceId, ...)` (`@polvo/db`) |
 | `apps/web/test/nav-prefs.test.tsx` | 2 | `:51-54,73` stop sending `"folders"` to mock `PUT` (now 400); use another valid `NavSectionId` |
 | `apps/web/test/routes.test.tsx` | 2 | `:33` `sidebarOf(path)?.label ?? "Agents"`; `:40` strip href list drops `"/folders"` |
 | `apps/web/test/shell.test.tsx` | 2 | `:22,573` aside `"Agents"`; `:54` `isRoot("/folders")` is `false`; `:97,110,161,204` `"Workspace"` label; `:133,144` phone drawer strip drops `"/folders"`; `:175-188` replace phone Folders-in-drawer with `FilesDrawer` and update phone file Back check |
@@ -530,9 +576,9 @@ Verified against `origin/v0.5.5` (`c07014021`). Unchanged after verification (no
 | `apps/web/test/contextual-sidebar.test.tsx` | 2 | `:91,179,186` aside `"Agents"`; `:285-293` (`1024px` single-sidebar 40% cap) stub `viewport: "tablet"` or test on `/review` since desktop `/` now docks Files; add right `"Files"` aside + dual-sidebar clamp tests |
 | `apps/web/test/phone-drawer.test.tsx`, `panes-phone.test.tsx`, `folders-sidebar.test.tsx` | 2 | Remove `"folders"` from `NavDrawer` (`phone-drawer.test.tsx:32,60,72-83`, `"Chats"` region → `"Agents"`); switch `panes-phone.test.tsx:304` off `"/folders"`; update `folders-sidebar.test.tsx:102-116,268` for `"Files"` heading + `FoldersRedirect`; add `FilesDrawer` button, swipe, close-on-pick, Back, and tablet overlay tests |
 | `apps/web/test/open-flows.test.tsx` | 2 | `:33-132` replace all 7 `+` folder drill-down tests (the only file with `+` drill-down tests) with `+` → `"Or browse your files"`; `:134-197` update `EmptyPane` tests for opening Files without `/files` suffix, legacy `/tabs/:id/files` redirect, and phone enabled |
-| `apps/web/test/panes-address.test.ts` | 2 | `:114,121,283-285` drop `tabsUrl`'s `files` param; assert `resolveArrival` on `/tabs/:id/files` returns `{ kind: "replace", to: "/tabs/:id" }` |
+| `apps/web/test/panes-address.test.ts` | 2 | `:114,121` drop `tabsUrl`'s `files` param (`:122-123` `tabAddressOf` assertions stay valid for legacy `/tabs/:id/files`); `:283-285` assert `resolveArrival` on `/tabs/:id/files` (empty focus pane) returns `{ kind: "replace", to: tabsUrl(tid(2)) }` (`:290-293` already asserts `{ kind: "replace", to: "/chat/c-solo" }`) |
 | `apps/web/test/panes-open-from-lists.test.tsx` | 2 | `:88,102,120` start on `"/"` instead of `"/folders"`; `:129-147` open `FilesDrawer` on phone/tablet; `:192,320` aside/drawer `"Agents"` |
-| `apps/web/test/shell-tabs-files.test.tsx`, `folders-viewer.test.tsx`, `space-file-screen.test.tsx`, `space-root-tree.test.tsx`, `panes-stage.test.tsx`, `panes-dirty.test.tsx` | 2 | Closing last file tab (`shell-tabs-files.test.tsx:80`), phone Back (`folders-viewer.test.tsx:114`, `space-file-screen.test.tsx:90`), delete (`space-file-screen.test.tsx:378`, `space-root-tree.test.tsx:239`), and `NotAFolderFile` link (`panes-stage.test.tsx:43-46`) land on `"/"` / `"Back to Workspace"`; `panes-dirty.test.tsx:76` uses `"/"` or `"/review"` as Back entry instead of `"/folders"` |
+| `apps/web/test/shell-tabs-files.test.tsx`, `folders-viewer.test.tsx`, `space-file-screen.test.tsx`, `space-root-tree.test.tsx`, `panes-stage.test.tsx`, `panes-dirty.test.tsx` | 2 | Closing last file tab (`shell-tabs-files.test.tsx:80`), phone Back (`folders-viewer.test.tsx:114`, `space-file-screen.test.tsx:90`), delete (`space-file-screen.test.tsx:378`, `space-root-tree.test.tsx:239`), and `NotAFolderFile` link (`panes-stage.test.tsx:43-46`) land on `"/"` / `"Back to Workspace"`; add breadcrumb-click test in `folders-viewer.test.tsx` (opens Files on that workspace, stays on file); `space-file-screen.test.tsx:261` (`router.navigate("/folders")`) needs no change (`StageGuard`'s `useBlocker` intercepts before `FoldersRedirect` mounts); `panes-dirty.test.tsx:76` uses `"/"` or `"/review"` as Back entry instead of `"/folders"` |
 | `apps/web/test/shell-tabs.test.tsx`, `roster-open-chat.test.tsx`, `roster-fold.test.tsx`, `chat-flow.test.tsx`, `orchestration.test.tsx`, `call-anywhere.test.tsx` | 2 | Update left-aside lookup `{ name: "Chats" }` → `{ name: "Agents" }` (`shell-tabs.test.tsx:40` — note its `+` menu test at `:251-278` checks agent items only, no drill-down; `roster-open-chat.test.tsx:12`, `roster-fold.test.tsx:11`, `chat-flow.test.tsx:29`, `orchestration.test.tsx:10`, `call-anywhere.test.tsx:231`) |
 | `apps/web/test/sidebar-drag.test.tsx` (new) | 3 | Dragging agent rows, newcomer agents, fold rows, folder files and space files onto edges, empty panes, filled group centres (incl. dirty guard & already-open dirty file survival), plain tabs (centre no-op), empty `/` stage, and dead space; `Alt+*` ignored during drag; roster reorder & tree menus unchanged |
 
