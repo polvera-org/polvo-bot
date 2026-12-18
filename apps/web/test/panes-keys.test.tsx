@@ -94,6 +94,41 @@ describe("focus", () => {
     expect(pathOf(router)).toBe(`/chat/${ZINE}`);
   });
 
+  it("the caret follows the pane even when the move shows 400 ms after the key", async () => {
+    group3();
+    const { router } = renderApp(`/chat/${ZINE}`, polvera);
+    await screen.findByPlaceholderText("Message Zine Editor");
+    // The active pane comes from the address: a slow navigation moves it late, as in a browser.
+    const navigate = router.navigate.bind(router) as (...a: unknown[]) => Promise<void>;
+    vi.spyOn(router, "navigate").mockImplementation(
+      ((...a: unknown[]) =>
+        new Promise<void>((done) =>
+          setTimeout(() => void navigate(...a).then(done), 400),
+        )),
+    );
+    const leafOfCaret = () =>
+      document.activeElement?.closest("[data-leaf]")?.getAttribute("data-leaf");
+    press("KeyL");
+    // Past the old two-frame wait, before the move: the caret has not been taken anywhere yet.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(pathOf(router)).toBe(`/chat/${ZINE}`);
+    await waitFor(() => expect(pathOf(router)).toBe(PKG_URL), { timeout: 2000 });
+    await waitFor(() =>
+      expect(document.querySelector(".pane--active")?.getAttribute("data-leaf")).toBe(
+        paneId("pkg"),
+      ),
+    );
+    // Two keys in a row (the file pane takes no caret): it ends in the pane the last one reached.
+    press("KeyL");
+    await waitFor(() => expect(pathOf(router)).toBe(`/chat/${RESEARCH}`), { timeout: 3000 });
+    await waitFor(() => expect(leafOfCaret()).toBe(paneId("res")), { timeout: 2000 });
+    press("KeyJ");
+    press("KeyK");
+    press("KeyJ");
+    await waitFor(() => expect(pathOf(router)).toBe(`/chat/${REVIEW}`), { timeout: 4000 });
+    await waitFor(() => expect(leafOfCaret()).toBe(paneId("rev")), { timeout: 2000 });
+  });
+
   it("in a plain tab the keys keep their browser meaning", async () => {
     plain(ZINE, REVIEW);
     renderApp(`/chat/${ZINE}`, polvera);
@@ -308,7 +343,16 @@ describe("guards", () => {
     fireEvent.contextMenu(await screen.findByRole("tab", { name: /^Tabs refactor/ }));
     await screen.findByRole("menu");
     const before = JSON.stringify(stored());
-    for (const code of ["ArrowRight", "KeyL", "Backslash", "Minus", "KeyF", "KeyR", "KeyW", "Digit1"])
+    for (const code of [
+      "ArrowRight",
+      "KeyL",
+      "Backslash",
+      "Minus",
+      "KeyF",
+      "KeyR",
+      "KeyW",
+      "Digit1",
+    ])
       expect(press(code)).toBe(true);
     expect(press("ArrowRight", { shift: true })).toBe(true);
     expect(JSON.stringify(stored())).toBe(before);

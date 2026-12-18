@@ -84,20 +84,65 @@ function leaveZoom(e: KeyboardEvent, stage: Stage): void {
   if (tab && tab.group && zoomOf(tab.id) !== null) stage.toggleZoom();
 }
 
+/** The most the caret waits for a move that was asked for to show. */
+const FOLLOW_CAP_MS = 1000;
+/** Quiet time after the active pane changed before the caret goes there (a second key may follow). */
+const FOLLOW_SETTLE_MS = 80;
+
+/** The key's caret follow still waiting, if any: a newer key takes it over, keeping its start. */
+let following: { from: string | null; stop: () => void } | null = null;
+
+const activeLeaf = () => document.querySelector(".pane--active")?.getAttribute("data-leaf") ?? null;
+
+function focusPaneBox(pane: Element | null): void {
+  if (!pane || pane.contains(document.activeElement)) return;
+  const target =
+    pane.querySelector<HTMLElement>('textarea, input:not([type="hidden"])') ??
+    pane.querySelector<HTMLElement>(".pane__title");
+  target?.focus({ preventScroll: true });
+}
+
 /**
  * Puts the keyboard in the active pane once the move has landed (its message box, else its title),
- * as a click does: the caret that sent the key must not stay in the pane left behind.
+ * as a click does: the caret that sent the key must not stay in the pane left behind. The active
+ * pane comes from the address, which a key changes a moment later (a navigation, not a frame), so
+ * this does not count time: it waits for `.pane--active` to differ from the pane that was active
+ * at the key, lets the moves settle, then focuses it. A key that moves nothing (an edge, a zoom
+ * of the same pane) focuses the active pane after the cap, only if the caret is not already in it.
  */
 function focusActivePane(): void {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const pane = document.querySelector(".pane--active");
-      const target =
-        pane?.querySelector<HTMLElement>('textarea, input:not([type="hidden"])') ??
-        pane?.querySelector<HTMLElement>(".pane__title");
-      target?.focus({ preventScroll: true });
-    }),
-  );
+  const from = following ? following.from : activeLeaf();
+  following?.stop();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const done = () => {
+    stop();
+    focusPaneBox(document.querySelector(".pane--active"));
+  };
+  const check = () => {
+    if (activeLeaf() === from) return;
+    clearTimeout(settle);
+    settle = setTimeout(done, FOLLOW_SETTLE_MS);
+  };
+  const observer = new MutationObserver(check);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["class", "data-leaf"],
+  });
+  const cap = setTimeout(done, FOLLOW_CAP_MS);
+  const entry = {
+    from,
+    stop: () => {
+      observer.disconnect();
+      clearTimeout(cap);
+      clearTimeout(settle);
+      if (following === entry) following = null;
+    },
+  };
+  following = entry;
+  const stop = entry.stop;
+  check();
 }
 
 /** A key with Alt held (and Shift for a swap), with nothing modal open. */
