@@ -117,3 +117,47 @@
 .shell-tabs__item.polvo-reorderable__item--lifted {
   outline-offset: calc(var(--polvo-focus-width) * -1);
 }
+
+/* "+": the file drill-down ("Open a file", blueprint 2.12). A file row is its open button and two
+   small split buttons; a folder row ends in a caret. */
+.new-menu {
+  min-width: 15rem;
+  max-width: 22rem;
+}
+.new-menu__title {
+  padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
+}
+.new-menu__drill {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.new-menu__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.new-menu__more {
+  flex: none;
+  color: var(--polvo-text-subtle);
+}
+.new-menu__file {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.new-menu__file .new-menu__open {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.new-menu__file .new-menu__split {
+  flex: none;
+  width: var(--polvo-control-h-sm);
+  padding: 0;
+  justify-content: center;
+}
+.new-menu__file .new-menu__split .polvo-menu__label {
+  flex: none;
+  display: inline-flex;
+}
