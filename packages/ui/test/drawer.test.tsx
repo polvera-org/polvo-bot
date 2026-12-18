@@ -162,4 +162,61 @@ describe("Drawer", () => {
     await userEvent.keyboard("{Escape}");
     expect(root).not.toHaveAttribute("inert");
   });
+
+  describe("side end", () => {
+    const open = async (onClose = vi.fn()) => {
+      render(
+        <Drawer open onClose={onClose} label="Files" side="end">
+          <button type="button">Inside</button>
+        </Drawer>,
+      );
+      return screen.getByRole("dialog", { name: "Files" });
+    };
+
+    it("marks the panel as end-anchored; the default has no marker", async () => {
+      const panel = await open();
+      expect(panel).toHaveClass("polvo-drawer__panel--end");
+      render(<Drawer open onClose={() => {}} label="Start" />);
+      expect(screen.getByRole("dialog", { name: "Start" })).not.toHaveClass(
+        "polvo-drawer__panel--end",
+      );
+    });
+
+    it("closes on a swipe toward the end edge, not toward the start edge", async () => {
+      const onClose = vi.fn();
+      const panel = await open(onClose);
+      pointer(panel, "pointerdown", 200, 300, 0);
+      pointer(panel, "pointermove", 100, 305, 900);
+      expect(onClose).not.toHaveBeenCalled();
+      pointer(panel, "pointerup", 100, 305, 910);
+      pointer(panel, "pointerdown", 200, 300, 1000);
+      pointer(panel, "pointermove", 280, 305, 1900);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a vertical drag and closes on a short fast swipe", async () => {
+      const onClose = vi.fn();
+      const panel = await open(onClose);
+      pointer(panel, "pointerdown", 200, 300, 0);
+      pointer(panel, "pointermove", 210, 420, 50);
+      expect(onClose).not.toHaveBeenCalled();
+      pointer(panel, "pointerup", 210, 420, 60);
+      pointer(panel, "pointerdown", 200, 300, 100);
+      pointer(panel, "pointermove", 230, 300, 130);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the end edge from the panel's direction: right to left closes on dx < 0", async () => {
+      const onClose = vi.fn();
+      const panel = await open(onClose);
+      panel.style.direction = "rtl";
+      pointer(panel, "pointerdown", 200, 300, 0);
+      pointer(panel, "pointermove", 280, 305, 900);
+      expect(onClose).not.toHaveBeenCalled();
+      pointer(panel, "pointerup", 280, 305, 910);
+      pointer(panel, "pointerdown", 200, 300, 1000);
+      pointer(panel, "pointermove", 100, 305, 1900);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
 });

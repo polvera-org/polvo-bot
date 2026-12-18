@@ -36,6 +36,18 @@
   [dir="rtl"] .polvo-drawer__panel {
     animation-name: polvo-drawer-in-rtl;
   }
+  .polvo-drawer__panel--end {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+    padding-inline-start: 0;
+    padding-inline-end: env(safe-area-inset-right);
+    border-inline-end: 0;
+    border-inline-start: 1px solid var(--polvo-border);
+    animation-name: polvo-drawer-in-end;
+  }
+  [dir="rtl"] .polvo-drawer__panel--end {
+    animation-name: polvo-drawer-in-end-rtl;
+  }
 
   @keyframes polvo-drawer-fade {
     from {
@@ -50,6 +62,16 @@
   @keyframes polvo-drawer-in-rtl {
     from {
       transform: translateX(100%);
+    }
+  }
+  @keyframes polvo-drawer-in-end {
+    from {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes polvo-drawer-in-end-rtl {
+    from {
+      transform: translateX(-100%);
     }
   }
   @media (prefers-reduced-motion: reduce) {
