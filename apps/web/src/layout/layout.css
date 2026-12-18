@@ -654,6 +654,11 @@ a.link {
   bottom: calc(-1 * var(--polvo-space-1));
   border-left: 1px solid var(--polvo-border);
 }
+/* a chat of the fold carried onto the stage (#824) */
+.roster-chat--dragging {
+  cursor: grabbing;
+  opacity: 0.6;
+}
 .roster-chat__mark {
   color: var(--polvo-text-subtle);
 }

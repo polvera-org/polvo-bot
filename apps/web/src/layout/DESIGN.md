@@ -34,3 +34,31 @@ The design is [docs/plans/multiplexing-blueprint.md](../../../../docs/plans/mult
 
 In a group the pane header stands for a screen's bar: the screen's own controls (`PageScaffold`
 actions, `BarContext`) show at the top bar's end while its pane is the active one.
+
+## Dragging from the sidebars onto the stage (desktop)
+
+The design is [docs/plans/workspace-files-sidebar.design.md](../../../../docs/plans/workspace-files-sidebar.design.md),
+sections 1.5 and 2.5. An agent's row or a chat of its fold (left) and a file (right) can be carried
+onto a pane. The drag is one `ContentDrag` in `panes/dragState.ts`; `panes/useContentDrag.ts` is
+the hook every source calls (`move` for the preview, `drop` for the drop). Nothing is created or
+requested while a drag only hovers or is cancelled: an agent with no chat yet makes it on the drop.
+
+| Source | How it is carried | Opens |
+| --- | --- | --- |
+| Agent row (`Roster.tsx`) | `Reorderable`'s `onDragMove` / `onDropOutside`: inside the list it still reorders | the chat a plain click opens (last active, else main), `keep: true` |
+| Chat of the fold (`AgentChatsFold.tsx`) | `useRowDrag` from `@polvo/ui`; its press does not lift the agent | that chat, `keep: true` |
+| File (`FolderTree.tsx`, `SpaceRootTree.tsx`) | `TreeView`'s `draggable`, `onDragMove`, `onDrop` (left button, after 6 px; menus and keys untouched). Files are never reordered | that file, `keep: false` |
+
+| Over | Preview | Drop |
+| --- | --- | --- |
+| An empty pane (anywhere in it) | whole pane, "Open here" | fills it |
+| A filled pane's edge | that half | splits there (8-pane cap, 240 x 150 px guard) |
+| The centre of a filled pane of a group | whole pane, "Replace" | replaces it; asks first (`guard.ask`) when it holds unsaved text, never when the content is already in the tab (then it only takes the focus) |
+| The centre of a plain tab's only pane | none | nothing |
+| The empty stage (`/`, no pane) | whole stage, "Open in new tab" | a tab of its own |
+| Anywhere else | none | nothing |
+
+`ops.dropContent` is the pure op (`panes/usePanes.ts` `dropContent` binds it). The tab, pane and
+sidebar drags share one preview (`DropPreview`, which prints the hover's own word) and one
+in-flight state: `isDragging()` makes `useTabKeys` ignore the Alt shortcuts while any drag is on.
+A tablet and a phone have no drag.

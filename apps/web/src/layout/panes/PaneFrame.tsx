@@ -170,6 +170,8 @@ export function PaneFrame({
     <section
       className={cls}
       data-leaf={info.leafId}
+      data-empty={pane?.content === null ? "true" : undefined}
+      data-grouped={info.grouped ? "true" : undefined}
       aria-label={info.grouped ? (pane?.chat?.title ?? emptyPaneWords.label) : undefined}
       aria-current={info.grouped && info.active ? "true" : undefined}
       onPointerDownCapture={take}

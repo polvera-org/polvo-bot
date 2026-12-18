@@ -2,12 +2,18 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useViewport, type Viewport } from "../lib/viewport";
 import type { Dir } from "./panes/geometry";
+import { isDragging } from "./panes/dragState";
 import { requestRename } from "./panes/PaneMenu";
 import { useStage, type Stage } from "./panes/useStage";
 import { zoomOf } from "./panes/zoom";
 
-/** Something modal is open: a dialog, a sheet, a menu or a list of choices takes the keys. */
+/**
+ * Something modal is open, or a drag is in flight (a tab, a pane or a sidebar item, `isDragging`):
+ * a dialog, a sheet, a menu or a list of choices takes the keys, and a drag is not to be moved
+ * under the pointer by a key.
+ */
 const somethingOpen = () =>
+  isDragging() ||
   document.querySelector(
     '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
   ) !== null;
@@ -50,8 +56,7 @@ const digitIndex = (code: string): number => (/^Digit[1-9]$/.test(code) ? Number
  * browsers and keyboard layouts; on macOS Option+key would type a character, which
  * `preventDefault()` on keydown stops.
  *
- * Not guarded: a drag in flight (its state is not in this base; #812 brings it, and its guard
- * belongs in `somethingOpen` then).
+ * Ignored while a drag is in flight (`isDragging`), as while a dialog or a menu is open.
  */
 export function useTabKeys(): void {
   const stage = useStage();
