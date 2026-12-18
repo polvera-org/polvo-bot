@@ -84,8 +84,8 @@ function leaveZoom(e: KeyboardEvent, stage: Stage): void {
   if (tab && tab.group && zoomOf(tab.id) !== null) stage.toggleZoom();
 }
 
-/** The most the caret waits for a move that was asked for to show. */
-const FOLLOW_CAP_MS = 1000;
+/** The most the caret waits for a move that was asked for to show (a lazy screen can take a second). */
+const FOLLOW_CAP_MS = 3000;
 /** Quiet time after the active pane changed before the caret goes there (a second key may follow). */
 const FOLLOW_SETTLE_MS = 80;
 
@@ -135,12 +135,15 @@ function focusActivePane(): void {
     from,
     stop: () => {
       observer.disconnect();
+      document.removeEventListener("pointerdown", entry.stop, true);
       clearTimeout(cap);
       clearTimeout(settle);
       if (following === entry) following = null;
     },
   };
   following = entry;
+  // The owner took the pointer: where they click is where the caret goes, not where the key went.
+  document.addEventListener("pointerdown", entry.stop, true);
   const stop = entry.stop;
   check();
 }
