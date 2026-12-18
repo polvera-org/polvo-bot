@@ -94,7 +94,7 @@ export interface PaneActions {
    * stays there too (the empty pane's chat picker, #799); never twice in one group. `ifEmpty`:
    * the pane is filled only if it is still empty when this runs (read then, not at render: a
    * picker's new chat comes back after its first message), else the content opens as a tab.
-   * With no tab on stage (a routed screen such as Folders), `right` and `below` act on the tab
+   * With no tab on stage (a routed screen such as Review), `right` and `below` act on the tab
    * last on stage (`lastTab`), beside its focus pane, and go there (pushed: a page was left).
    */
   open: (

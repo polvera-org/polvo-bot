@@ -21,9 +21,9 @@ export interface OpenChoices {
 }
 
 /**
- * How a list row (a file in Folders, an agent in the sidebar) offers to open its content in a new
+ * How a list row (a file in Files, an agent in the sidebar) offers to open its content in a new
  * tab or beside (#631), or null when it does not. A split goes beside the active pane of the tab
- * on stage; on a routed screen (Folders with no file open), beside the focus pane of the tab seen
+ * on stage; on a routed screen (the Workspace home with no file open), beside the focus pane of the tab seen
  * last, which then comes on stage. Not on a phone (a phone does not split, blueprint 2.13), and
  * not without any tab (nothing to split; a plain click already opens a tab).
  */
