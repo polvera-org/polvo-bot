@@ -66,8 +66,9 @@ describe("folder files contract", () => {
     expect(out).not.toHaveProperty("hostPath");
   });
 
-  it("ends the nav sections with folders, then github (#625)", () => {
-    expect(NAV_SECTION_IDS.slice(-2)).toEqual(["folders", "github"]);
+  it("ends the nav sections with automations, then github, and has no folders (#823)", () => {
+    expect(NAV_SECTION_IDS.slice(-2)).toEqual(["automations", "github"]);
+    expect(NAV_SECTION_IDS).not.toContain("folders");
   });
 });
 

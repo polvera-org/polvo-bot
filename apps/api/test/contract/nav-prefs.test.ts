@@ -2,6 +2,8 @@
 // space's live agents. Driven with the raw client (the web module comes in step N-5).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { getSpace, putNavPrefs } from "@polvo/db";
+
 import { Client, SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
 import { startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
@@ -77,11 +79,17 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["chats", "overview"]);
   });
 
-  it("saves the folders section in the order", async () => {
-    const put = await m.c.call<{ sectionOrder: string[] }>("PUT", URL_, { sectionOrder: ["folders", "chats"] });
-    expect(put.status).toBe(200);
-    expect(put.json.sectionOrder).toEqual(["folders", "chats"]);
-    expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["folders", "chats"]);
+  it("refuses the folders section on PUT, and reads a stale stored one without it (#823)", async () => {
+    const put = await m.c.call<{ error: { code: string } }>("PUT", URL_, { sectionOrder: ["folders", "chats"] });
+    expect(put.status).toBe(400);
+    expect(put.json.error.code).toBe("validation_error");
+    // A row saved before Folders left the strip: seeded straight into the database.
+    const space = (await getSpace(m.spaceId))!;
+    await putNavPrefs(space.ownerUserId, m.spaceId, { sectionOrder: ["folders", "chats"] });
+    const got = await m.c.get<{ sectionOrder: string[] }>(URL_);
+    expect(got.status).toBe(200);
+    expect(got.json.sectionOrder).toEqual(["chats"]);
+    await putNavPrefs(space.ownerUserId, m.spaceId, { sectionOrder: ["chats", "overview"] });
   });
 
   it("saves the GitHub section in the order (#625)", async () => {
