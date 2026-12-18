@@ -531,7 +531,9 @@ describe("folders (the engineers' workspaces)", () => {
     expect(await title("Folders")).toBeInTheDocument();
     expect(screen.getByText(/A folder or code project an agent may work in/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /workspace/i })).toBeNull();
-    const book = (await screen.findByText("book")).closest(".set-row") as HTMLElement;
+    // the Files sidebar is mounted (hidden) beside every place, so look inside the page
+    const page = within(await screen.findByRole("main"));
+    const book = (await page.findByText("book")).closest(".set-row") as HTMLElement;
     expect(book).toHaveTextContent("A folder on this computer: ~/work/polvera-book");
     expect(book).toHaveTextContent("Used by Lesson Writer and Zine Editor");
   });
@@ -548,7 +550,9 @@ describe("folders (the engineers' workspaces)", () => {
 
   it("a folder that failed says why before any check, not that polvo couldn't reach it (#125)", async () => {
     renderApp("/settings/workspaces", polvera);
-    const row = (await screen.findByText("zine-notes")).closest(".set-row") as HTMLElement;
+    const row = (await within(await screen.findByRole("main")).findByText("zine-notes")).closest(
+      ".set-row",
+    ) as HTMLElement;
     const status = within(row).getByRole("status");
     expect(status).toHaveTextContent(
       "There is no folder at ~/work/zine-notes. Check the folder is still there, or remove this workspace.",
@@ -565,7 +569,7 @@ describe("folders (the engineers' workspaces)", () => {
     expect(within(dialog).queryByText(/git address/i)).toBeNull();
     await user.type(within(dialog).getByLabelText("Name"), "Notes");
     await user.click(within(dialog).getByRole("button", { name: "Add folder" }));
-    expect(await screen.findByText("Notes")).toBeInTheDocument();
+    expect(await within(await screen.findByRole("main")).findByText("Notes")).toBeInTheDocument();
   });
 
   it("picks a folder I have with the folder picker, the same sheet as the Folders tab", async () => {
