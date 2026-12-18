@@ -228,7 +228,7 @@ describe("the call bar", () => {
     const b = screen.getByTestId("call-bar");
     expect(b.dataset.place).toBe("top");
     expect(b.parentElement).toHaveClass("shell", "shell--call-top");
-    expect(screen.getByRole("complementary", { name: "Chats" })).not.toContainElement(b);
+    expect(screen.getByRole("complementary", { name: "Agents" })).not.toContainElement(b);
     expect(b).toHaveTextContent("On a call with Shop Assistant");
     expect(within(b).getByRole("button", { name: "Hang up" })).toBeInTheDocument();
   });

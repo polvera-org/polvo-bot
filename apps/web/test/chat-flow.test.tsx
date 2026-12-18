@@ -26,7 +26,7 @@ describe("a thread on the mock", () => {
     const u = user();
     const { router } = renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
     // The chat list has the agent's chats, the fold below its main chat.
-    const list = await screen.findByRole("complementary", { name: "Chats" });
+    const list = await screen.findByRole("complementary", { name: "Agents" });
     const row = await within(list).findByRole("link", { name: /^Zine Editor/ });
     // Its chats are open for the agent on show: the main chat is the first of them.
     const main = await within(list).findByRole("link", { name: /^Main chat/ });

@@ -8,7 +8,7 @@ import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { mountApp, startMockServer } from "./helpers";
 
-const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const roster = () => screen.findByRole("complementary", { name: "Agents" }, { timeout: 3000 });
 const agentBody = async (name: RegExp) =>
   (await within(await roster()).findByRole("link", { name }, { timeout: 3000 })).closest<HTMLElement>(
     "[data-testid=roster-agent]",
