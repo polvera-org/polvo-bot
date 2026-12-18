@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { useStage } from "./panes/useStage";
+import { useViewport, type Viewport } from "../lib/viewport";
+import type { Dir } from "./panes/geometry";
+import { requestRename } from "./panes/PaneMenu";
+import { useStage, type Stage } from "./panes/useStage";
+import { zoomOf } from "./panes/zoom";
 
 /** Something modal is open: a dialog, a sheet, a menu or a list of choices takes the keys. */
 const somethingOpen = () =>
@@ -8,51 +12,152 @@ const somethingOpen = () =>
     '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
   ) !== null;
 
+/** Focus and swap keys: arrows and the vi letters (Alt+Shift keeps the arrows only). */
+const FOCUS_KEYS: Readonly<Record<string, Dir>> = {
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  KeyH: "left",
+  KeyL: "right",
+  KeyK: "up",
+  KeyJ: "down",
+};
+const SWAP_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+
+/** Alt+1 to Alt+9: the index of the tab it goes to, else -1. */
+const digitIndex = (code: string): number => (/^Digit[1-9]$/.test(code) ? Number(code[5]) - 1 : -1);
+
 /**
- * The open chats from the keyboard (docs/plans/chat-shell.design.md, section 3), handled once at
- * the shell, on `event.code` with Alt alone, so they work with the caret in the message box:
+ * The keys for the tabs and the panes (docs/plans/multiplexing-blueprint.md, section 2.10), handled
+ * once at the shell, on `event.code` with Alt alone (Alt+Shift for a swap), so they work with the
+ * caret in the message box. Never with a dialog, sheet, menu or list open, nor on a phone (no
+ * strip, one pane at a time).
  *
  * - Alt+. next tab, Alt+, previous tab, wrapping. With no tab selected, Alt+. or Alt+, goes back
- *   to the chat looked at last.
- * - Alt+W closes the selected tab.
+ *   to the chat looked at last. Alt+1 to Alt+9 go to that tab (the ninth tab, not the last).
+ * - Alt+arrows or Alt+H/J/K/L focus the pane in that direction, Alt+Shift+arrows swap the active
+ *   pane with it (the focus follows). Groups only: in a plain tab the keys keep their browser
+ *   meaning (Alt+Left is Back).
+ * - Alt+\ splits right, Alt+- below: an empty pane beside the active one. Desktop only (a tablet
+ *   shows the phone's pairs and never splits).
+ * - Alt+F zooms the active pane of a group, or shows all; Escape leaves a zoom when nothing else
+ *   took the key. Alt+R renames a group in the strip, as F2 does.
+ * - Alt+W closes the active pane; in a plain tab, the tab.
  *
  * Alt+N for the "New chat" menu is left out: on a Mac, Option+N is a dead key (it starts a "˜")
  * and cancelling its keydown is not known to stop that in every browser. Untested on real
  * browsers and keyboard layouts; on macOS Option+key would type a character, which
  * `preventDefault()` on keydown stops.
+ *
+ * Not guarded: a drag in flight (its state is not in this base; #812 brings it, and its guard
+ * belongs in `somethingOpen` then).
  */
 export function useTabKeys(): void {
-  const { tabs, activeTab, selectTab, closeTab } = useStage();
-  const active = activeTab?.id ?? null;
-  const latest = useRef({ tabs, active, selectTab, closeTab });
+  const stage = useStage();
+  const viewport = useViewport();
+  const latest = useRef({ stage, viewport });
   // Updated in the commit, not after paint: a key pressed as soon as a new screen shows must see
   // that screen's chat (or none), not the one before, or Alt+. steps from a chat no longer shown.
   useLayoutEffect(() => {
-    latest.current = { tabs, active, selectTab, closeTab };
+    latest.current = { stage, viewport };
   });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
-      if (e.code !== "Period" && e.code !== "Comma" && e.code !== "KeyW") return;
-      if (somethingOpen()) return;
-      const { tabs, active, selectTab, closeTab } = latest.current;
-      const at = tabs.findIndex((t) => t.id === active);
-      if (e.code === "KeyW") {
-        if (at < 0) return;
-        e.preventDefault();
-        closeTab(tabs[at]!.id);
-        return;
-      }
-      if (tabs.length === 0) return;
-      e.preventDefault();
-      const next =
-        at < 0
-          ? tabs.reduce((a, b) => (b.at > a.at ? b : a))
-          : tabs[(at + (e.code === "Period" ? 1 : -1) + tabs.length) % tabs.length]!;
-      selectTab(next.id);
+      if (e.isComposing || e.ctrlKey || e.metaKey) return;
+      const { stage, viewport } = latest.current;
+      if (viewport === "phone") return;
+      if (!e.altKey) leaveZoom(e, stage);
+      else if (!somethingOpen()) altKey(e, stage, viewport);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+}
+
+/** Escape leaves a zoom, when nothing else (a menu, a field's own Escape) took the key. */
+function leaveZoom(e: KeyboardEvent, stage: Stage): void {
+  if (e.code !== "Escape" || e.shiftKey || e.defaultPrevented) return;
+  if (e.target instanceof HTMLInputElement || somethingOpen()) return;
+  const tab = stage.activeTab;
+  if (tab && tab.group && zoomOf(tab.id) !== null) stage.toggleZoom();
+}
+
+/** A key with Alt held (and Shift for a swap), with nothing modal open. */
+function altKey(e: KeyboardEvent, stage: Stage, viewport: Viewport): void {
+  const { tabs, activeTab } = stage;
+  const group = activeTab?.group === true;
+  const handled = () => e.preventDefault();
+
+  if (e.shiftKey) {
+    const dir = SWAP_KEYS.includes(e.code) ? FOCUS_KEYS[e.code] : undefined;
+    if (dir && group) {
+      handled();
+      stage.swapWithNeighbour(dir);
+    }
+    return;
+  }
+  const dir = FOCUS_KEYS[e.code];
+  if (dir) {
+    if (!group) return;
+    handled();
+    stage.focusNeighbour(dir);
+    return;
+  }
+  const digit = digitIndex(e.code);
+  if (digit >= 0) {
+    const tab = tabs[digit];
+    if (!tab) return;
+    handled();
+    stage.selectTab(tab.id);
+    return;
+  }
+  otherKey(e, stage, viewport, handled);
+}
+
+/** The Alt keys that are not a direction or a number. */
+function otherKey(e: KeyboardEvent, stage: Stage, viewport: Viewport, handled: () => void): void {
+  const { activeTab, activeLeafId } = stage;
+  const group = activeTab?.group === true;
+  switch (e.code) {
+    case "Backslash":
+    case "Minus":
+      if (viewport !== "desktop" || activeTab === null || activeLeafId === null) return;
+      handled();
+      stage.split(e.code === "Backslash" ? "row" : "col");
+      return;
+    case "KeyF":
+      if (!group) return;
+      handled();
+      stage.toggleZoom();
+      return;
+    case "KeyR":
+      if (!activeTab || !group) return;
+      handled();
+      requestRename(activeTab.id);
+      return;
+    case "KeyW":
+      if (activeTab === null) return;
+      handled();
+      stage.closePane();
+      return;
+    case "Period":
+    case "Comma":
+      step(stage, e.code === "Period" ? 1 : -1, handled);
+      return;
+  }
+}
+
+/** The next (1) or previous (-1) tab, wrapping; from no tab, the one seen last. */
+function step(stage: Stage, by: 1 | -1, handled: () => void): void {
+  const { tabs, activeTab } = stage;
+  if (tabs.length === 0) return;
+  handled();
+  const at = tabs.findIndex((t) => t.id === activeTab?.id);
+  const next =
+    at < 0
+      ? tabs.reduce((a, b) => (b.at > a.at ? b : a))
+      : tabs[(at + by + tabs.length) % tabs.length]!;
+  stage.selectTab(next.id);
 }
