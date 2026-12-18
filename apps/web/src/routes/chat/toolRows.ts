@@ -232,6 +232,16 @@ const fileName = (path: string): string => path.replace(/[/\\]+$/, "").split(/[/
 const isAbsolutePath = (path: string): boolean => /^(?:[/\\~]|[A-Za-z]:)/.test(path);
 
 /**
+ * The path a chat's change pane can name for a file an edit touched: relative to the folder, as
+ * the session's diff lists it. Null for a path from a root or home, or one that leaves the folder.
+ */
+export function changePathOf(path: string): string | null {
+  const rel = path.replace(/^(?:\.[/\\])+/, "").replaceAll("\\", "/");
+  if (rel === "" || isAbsolutePath(rel) || rel.split("/").includes("..")) return null;
+  return rel;
+}
+
+/**
  * How a picture the agent read is named under it (#376). A path relative to the run's folder, as
  * it was given; anything else by its file name alone, so the server's own folders (a checkout is
  * three lines of ids) never show. The full path stays in its `title`.

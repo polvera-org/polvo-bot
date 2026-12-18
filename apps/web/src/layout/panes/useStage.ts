@@ -8,9 +8,11 @@ import { useSpaceRoots } from "../../api/spaceFiles";
 import { getTabLayout, putTabLayout } from "../../api/tabLayout";
 import { useIsPhone } from "../../lib/viewport";
 import { isSpaceTabId, parseSpaceTabId } from "../../routes/folders/spaceUrls";
+import { isChangeContentId } from "../../routes/folders/changeUrls";
 import { isFileTabId, parseFileTabId } from "../../routes/folders/urls";
 import { getActiveSpaceId } from "../../state/activeSpace";
 import {
+  describeChangeTab,
   describeFileTab,
   describeSpaceTab,
   describeTab,
@@ -207,6 +209,7 @@ export function useStage(): Stage {
   const describe = (content: string, at: number): OpenChat => {
     if (isFileTabId(content)) return describeFileTab(content, workspaces, at);
     if (isSpaceTabId(content)) return describeSpaceTab(content, spaceRoots, at);
+    if (isChangeContentId(content)) return describeChangeTab(content, at);
     const thread = threads.get(content);
     const agent = agents?.find((a) => a.id === thread?.agentId);
     const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;

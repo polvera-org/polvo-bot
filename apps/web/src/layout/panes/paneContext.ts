@@ -67,3 +67,17 @@ export function usePaneDirty(dirty: boolean, description: string): void {
     return () => report(leafId, null);
   }, [report, leafId, dirty, description]);
 }
+
+/**
+ * Opens a content beside the pane that holds this screen: a split to its right, or a plain tab on
+ * a phone (which does not split, blueprint 2.13). The pane host gives it; `null` outside one, and
+ * a control that offers it is not drawn then.
+ */
+export type OpenBeside = (content: string) => void;
+
+export const OpenBesideContext = createContext<OpenBeside | null>(null);
+
+/** How this pane opens a content beside itself, or `null` without a pane host. */
+export function useOpenBeside(): OpenBeside | null {
+  return useContext(OpenBesideContext);
+}

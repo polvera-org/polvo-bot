@@ -353,6 +353,16 @@ a.link {
   padding-right: calc(var(--polvo-space-3) + var(--polvo-control-h-sm) + var(--polvo-space-2));
   border-bottom: 1px solid var(--polvo-border);
 }
+.jump__keys {
+  margin: var(--polvo-space-2) 0 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+}
+.jump__keys kbd {
+  font: inherit;
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text-muted);
+}
 .jump__results {
   display: grid;
   gap: var(--polvo-space-2);

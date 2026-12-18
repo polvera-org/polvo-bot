@@ -21,8 +21,10 @@ import {
   type RunView,
   type WorkStep,
 } from "../src/routes/chat/run";
+import { OpenBesideContext } from "../src/layout/panes/paneContext";
 import { ToolCallRows, useOpenRows } from "../src/routes/chat/ToolCalls";
 import {
+  changePathOf,
   diffFiles,
   diffTotals,
   foldMeta,
@@ -105,10 +107,10 @@ const env: ChatEnv = {
   say: null,
 };
 
-function Rows({ view }: { view: RunView }) {
+function Rows({ view, chatEnv = env }: { view: RunView; chatEnv?: ChatEnv }) {
   const open = useOpenRows();
   return (
-    <ChatEnvContext.Provider value={env}>
+    <ChatEnvContext.Provider value={chatEnv}>
       {turnBlocks(view).map((b) =>
         b.kind === "rows" ? (
           <ToolCallRows key={b.id} rows={b.rows} open={open} />
@@ -560,6 +562,53 @@ describe("an edit's details", () => {
     expect(row).toHaveTextContent("Contents not shown: a sensitive file");
     expect(row).not.toHaveTextContent(/Line \d/);
     expect(within(row).getByTestId("tool-facts")).toHaveTextContent("3 files");
+  });
+});
+
+describe("Open beside on an edited file (#813)", () => {
+  const edited = (path: string, withDiff: boolean) =>
+    reduce([
+      ev(1, { type: "run.status", status: "running" }, t(0)),
+      {
+        ...start(2, "e", "Edit", { file_path: path }, "edit"),
+        ...(withDiff ? { diff: [{ path, startLine: 1, oldText: "a", newText: "b" }] } : {}),
+      },
+      finish(3, "e"),
+      ev(4, { type: "run.status", status: "succeeded" }),
+    ]);
+  const opened = (view: RunView, beside: ((c: string) => void) | null, readOnly = false) => {
+    render(
+      <OpenBesideContext.Provider value={beside}>
+        <Rows view={view} chatEnv={{ ...env, readOnly }} />
+      </OpenBesideContext.Provider>,
+    );
+    const row = screen.getByTestId("tool-row");
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    return row;
+  };
+
+  it.each([true, false])("asks its pane to open the change beside it (diff said: %s)", (withDiff) => {
+    const asked: string[] = [];
+    const row = opened(edited("./src/lib/dates.ts", withDiff), (c) => asked.push(c));
+    fireEvent.click(within(row).getByRole("button", { name: "Open beside: changes in src/lib/dates.ts" }));
+    expect(asked).toEqual([`change:${env.threadId}:-:src/lib/dates.ts`]);
+  });
+
+  const noop = (): void => undefined;
+  it.each<[string, ((c: string) => void) | null, string, boolean]>([
+    ["outside a pane host", null, "src/a.ts", false],
+    ["a file from a root", noop, "/home/me/a.ts", false],
+    ["a file outside the folder", noop, "../a.ts", false],
+    ["handed-off work, which is read only", noop, "src/a.ts", true],
+  ])("has no button for %s", (_name, beside, path, readOnly) => {
+    const row = opened(edited(path, true), beside, readOnly);
+    expect(within(row).queryByRole("button", { name: /Open beside/ })).toBeNull();
+  });
+
+  it("changePathOf keeps a relative path as the session's diff lists it", () => {
+    expect(changePathOf("src/a.ts")).toBe("src/a.ts");
+    expect(changePathOf("./././src\\a.ts")).toBe("src/a.ts");
+    for (const bad of ["", "/a.ts", "~/a.ts", "C:\\a.ts", "a/../../b.ts", ".."]) expect(changePathOf(bad)).toBeNull();
   });
 });
 
