@@ -39,6 +39,10 @@
     outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
+  .polvo-tree__row--dragging {
+    cursor: grabbing;
+    opacity: 0.6;
+  }
   .polvo-tree__row--disabled {
     color: var(--polvo-text-subtle);
     cursor: not-allowed;

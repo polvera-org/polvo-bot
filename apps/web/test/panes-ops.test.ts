@@ -7,6 +7,7 @@ import {
   closeLeaf,
   closeOtherTabs,
   closeTab,
+  dropContent,
   dropLeaf,
   evict,
   insertBeside,
@@ -908,5 +909,153 @@ describe("openContent with keep: the place elsewhere stays (#799's picker)", () 
       target: { tabId: tid(1), leafId: pid("e") },
     });
     expect(r.layout.tabs).toHaveLength(2);
+  });
+});
+
+describe("dropContent", () => {
+  const ayan = { tabId: tid(2), leafId: pid("ayan") };
+  const solo = { tabId: tid(1), leafId: pid("solo") };
+  const strip = () => doc(plain(1, "solo"), refactor(2));
+  const tight = () => ({ ...opts(), roomFor: roomOn({ w: 900, h: 400 }) });
+
+  it("splits the target on each edge, focusing the new pane and stamping the tab", () => {
+    const left = dropContent(strip(), "c-new", ayan, "left", 5, opts());
+    expect(shapes(left.layout)[1]).toBe("row[0.25,0.25,0.5](n00001 ayan col[0.6,0.4](file vero))");
+    const right = dropContent(strip(), "c-new", ayan, "right", 5, opts());
+    expect(shapes(right.layout)[1]).toBe("row[0.25,0.25,0.5](ayan n00001 col[0.6,0.4](file vero))");
+    const top = dropContent(strip(), "c-new", ayan, "top", 5, opts());
+    expect(shapes(top.layout)[1]).toBe(
+      "row[0.5,0.5](col[0.5,0.5](n00001 ayan) col[0.6,0.4](file vero))",
+    );
+    const bottom = dropContent(strip(), "c-new", ayan, "bottom", 5, opts());
+    expect(shapes(bottom.layout)[1]).toBe(
+      "row[0.5,0.5](col[0.5,0.5](ayan n00001) col[0.6,0.4](file vero))",
+    );
+    for (const r of [left, right, top, bottom]) {
+      expect(r.refused).toBeNull();
+      expect(tabOf(r.layout, tid(2))).toMatchObject({ focus: "p_n00001", at: 5 });
+      expectValid(r.layout);
+    }
+  });
+
+  it("splits a plain tab's only pane into a two-pane group on an edge", () => {
+    const r = dropContent(strip(), "c-new", solo, "left", 9, opts());
+    expect(shapes(r.layout)[0]).toBe("row[0.5,0.5](n00001 solo)");
+    expect(tabOf(r.layout, tid(1))).toMatchObject({ focus: "p_n00001", at: 9 });
+    expectValid(r.layout);
+  });
+
+  it("centre of a pane of a group replaces its content", () => {
+    const r = dropContent(strip(), "c-new", ayan, "center", 5, opts());
+    expect(r.refused).toBeNull();
+    expect(shapes(r.layout)[1]).toBe("row[0.5,0.5](ayan col[0.6,0.4](file vero))");
+    expect(findLeaf(tabOf(r.layout, tid(2))!.root, pid("ayan"))!.c).toBe("c-new");
+    expect(tabOf(r.layout, tid(2))).toMatchObject({ focus: pid("ayan"), at: 5 });
+  });
+
+  it("centre of a plain tab's filled pane is a no-op: the same object, even for a bad or open content", () => {
+    const layout = strip();
+    for (const content of ["c-new", "c-solo", "c-vero"]) {
+      const r = dropContent(layout, content, solo, "center", 5, opts());
+      expect(r.refused).toBeNull();
+      expect(r.layout).toBe(layout);
+    }
+  });
+
+  it("any zone on an empty pane fills it", () => {
+    for (const zone of ["left", "right", "top", "bottom", "center"] as const) {
+      const layout = doc(T(1, S("row", [L("a"), L("e", null)])));
+      const r = dropContent(layout, "c-new", { tabId: tid(1), leafId: pid("e") }, zone, 3, opts());
+      expect(shapes(r.layout)[0], zone).toBe("row[0.5,0.5](a e)");
+      expect(findLeaf(tabOf(r.layout, tid(1))!.root, pid("e"))!.c, zone).toBe("c-new");
+      expect(tabOf(r.layout, tid(1))).toMatchObject({ focus: pid("e"), at: 3 });
+    }
+  });
+
+  it("a content already in the tab is focused: nothing is duplicated, replaced or closed", () => {
+    const layout = strip();
+    for (const zone of ["left", "bottom", "center"] as const) {
+      const r = dropContent(layout, "c-vero", ayan, zone, 8, opts());
+      expect(shapes(r.layout)).toEqual(shapes(layout));
+      expect(tabOf(r.layout, tid(2))).toMatchObject({ focus: pid("vero"), at: 8 });
+    }
+  });
+
+  it("moves a content open in another tab here unless keep; keep opens it in both", () => {
+    const moved = dropContent(strip(), "c-solo", ayan, "right", 5, opts());
+    expect(moved.layout.tabs.map((t) => t.id)).toEqual([tid(2)]);
+    expect(whereIs(moved.layout, "c-solo")).toMatchObject({ tab: { id: tid(2) } });
+    const kept = dropContent(strip(), "c-solo", ayan, "right", 5, { ...opts(), keep: true });
+    expect(kept.layout.tabs).toHaveLength(2);
+    expect(leavesOf(kept.layout.tabs[0]!.root).map((l) => l.c)).toEqual(["c-solo"]);
+    expect(leavesOf(kept.layout.tabs[1]!.root).map((l) => l.c)).toContain("c-solo");
+    expectValid(kept.layout);
+  });
+
+  it("refuses bad content, a full tab and a pane too small, and then closes nothing", () => {
+    const layout = strip();
+    expect(dropContent(layout, "", ayan, "right", 5, opts())).toEqual({
+      layout,
+      refused: "bad-content",
+    });
+    const full = doc(plain(1, "solo"), eight(2));
+    const capped = dropContent(
+      full,
+      "c-solo",
+      { tabId: tid(2), leafId: pid("t0") },
+      "right",
+      5,
+      opts(),
+    );
+    expect(capped).toEqual({ layout: full, refused: "cap" });
+    const roomy = doc(plain(1, "solo"), T(2, S("row", [L("a"), L("b")])));
+    // 900 x 400 holds two columns, not a third
+    const small = dropContent(
+      roomy,
+      "c-solo",
+      { tabId: tid(2), leafId: pid("a") },
+      "right",
+      5,
+      tight(),
+    );
+    expect(small).toEqual({ layout: roomy, refused: "no-room" });
+    expect(small.layout.tabs).toHaveLength(2);
+    // the centre has no split to refuse
+    expect(
+      dropContent(roomy, "c-solo", { tabId: tid(2), leafId: pid("a") }, "center", 5, tight())
+        .refused,
+    ).toBeNull();
+  });
+
+  it("the centre with a content already in another pane of the tab focuses that pane", () => {
+    const r = dropContent(strip(), "c-file", ayan, "center", 5, opts());
+    expect(shapes(r.layout)).toEqual(shapes(strip()));
+    expect(tabOf(r.layout, tid(2))!.focus).toBe(pid("file"));
+  });
+
+  it("a target that is gone opens the content as a tab of its own", () => {
+    const r = dropContent(
+      strip(),
+      "c-new",
+      { tabId: tid(2), leafId: pid("nope") },
+      "right",
+      5,
+      opts(),
+    );
+    expect(r.layout.tabs).toHaveLength(3);
+    expect(r.layout.tabs.at(-1)).toMatchObject({ at: 5, root: { c: "c-new" } });
+  });
+
+  it("matches openContent for the modes it shares with it (here, right, below)", () => {
+    const cases = [
+      ["here", "center"],
+      ["right", "right"],
+      ["below", "bottom"],
+    ] as const;
+    for (const [mode, zone] of cases) {
+      const viaOpen = openContent(strip(), "c-new", mode, 5, { ...opts(), target: ayan });
+      const viaDrop = dropContent(strip(), "c-new", ayan, zone, 5, opts());
+      expect(viaDrop, mode).toEqual(viaOpen);
+    }
   });
 });

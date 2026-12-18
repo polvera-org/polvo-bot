@@ -23,6 +23,11 @@ export interface DrawerProps {
   /** Element focused on close; defaults to whatever had focus when it opened. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   className?: string;
+  /**
+   * The edge it slides in from: `"start"` (the default) or `"end"`, the right edge in a
+   * left-to-right page. A swipe toward that edge closes it.
+   */
+  side?: "start" | "end";
 }
 
 const FOCUSABLE =
@@ -34,18 +39,28 @@ function focusable(panel: HTMLElement): HTMLElement[] {
   );
 }
 
-/** A swipe toward the start edge closes: far enough, or fast enough. */
+/** A swipe toward the drawer's own edge closes: far enough, or fast enough. */
 const SWIPE_DISTANCE = 64;
 const SWIPE_SPEED = 0.5; // px per ms
 const SWIPE_MIN = 16;
 
 /**
- * A modal panel that slides in from the start edge: the phone's way to hold navigation. Focus is
- * trapped inside and returns to the opener; Escape (with focus inside), the scrim and a swipe
- * toward the start edge close it. The rest of the page is `inert` while it is open.
+ * A modal panel that slides in from the start edge (or the end edge with `side="end"`): the
+ * phone's way to hold navigation. Focus is trapped inside and returns to the opener; Escape (with
+ * focus inside), the scrim and a swipe toward its edge close it. The rest of the page is `inert` while it is open.
  */
 export const Drawer = forwardRef<HTMLDivElement, DrawerProps>(function Drawer(
-  { open, onClose, label, id, children, initialFocusRef, returnFocusRef, className },
+  {
+    open,
+    onClose,
+    label,
+    id,
+    children,
+    initialFocusRef,
+    returnFocusRef,
+    className,
+    side = "start",
+  },
   ref,
 ) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -134,7 +149,13 @@ export const Drawer = forwardRef<HTMLDivElement, DrawerProps>(function Drawer(
     const dy = event.clientY - start.y;
     if (Math.abs(dy) > Math.abs(dx)) return; // a vertical scroll, not a swipe
     const dt = Math.max(event.timeStamp - start.t, 1);
-    if (dx < 0 && (-dx > SWIPE_DISTANCE || (-dx > SWIPE_MIN && -dx / dt > SWIPE_SPEED))) {
+    // toward the end edge is +x in a left-to-right page and -x in a right-to-left one
+    const rtl =
+      side === "end" &&
+      panelRef.current !== null &&
+      getComputedStyle(panelRef.current).direction === "rtl";
+    const toward = side === "end" ? (rtl ? -dx : dx) : -dx;
+    if (toward > SWIPE_DISTANCE || (toward > SWIPE_MIN && toward / dt > SWIPE_SPEED)) {
       swipe.current = null;
       onClose();
     }
@@ -155,7 +176,11 @@ export const Drawer = forwardRef<HTMLDivElement, DrawerProps>(function Drawer(
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className={cx("polvo-drawer__panel", className)}
+        className={cx(
+          "polvo-drawer__panel",
+          side === "end" && "polvo-drawer__panel--end",
+          className,
+        )}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endSwipe}

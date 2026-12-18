@@ -8,6 +8,7 @@ import {
   closeLeaf,
   closeOtherTabs,
   closeTab,
+  dropContent,
   dropLeaf,
   evict,
   moveTab,
@@ -257,7 +258,34 @@ const STEPS: [number, Step][] = [
   ],
 ];
 
-const TOTAL = STEPS.reduce((n, [weight]) => n + weight, 0);
+/** The same steps, and sidebar drops (`dropContent`) among them. */
+const DROP_STEPS: [number, Step][] = [
+  ...STEPS,
+  [
+    4,
+    (w, l) => {
+      const p = anyPlace(w, l);
+      const stage = w.pick(STAGES);
+      const zone = w.pick(ZONES);
+      const keep = w.keep();
+      if (!p) return { name: "drop (none)", out: l };
+      return {
+        name: `drop ${zone}${keep ? " keep" : ""}`,
+        out: dropContent(
+          l,
+          w.int(40) === 0 ? w.pick(BAD_CONTENTS) : w.pick(CONTENTS),
+          { tabId: p.tab.id, leafId: p.leafId },
+          zone,
+          w.at(),
+          { ids: w.ids, roomFor: stage && roomOn(stage), keep },
+        ),
+      };
+    },
+  ],
+];
+
+const sum = (table: [number, Step][]) => table.reduce((n, [weight]) => n + weight, 0);
+const TOTAL = sum(STEPS);
 
 function checkForm(layout: TabLayout, where: string): void {
   const parsed = tabLayoutSchema.safeParse(layout);
@@ -288,9 +316,17 @@ function checkForm(layout: TabLayout, where: string): void {
 }
 
 /** What the runs reached, so the test shows it went where the limits are. */
-const reached = { refused: new Set<string>(), maxPanes: 0, maxTabs: 0, groups: 0, emptyPanes: 0 };
+const reached = {
+  drops: 0,
+  droppedRefused: 0,
+  refused: new Set<string>(),
+  maxPanes: 0,
+  maxTabs: 0,
+  groups: 0,
+  emptyPanes: 0,
+};
 
-function run(seed: number, steps: number): void {
+function run(seed: number, steps: number, table: [number, Step][] = STEPS): void {
   const random = rng(seed);
   const keepRandom = rng(seed + 1_000_000);
   let clock = 1_000;
@@ -303,8 +339,8 @@ function run(seed: number, steps: number): void {
   };
   let layout: TabLayout = EMPTY_LAYOUT;
   for (let i = 0; i < steps; i++) {
-    let roll = w.int(TOTAL);
-    const step = STEPS.find(([weight]) => (roll -= weight) < 0)![1];
+    let roll = w.int(sum(table));
+    const step = table.find(([weight]) => (roll -= weight) < 0)![1];
     const before = layout;
     const snapshot = JSON.stringify(before);
     const { name, out } = step(w, before);
@@ -319,6 +355,10 @@ function run(seed: number, steps: number): void {
     }
     checkForm(result.layout, where);
     if (result.refused) reached.refused.add(result.refused);
+    if (name.startsWith("drop")) {
+      if (result.refused) reached.droppedRefused++;
+      else if (result.layout !== before) reached.drops++;
+    }
     reached.maxTabs = Math.max(reached.maxTabs, result.layout.tabs.length);
     for (const tab of result.layout.tabs) {
       const leaves = leavesOf(tab.root);
@@ -345,6 +385,15 @@ describe("layout invariants over random op sequences", () => {
     expect(reached.maxTabs).toBe(MAX_TABS);
     expect(reached.groups).toBeGreaterThan(0);
     expect(reached.emptyPanes).toBeGreaterThan(0);
+  });
+
+  it("hold after every step with sidebar drops among the ops", () => {
+    reached.drops = 0;
+    reached.droppedRefused = 0;
+    for (let seed = 1; seed <= 150; seed++) run(seed, 60, DROP_STEPS);
+    // the drops changed layouts and were refused too, so the checks above covered both
+    expect(reached.drops).toBeGreaterThan(100);
+    expect(reached.droppedRefused).toBeGreaterThan(10);
   });
 
   it("normaliseLayout repairs randomly broken documents into valid, normal ones", () => {

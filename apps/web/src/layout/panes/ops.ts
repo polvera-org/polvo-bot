@@ -429,14 +429,34 @@ export function openContent(
   opts: OpenOptions = {},
 ): OpResult {
   if (!isContentId(content)) return refuse(layout, "bad-content");
-  const found = whereIs(layout, content);
   const tab = opts.target ? tabOf(layout, opts.target.tabId) : null;
   const leaf = tab && opts.target ? findLeaf(tab.root, opts.target.leafId) : null;
   if (mode === "tab" || !tab || !leaf) return openAsTab(layout, content, at, opts);
+  const zone: DropZone = mode === "here" ? "center" : mode === "right" ? "right" : "bottom";
+  return placeInTab(layout, content, tab, leaf, zone, at, opts);
+}
+
+/**
+ * Puts `content` in the tab `tab` at the pane `leaf`, the one place `openContent` and
+ * `dropContent` share. Already in the tab: focused, nothing else changes. Else (unless `keep`) its
+ * old pane closes. The centre, or any zone on an empty pane, fills the pane; an edge splits it
+ * there, under the cap and room guards. A refused split leaves the layout as it was, the old pane
+ * included.
+ */
+function placeInTab(
+  layout: TabLayout,
+  content: string,
+  tab: LayoutTab,
+  leaf: PaneLeaf,
+  zone: DropZone,
+  at: number,
+  opts: OpenOptions,
+): OpResult {
   const here = leavesOf(tab.root).find((l) => l.c === content);
   if (here) return ok(touch(layout, tab.id, here.id, at));
+  const found = whereIs(layout, content);
   const away = found && !opts.keep ? closeLeaf(layout, found.tab.id, found.leaf.id) : layout;
-  if (mode === "here" || leaf.c === null) {
+  if (zone === "center" || leaf.c === null) {
     const filled: PaneLeaf = { ...leaf, c: content };
     const fill = (t: LayoutTab) => ({
       ...t,
@@ -446,15 +466,13 @@ export function openContent(
     });
     return ok(withTab(away, tab.id, fill));
   }
-  const dir: PaneDir = mode === "right" ? "row" : "col";
-  const refused = splitRefusal(tab, leaf.id, dir, opts);
+  const refused = splitRefusal(tab, leaf.id, dirOf(zone), opts);
   if (refused) return refuse(layout, refused);
   const added: PaneLeaf = {
     t: "leaf",
     id: fresh(layout, (opts.ids ?? randomIds).leaf),
     c: content,
   };
-  const zone = mode === "right" ? "right" : "bottom";
   return ok(
     withTab(away, tab.id, (t) => ({
       ...insertBeside(t, leaf.id, zone, added),
@@ -462,6 +480,30 @@ export function openContent(
       at,
     })),
   );
+}
+
+/**
+ * Drops a content from a sidebar (an agent's chat, a file) on the pane `target`. The centre fills
+ * an empty pane and replaces a filled pane of a group; an edge splits the pane there. The centre
+ * of the only pane of a plain tab does nothing (the same layout object comes back): there is
+ * nothing to replace without losing the tab's content. The refusals and the keep rule are those
+ * of `openContent`; a target that is gone opens the content as a tab of its own. Dropping on the
+ * empty stage (no pane) is the caller's `openContent(..., "tab")`.
+ */
+export function dropContent(
+  layout: TabLayout,
+  content: string,
+  target: Place,
+  zone: DropZone,
+  at: number,
+  opts: OpenOptions = {},
+): OpResult {
+  if (!isContentId(content)) return refuse(layout, "bad-content");
+  const tab = tabOf(layout, target.tabId);
+  const leaf = tab ? findLeaf(tab.root, target.leafId) : null;
+  if (!tab || !leaf) return openAsTab(layout, content, at, opts);
+  if (zone === "center" && !isGroup(tab) && leaf.c !== null) return ok(layout);
+  return placeInTab(layout, content, tab, leaf, zone, at, opts);
 }
 
 function openAsTab(layout: TabLayout, content: string, at: number, opts: OpOptions): OpResult {

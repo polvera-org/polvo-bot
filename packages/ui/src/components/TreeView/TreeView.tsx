@@ -1,7 +1,17 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 
 import { cx } from "../../internal/cx.js";
 import { CaretRightIcon } from "../../internal/icons.js";
+import { useSwallowClick } from "../../internal/useSwallowClick.js";
 import { Icon } from "../Icon/index.js";
 
 export interface TreeItem {
@@ -28,6 +38,17 @@ export interface TreeItem {
   title?: string;
   disabled?: boolean;
   selected?: boolean;
+  /**
+   * The row can be carried with the mouse (see `onDragMove` and `onDrop` on the tree). Clicks,
+   * keys and the row's menu work as before.
+   */
+  draggable?: boolean;
+}
+
+/** Where the pointer is, in viewport coordinates. */
+export interface TreeDragPoint {
+  x: number;
+  y: number;
 }
 
 export interface TreeViewProps {
@@ -39,6 +60,31 @@ export interface TreeViewProps {
   /** Shown when `items` is empty. */
   emptyText?: string;
   className?: string;
+  /**
+   * A `draggable` row is being carried: its id and where the pointer is, on every move after the
+   * pointer left the row by 6 px; `null` when the drag is cancelled (Escape, the window loses
+   * focus, the tree unmounts). A drop does not call it: `onDrop` does.
+   */
+  onDragMove?: (id: string, point: TreeDragPoint | null) => void;
+  /** The pointer was let go after a drag: the carried row's id and where. Not called after a cancel. */
+  onDrop?: (id: string, point: TreeDragPoint) => void;
+}
+
+/** How far the pointer moves before a press becomes a drag. */
+const DRAG_THRESHOLD = 6;
+/** A press on these never starts a drag: they have their own jobs. */
+const DRAG_IGNORE = ".polvo-tree__actions, button, a, input";
+
+interface Carry {
+  id: string;
+  row: HTMLElement;
+  startX: number;
+  startY: number;
+  /** Past the threshold. */
+  active: boolean;
+  /** Escape was pressed: nothing more is reported, the release is still swallowed. */
+  cancelled: boolean;
+  stop: () => void;
 }
 
 /** An ARIA tree over flat rows: one tab stop, arrow keys, Home/End, Enter and Space. */
@@ -48,11 +94,14 @@ export function TreeView({
   onActivate,
   emptyText,
   className,
+  onDragMove,
+  onDrop,
   "aria-label": ariaLabel,
 }: TreeViewProps) {
   const uid = useId();
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const [focusId, setFocusId] = useState<string | null>(null);
+  const { draggingId, startDrag } = useRowDrag(onDragMove, onDrop);
 
   if (items.length === 0) {
     return emptyText ? <p className="polvo-tree__empty">{emptyText}</p> : null;
@@ -162,6 +211,7 @@ export function TreeView({
               "polvo-tree__row",
               it.selected && "polvo-tree__row--selected",
               it.disabled && "polvo-tree__row--disabled",
+              draggingId === it.id && "polvo-tree__row--dragging",
             )}
             style={{ "--polvo-tree-depth": it.depth } as React.CSSProperties}
             onFocus={(e) => {
@@ -171,6 +221,7 @@ export function TreeView({
               setFocusId(it.id);
               act(it);
             }}
+            onMouseDown={it.draggable && !it.disabled ? (e) => startDrag(e, it.id) : undefined}
             onKeyDown={(e) => onKeyDown(e, index)}
             onContextMenu={(e) => {
               if (it.actions == null) return;
@@ -185,6 +236,102 @@ export function TreeView({
       })}
     </div>
   );
+}
+
+/**
+ * Carrying a row with the left mouse button: a press that moves 6 px becomes a drag, reported to
+ * `onDragMove` until `onDrop` (release) or a cancel (Escape, window blur, unmount). The click the
+ * release would make on the row is swallowed.
+ */
+function useRowDrag(onDragMove: TreeViewProps["onDragMove"], onDrop: TreeViewProps["onDrop"]) {
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const carry = useRef<Carry | null>(null);
+  const handlers = useRef({ onDragMove, onDrop });
+  useEffect(() => {
+    handlers.current = { onDragMove, onDrop };
+  });
+  const swallowClick = useSwallowClick();
+
+  /**
+   * Cancel the drag: tell the caller (once, if it was past the threshold). After Escape the
+   * listeners stay until the release so its click is swallowed; any other cancel stops them.
+   */
+  const cancel = useCallback((escape: boolean) => {
+    const c = carry.current;
+    if (!c) return;
+    const live = c.active && !c.cancelled;
+    if (live) {
+      setDraggingId(null);
+      handlers.current.onDragMove?.(c.id, null);
+    }
+    if (escape && live) {
+      c.cancelled = true;
+      return;
+    }
+    carry.current = null;
+    c.stop();
+  }, []);
+
+  useEffect(() => () => cancel(false), [cancel]);
+
+  const startDrag = useCallback(
+    (event: ReactMouseEvent<HTMLElement>, id: string) => {
+      if (event.button !== 0 || event.defaultPrevented) return;
+      const row = event.currentTarget;
+      const target = event.target instanceof Element ? event.target : null;
+      const ignored = target?.closest(DRAG_IGNORE);
+      if (ignored && row.contains(ignored)) return;
+      cancel(false);
+      const c: Carry = {
+        id,
+        row,
+        startX: event.clientX,
+        startY: event.clientY,
+        active: false,
+        cancelled: false,
+        stop: () => {},
+      };
+      const onMove = (e: MouseEvent) => {
+        if (c.cancelled) return;
+        if (!c.active) {
+          if (Math.hypot(e.clientX - c.startX, e.clientY - c.startY) < DRAG_THRESHOLD) return;
+          c.active = true;
+          setDraggingId(c.id);
+        }
+        handlers.current.onDragMove?.(c.id, { x: e.clientX, y: e.clientY });
+      };
+      const onUp = (e: MouseEvent) => {
+        carry.current = null;
+        c.stop();
+        if (!c.active) return;
+        swallowClick(c.row);
+        if (c.cancelled) return;
+        setDraggingId(null);
+        handlers.current.onDrop?.(c.id, { x: e.clientX, y: e.clientY });
+      };
+      const onKey = (e: globalThis.KeyboardEvent) => {
+        if (e.key !== "Escape" || !c.active || c.cancelled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancel(true);
+      };
+      const onBlur = () => cancel(false);
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+      document.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", onBlur);
+      c.stop = () => {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", onBlur);
+      };
+      carry.current = c;
+    },
+    [cancel, swallowClick],
+  );
+
+  return { draggingId, startDrag };
 }
 
 /** Shift+F10 or the context-menu key: open the row's actions. */
