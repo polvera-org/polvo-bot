@@ -1,8 +1,9 @@
 // The read-only file screen at /folders/:id/*: every kind of file, from disk and from the copy.
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FILES_OPEN_KEY } from "../src/layout/filesPanel";
 import { SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import { FileViewer } from "../src/routes/folders/FileViewer";
 import { renderApp } from "./helpers";
@@ -51,6 +52,38 @@ describe("file viewer, on disk", () => {
     const crumbs = screen.getByRole("navigation", { name: "Path" });
     expect(crumbs.textContent).toContain("src");
     expect(crumbs.textContent).toContain("index.ts");
+  });
+
+  it("the folder crumb opens Files on that folder and keeps the file open (#823)", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(FILES_OPEN_KEY, "0");
+    const { router } = open(BOOK, "src/index.ts");
+    await screen.findByRole("region", { name: "index.ts" });
+    expect(screen.queryByRole("complementary", { name: "Files" })).toBeNull();
+    const crumb = within(screen.getByRole("navigation", { name: "Path" })).getByRole("button", {
+      name: "book",
+    });
+    await user.click(crumb);
+    const files = await screen.findByRole("complementary", { name: "Files" });
+    // that folder is open in it, with the file's row selected, and the file is still on screen
+    expect(await within(files).findByRole("tree", { name: "book" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/folders/${BOOK}/src/index.ts`);
+    expect(screen.getByRole("region", { name: "index.ts" })).toBeInTheDocument();
+    expect(localStorage.getItem(FILES_OPEN_KEY)).toBe("1");
+  });
+
+  it("on a tablet the folder crumb opens the Files drawer over the same file", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/folders/${BOOK}/src/index.ts`, {
+      spaceId: SPACE.polvera,
+      viewport: "tablet",
+    });
+    await screen.findByRole("region", { name: "index.ts" });
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Path" })).getByRole("button", { name: "book" }),
+    );
+    expect(await screen.findByRole("dialog", { name: "Files" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/folders/${BOOK}/src/index.ts`);
   });
 
   it("an image is drawn with its size", async () => {
@@ -103,7 +136,7 @@ describe("file viewer, on disk", () => {
 });
 
 describe("file viewer, up", () => {
-  it("phone: Up from a file lands on its folder, with that folder open", async () => {
+  it("phone: Up from a file lands on the Workspace home", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(`/folders/${BOOK}/docs/guide.md`, {
       spaceId: SPACE.polvera,
@@ -111,8 +144,7 @@ describe("file viewer, up", () => {
     });
     await screen.findByRole("heading", { name: "Guide" });
     await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/folders/${BOOK}`));
-    expect((await screen.findAllByRole("tree")).length).toBeGreaterThan(0); // the folder is open
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
   it("wide: the sidebar is the root, so no Back", async () => {

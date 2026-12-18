@@ -1,13 +1,14 @@
-// The Folders sidebar: the space's own root first, the owner's folders under it, disk or copy.
+// The Files panel (the Workspace's right sidebar): the space's own root first, the owner's folders under it, disk or copy.
 import { ToastProvider } from "@polvo/ui";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deleteWorkspace } from "../src/api";
 import { createQueryClient, spaceKey } from "../src/api/queryClient";
+import { FilesPanelContext, type FilesPanelControl } from "../src/layout/filesPanel";
 import { type MockServer } from "../src/mock";
 import { SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import { buildFolderItems, sourceLabel } from "../src/routes/folders/FolderTree";
@@ -45,6 +46,23 @@ function mount(at = "/folders") {
             <Route path="*" element={<FoldersPane />} />
           </Routes>
         </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** `mount`, with a files panel around it that holds a pending reveal. */
+function mountWith(control: FilesPanelControl) {
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <FilesPanelContext.Provider value={control}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="*" element={<FoldersPane />} />
+            </Routes>
+          </MemoryRouter>
+        </FilesPanelContext.Provider>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -99,20 +117,38 @@ describe("sidebar layout", () => {
   });
 });
 
-describe("Folders is a root on a phone", () => {
-  it("has the menu in its band and no back arrow; the tree is full width", async () => {
-    renderApp("/folders", { spaceId: SPACE.polvera, viewport: "phone" });
-    const main = within(await screen.findByRole("main", {}, { timeout: 3000 }));
-    expect(await main.findByRole("heading", { name: "Folders" })).toBeInTheDocument();
-    expect(main.getByRole("button", { name: /^Open navigation/ })).toBeInTheDocument();
-    expect(main.queryByRole("button", { name: /^Back/ })).toBeNull();
-  });
-
-  it("wide screens have neither: the strip and the sidebar are beside the page", async () => {
-    renderApp("/folders", { spaceId: SPACE.polvera });
+describe("Files is not a place any more", () => {
+  it("wide screens: /folders lands on the Workspace with Files docked, no back arrow", async () => {
+    const { router } = renderApp("/folders", { spaceId: SPACE.polvera });
     await screen.findByRole("tree", { name: /.*/ }, { timeout: 3000 });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByRole("complementary", { name: "Files" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Open navigation/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
+
+  it("the band says Files, and has Refresh and Add a folder", async () => {
+    mount();
+    await tree("book");
+    expect(screen.getByRole("heading", { name: "Files" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Folders" })).toBeNull();
+    // the sidebar variant has no close button; the drawer's has one
+    expect(screen.queryByRole("button", { name: "Close files" })).toBeNull();
+  });
+
+  it("a deleted folder id lands on the Workspace with Files open and nothing revealed", async () => {
+    const { router } = renderApp("/folders/00000000-0000-4000-8000-00000000dead", {
+      spaceId: SPACE.polvera,
+    });
+    await screen.findByRole("tree", { name: "book" }, { timeout: 3000 });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByRole("complementary", { name: "Files" })).toBeVisible();
+  });
+
+  it("/folders/:id opens that folder in the sidebar and lands on /", async () => {
+    const { router } = renderApp(`/folders/${BOOK}`, { spaceId: SPACE.polvera });
+    expect(await screen.findByText("README.md", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
   });
 });
 
@@ -265,9 +301,38 @@ describe("open state", () => {
     expect(row(book, /^src/)).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("arriving at /folders/:id opens that folder", async () => {
-    mount(`/folders/${BOOK}`);
-    expect(await screen.findByText("README.md")).toBeInTheDocument();
+  it("a folder another screen asked for (the open file's crumb) opens once, and the request is cleared", async () => {
+    const cleared = vi.fn();
+    const control: FilesPanelControl = {
+      isOpen: true,
+      id: "files",
+      open: vi.fn(),
+      openAndShow: vi.fn(),
+      close: vi.fn(),
+      toggle: vi.fn(),
+      revealWorkspaceId: BOOK,
+      clearReveal: cleared,
+    };
+    mountWith(control);
+    expect(await screen.findByText("README.md", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(cleared).toHaveBeenCalledTimes(1);
+  });
+
+  it("a folder that no longer exists opens nothing, and the request is still cleared", async () => {
+    const cleared = vi.fn();
+    mountWith({
+      isOpen: true,
+      id: "files",
+      open: vi.fn(),
+      openAndShow: vi.fn(),
+      close: vi.fn(),
+      toggle: vi.fn(),
+      revealWorkspaceId: "00000000-0000-4000-8000-00000000dead",
+      clearReveal: cleared,
+    });
+    await tree("book");
+    expect(cleared).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("README.md")).toBeNull();
   });
 });
 

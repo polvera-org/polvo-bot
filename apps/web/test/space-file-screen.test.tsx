@@ -79,7 +79,7 @@ async function agentRoot() {
 const crumbs = () => screen.getByRole("navigation", { name: "Path" }).textContent ?? "";
 
 describe("space file screen, up", () => {
-  it("phone: Up lands on the space's folders; wide has no Back", async () => {
+  it("phone: Up lands on the Workspace home; wide has no Back", async () => {
     const user = userEvent.setup();
     const { router } = renderApp(spaceFileUrl("shared/notes/glossary.md"), {
       spaceId: SPACE.polvera,
@@ -87,7 +87,7 @@ describe("space file screen, up", () => {
     });
     await screen.findByRole("heading", { name: "Glossary" });
     await user.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/folders/space"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     cleanup();
     vi.unstubAllGlobals();
     open("shared/notes/glossary.md");
@@ -369,13 +369,13 @@ describe("space file screen, delete", () => {
     expect((await getSpaceFile("shared/notes/glossary.md")).bytes).toBeGreaterThan(0);
   });
 
-  it("Delete file deletes it, closes its tab and leaves for Folders", async () => {
+  it("Delete file deletes it, closes its tab and leaves for the Workspace home", async () => {
     const { user, dialog, router } = await askDelete();
     expect(
       await screen.findByRole("tab", { name: "glossary.md, in Shared knowledge" }),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/folders"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     const del = sent.find((r) => r.method === "DELETE");
     expect(del?.url).toContain("path=shared%2Fnotes%2Fglossary.md");
     await expect(getSpaceFile("shared/notes/glossary.md")).rejects.toMatchObject({ status: 404 });

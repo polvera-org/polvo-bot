@@ -40,10 +40,7 @@ describe("the stage reads the address", () => {
   it("a folder address that names no file says so", async () => {
     renderApp(`/folders/${BOOK}/bad%E0name`, polvera);
     expect(await screen.findByText("This isn't a file polvo can open.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to Folders" })).toHaveAttribute(
-      "href",
-      "/folders",
-    );
+    expect(screen.getByRole("link", { name: "Back to Workspace" })).toHaveAttribute("href", "/");
   });
 
   it("a space address with only a handle says so", async () => {

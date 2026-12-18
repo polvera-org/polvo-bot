@@ -73,7 +73,7 @@ describe("leaving a space file with unsaved text", () => {
   });
 
   it("by Back", async () => {
-    const { router } = await editing("/folders");
+    const { router } = await editing("/review");
     void router.navigate(-1);
     await asked();
     expect(path(router)).toBe(FILE);
