@@ -162,7 +162,8 @@ a.link {
 /* phone: the chat list is the home screen; the places are in the drawer */
 @media (max-width: 767px) {
   .shell {
-    grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr);
+    /* "head": the open tabs on a tab address (`PhoneHeader`); no row when it is not drawn */
+    grid-template: "head" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
   .shell__roster {
     display: none;
@@ -197,7 +198,7 @@ a.link {
 }
 @media (max-width: 767px) {
   .shell--call-top {
-    grid-template: "call" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template: "call" auto "head" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
 }
 

@@ -14,6 +14,7 @@ import { JumpSheet } from "./JumpSheet";
 import { LiveCallProvider } from "./LiveCall";
 import { PlaceStrip } from "./MainDock";
 import { MenuButton } from "./MenuButton";
+import { PhoneHeader } from "./panes/PhoneStage";
 import { useKeepStage } from "./panes/useStage";
 import { NavDrawer, NavDrawerProvider, useNavDrawerControl } from "./NavDrawer";
 import { Roster } from "./Roster";
@@ -190,6 +191,7 @@ function Frame() {
         </aside>
         {phone ? null : <PlaceStrip className="shell__strip" />}
         {phone ? null : <TopBar contextRef={setBarSlot} />}
+        <PhoneHeader />
         {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
         <main className="shell__stage" id="shell-stage" tabIndex={-1}>
           <BarSlot.Provider value={phone ? null : barSlot}>

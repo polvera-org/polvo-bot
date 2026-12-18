@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useBlocker, useLocation, useMatches, useSearchParams, type UIMatch } from "react-router";
 
 import { LeaveDialog } from "../../components/LeaveGuard";
-import { useIsPhone } from "../../lib/viewport";
+import { useViewport } from "../../lib/viewport";
 import { ChatPane } from "../../routes/chat/ThreadScreen";
 import { FilePane, NotAFolderFile } from "../../routes/folders/FileScreen";
 import { NotASpaceFile, SpaceFilePane } from "../../routes/folders/SpaceFileScreen";
@@ -32,6 +32,7 @@ import {
   type PaneInfo,
 } from "./paneContext";
 import { PaneFrame } from "./PaneFrame";
+import { PairsStage, pairView } from "./PhoneStage";
 import { setStageSize } from "./stageSize";
 import { staysOnTab, useStageLayout } from "./usePanes";
 import { useStage, type Stage, type StagePane, type StageTab } from "./useStage";
@@ -170,7 +171,7 @@ export function splitLabel(
  * - A plain tab is its one pane, with no header: as a tab always looked. An address that is not
  *   (yet) a pane of the layout draws its screen alone the same way.
  * - A group is its tree through `SplitView`, each pane in a `PaneFrame` (header, active styling).
- *   On a phone only the active pane shows, alone (the phone's pairs come later).
+ *   On a phone or a tablet its panes are drawn two at a time (`PhoneStage`, blueprint 2.13).
  * - Every pane screen renders through a portal into a host of its own (`hosts.tsx`), so a split,
  *   a close or a zoom never remounts one.
  *
@@ -181,16 +182,27 @@ export function splitLabel(
 export function TabStage() {
   const match = useMatches().at(-1);
   const { pathname } = useLocation();
-  const phone = useIsPhone();
+  const viewport = useViewport();
+  const phone = viewport === "phone";
   const openChanges = useOpenChanges(match);
   const stage = useStage();
   const staged = stagedOf(match, pathname, openChanges);
   const { tab, activeLeafId } = useHeldTab(stage, staged.content);
-  const grouped = tab !== null && tab.group && !phone;
+  // A group on a phone or a tablet is drawn in pairs, never as its tree.
+  const paired = tab !== null && tab.group && viewport !== "desktop";
+  const grouped = tab !== null && tab.group && !paired;
+  const zoomAsked = useZoom(tab?.id ?? null);
+  const pair = paired ? pairView(tab, activeLeafId, zoomAsked, null) : null;
 
   // The panes to draw: the address alone until it is a pane of the layout, else the tab's panes
-  // (on a phone only the active one).
-  const drawn: Drawn[] = tabPanes(tab, activeLeafId, phone, staged, openChanges);
+  // (in pairs: the two on screen).
+  const drawn: Drawn[] = tabPanes(
+    tab,
+    activeLeafId,
+    pair ? new Set(pair.leaves.map((l) => l.id)) : null,
+    staged,
+    openChanges,
+  );
   const keys = usePaneKeys(drawn.map((d) => d.leafId));
   const hostOf = usePaneHosts(keys);
   const host = (leafId: string) => hostOf(keys.byLeaf[leafId]!);
@@ -198,7 +210,6 @@ export function TabStage() {
 
   const slot = (leafId: string) => <PaneSlot key={`slot:${leafId}`} host={host(leafId)} />;
   // A zoomed pane shows alone; the others stay mounted, off the page (their hosts in no slot).
-  const zoomAsked = useZoom(tab?.id ?? null);
   const zoomed = grouped && tab?.panes.some((p) => p.leafId === zoomAsked) ? zoomAsked : null;
   let tree: ReactNode = slot(drawn[0]!.leafId);
   if (grouped && zoomed !== null) {
@@ -210,12 +221,22 @@ export function TabStage() {
     );
   } else if (grouped) {
     tree = <PaneTree node={tab.root} path={[]} nameOf={nameOf(tab)} slot={slot} />;
+  } else if (paired) {
+    tree = (
+      <PairsStage
+        tab={tab}
+        activeLeafId={activeLeafId}
+        zoomed={zoomAsked}
+        side={viewport === "tablet"}
+        slot={slot}
+      />
+    );
   }
 
   return (
     <PaneDirtyContext.Provider value={reportDirty}>
       {/* The tree first: its slots take the hosts in before the screens' own effects run. */}
-      <div ref={box} className={grouped ? "panes panes--group" : "panes"}>
+      <div ref={box} className={grouped || paired ? "panes panes--group" : "panes"}>
         {tree}
       </div>
       {drawn.map((d) =>
@@ -223,9 +244,10 @@ export function TabStage() {
           <PaneScreen
             tab={tab}
             leafId={d.leafId}
-            active={!grouped || d.leafId === activeLeafId}
-            grouped={grouped}
+            active={!(grouped || paired) || d.leafId === activeLeafId}
+            grouped={grouped || paired}
             shown={zoomed === null || d.leafId === zoomed}
+            pairs={paired ? { alone: pair?.leaves.length === 1 } : undefined}
             pane={d.pane}
             open={stage.open}
             phone={phone}
@@ -378,7 +400,7 @@ function useHeldTab(
 function tabPanes(
   tab: StageTab | null,
   activeLeafId: string | null,
-  phone: boolean,
+  only: ReadonlySet<string> | null,
   staged: Staged,
   openChanges: boolean,
 ): Drawn[] {
@@ -386,7 +408,7 @@ function tabPanes(
     // The address alone: its tab and pane are its content until the layout holds it.
     return [{ leafId: staged.content ?? "", node: staged.node, pane: null }];
   }
-  const panes = phone && tab.group ? tab.panes.filter((p) => p.leafId === activeLeafId) : tab.panes;
+  const panes = only ? tab.panes.filter((p) => only.has(p.leafId)) : tab.panes;
   return panes.map((p) => ({
     leafId: p.leafId,
     pane: p,
@@ -407,6 +429,7 @@ function PaneScreen({
   grouped,
   shown,
   pane,
+  pairs,
   open,
   phone,
   children,
@@ -417,14 +440,16 @@ function PaneScreen({
   grouped: boolean;
   shown: boolean;
   pane: StagePane | null;
+  pairs: PaneInfo["pairs"];
   open: Stage["open"];
   phone: boolean;
   children: ReactNode;
 }) {
   const tabId = tab?.id ?? leafId;
+  const alone = pairs?.alone;
   const info = useMemo<PaneInfo>(
-    () => ({ tabId, leafId, active, grouped, shown }),
-    [tabId, leafId, active, grouped, shown],
+    () => ({ tabId, leafId, active, grouped, shown, ...(alone === undefined ? {} : { pairs: { alone } }) }),
+    [tabId, leafId, active, grouped, shown, alone],
   );
   // A phone does not split: a plain tab. A screen drawn alone, before its tab exists, has no pane
   // to split from (its `leafId` is its content).

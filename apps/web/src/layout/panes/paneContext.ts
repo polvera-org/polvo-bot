@@ -14,6 +14,11 @@ export interface PaneInfo {
   grouped: boolean;
   /** On screen now (false for a pane hidden by zoom). */
   shown: boolean;
+  /**
+   * On a phone or a tablet a group's panes are drawn in pairs (`PhoneStage`): no splitting, and a
+   * pane that is the odd one out already has the whole stage. Absent on a desktop.
+   */
+  pairs?: { alone: boolean };
 }
 
 /** `null`: a routed screen, as today. */
