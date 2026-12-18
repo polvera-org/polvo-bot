@@ -88,7 +88,7 @@ describe("contextual sidebar: Settings on a wide screen", () => {
       "aria-current",
     );
     // The agents are not listed here, and the chat list's "New agent" is not in the band.
-    expect(screen.queryByRole("complementary", { name: "Chats" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Agents" })).toBeNull();
     expect(within(aside).queryByRole("button", { name: "New agent" })).toBeNull();
     // The band stays: the space and the search.
     expect(within(aside).getByRole("button", { name: /Space: polvera/ })).toBeInTheDocument();
@@ -176,14 +176,14 @@ describe("contextual sidebar: Settings on a wide screen", () => {
   it("GitHub's page has no sidebar of its own: the agents stay beside it", async () => {
     renderApp("/github", polvera);
     await h1();
-    expect(await side("Chats")).toBeInTheDocument();
+    expect(await side("Agents")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
   it("chats keep the agents' sidebar", async () => {
     renderApp("/", polvera);
     await h1();
-    const aside = await side("Chats");
+    const aside = await side("Agents");
     expect(await within(aside).findByRole("link", { name: /^Zine Editor/ })).toBeInTheDocument();
     expect(within(aside).getByRole("button", { name: "New agent" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
@@ -285,7 +285,8 @@ describe("contextual sidebar: resizing", () => {
   it("never wider than 40% of a narrow window", async () => {
     window.innerWidth = 1024;
     localStorage.setItem(SIDEBAR_WIDTH_KEY, String(SIDEBAR_MAX));
-    renderApp("/", polvera);
+    // not the Workspace: there the files sidebar is docked too (its own tests below)
+    renderApp("/review", polvera);
     const h = await handle();
     expect(h).toHaveAttribute("aria-valuemax", "409");
     expect(h).toHaveAttribute("aria-valuenow", "409");

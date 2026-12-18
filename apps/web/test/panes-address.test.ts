@@ -111,14 +111,14 @@ describe("content ids and URLs", () => {
       expect(contentOfPath(url)).toBe(content);
     }
     expect(servedAsApp(tabsUrl(tid(1)))).toBe(true);
-    expect(servedAsApp(tabsUrl(tid(1), true))).toBe(true);
+    // a legacy bookmark, still served as the app
+    expect(servedAsApp(`${tabsUrl(tid(1))}/files`)).toBe(true);
   });
 });
 
 describe("tab addresses", () => {
   it("tabsUrl and tabAddressOf are inverses", () => {
     expect(tabsUrl(tid(1))).toBe(`/tabs/${tid(1)}`);
-    expect(tabsUrl(tid(1), true)).toBe(`/tabs/${tid(1)}/files`);
     expect(tabAddressOf(`/tabs/${tid(1)}`)).toEqual({ tabId: tid(1), files: false });
     expect(tabAddressOf(`/tabs/${tid(1)}/files/`)).toEqual({ tabId: tid(1), files: true });
     for (const path of [
@@ -280,8 +280,10 @@ describe("resolveArrival", () => {
     expect(r).toMatchObject({ kind: "stage", place: { tabId: tid(2), leafId: pid("e") } });
     if (r.kind !== "stage") throw new Error();
     expect(tabOf(r.layout, tid(2))!.at).toBe(50);
-    expect(resolveArrival(layout, `/tabs/${tid(2)}/files`, null, 50)).toMatchObject({
-      kind: "stage",
+    // a legacy `/files` bookmark is replaced by the tab's own address (the shell opens Files)
+    expect(resolveArrival(layout, `/tabs/${tid(2)}/files`, null, 50)).toEqual({
+      kind: "replace",
+      to: tabsUrl(tid(2)),
     });
     expect(resolveArrival(layout, `/tabs/${tid(1)}`, null, 50)).toEqual({
       kind: "replace",

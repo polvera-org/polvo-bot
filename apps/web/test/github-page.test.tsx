@@ -190,7 +190,7 @@ describe("github: the mock speaks the contract", () => {
 });
 
 describe("github: a place of its own", () => {
-  it("is on the strip, after Folders and before Settings, and opens /github", async () => {
+  it("is on the strip, after Automations and before Settings, and opens /github", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/", polvera);
     const nav = within(await strip());
@@ -198,7 +198,7 @@ describe("github: a place of its own", () => {
     expect(link).toHaveAttribute("href", "/github");
     expect(link).toHaveAttribute("data-place", "github");
     const order = nav.getAllByRole("link").map((a) => a.getAttribute("data-place"));
-    expect(order.slice(-3)).toEqual(["folders", "github", "settings"]);
+    expect(order.slice(-3)).toEqual(["automations", "github", "settings"]);
     await user.click(link);
     expect(path(router)).toBe("/github");
     expect(await screen.findByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
