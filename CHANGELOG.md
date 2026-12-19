@@ -1,5 +1,263 @@
 # Changelog
 
+## 0.5.5 (2026-12-19)
+
+Multiplexing: the chat becomes a workspace. Up to eight chats and files sit side by side in one
+tab, opened by split buttons, right-click menus, the keyboard, or dragging a tab onto a pane edge
+or a pane's header onto another pane; a group keeps its layout drawn small in the tab strip, an
+in-place name, and tabs that follow you to your other devices. Your files are now the Workspace's
+right sidebar (Folders is off the left strip), an Open-anything search (Ctrl/Cmd+K) and the **+**
+menu open anything anywhere, agents send and receive files as chat attachments of up to 50 MB, and
+a phone shows a group two panes at a time. Folders previews web pages and PDFs, agents can reach
+the machines you list through the egress proxy, and Settings grew a wide layout with Plugins
+holding the AI connection page.
+
+Upgrading from 0.5.4 works from Settings › Updates or with `sudo polvo upgrade` once this release
+is published. Behind nginx, raise `client_max_body_size` to `51m` for the new 50 MB attachments
+(see the install guide). Old `/folders` and `/tabs/<id>/files` links open Files on the Workspace.
+Nothing is removed on upgrade.
+
+### Agents
+
+- **A call with an approval waiting keeps the page and the transcript readable.** On a phone the
+  approval is compact: what it asks, its summary and its buttons are always whole, and the To and
+  Subject rows and the deadline open under a new **Details** button (open from the start when
+  the summary does not say everything the facts do, such as a tool's input). The card in front gives way to
+  its title row first, the transcript keeps about 100 px, and on a phone on its side the approval
+  takes the screen. On a wide screen it sits under the card in front and the transcript has the side
+  column (#89).
+- **Skill and prompt proposals are easier to read in the Review queue.** A proposed change to a
+  skill's text or an agent's system prompt now shows each change with five unchanged lines around
+  it, instead of the whole text. Each folded stretch has a button that says how many lines it hides
+  and shows them. Formatted puts the text before and after the change side by side, as it reads
+  with its headings and lists; Line changes is one click back, with every space and Markdown mark
+  (#564).
+- **Folders previews web pages and PDFs.** An `.html` file opens on a Preview that runs its page,
+  scripts included, with Source one click away. The page runs sealed off from Polvo: it cannot read
+  your session, call Polvo, reach the internet, open windows or leave its frame, even when its
+  address is opened in a tab of its own, so a page that loads a script from the web shows without
+  it. A PDF opens in the browser's own viewer inside the file's tab; a browser that cannot show one
+  there, such as Chrome on Android, offers Open and Download. Markdown and pictures show as before
+  (#716).
+- **The chat's header keeps its status word readable on a phone.** The word under the agent's name
+  ("Working", "Needs your OK") was cut off mid-letter at 390 px wide. It now ends in an ellipsis
+  when it cannot fit, and the header has more room for it: tighter spacing around the name, and the
+  open-chats count no longer widens its button. Under 400 px the typing dots next to it step aside.
+  On the narrowest phones a long state word can still end in an ellipsis (#726).
+- **A No fluff skill in the Market.** It keeps an agent's replies, reports and handoffs short,
+  plain and exact: the answer first, no warm-up, recap or hedging, and code, paths and numbers
+  copied as they are. Security warnings and confirmations before an action that cannot be undone
+  stay in full sentences. Ayan has it by default (an installed Ayan is offered the update); add it
+  to any other agent you want to answer this way (#755).
+- **crabagent runs Sandcrab 0.5.1 and can use OpenCode Go.** The plugin page installs `crab` 0.5.1,
+  Sandcrab's renamed agent; the plugin and its settings keep the name crabagent. OpenCode Go, the
+  OpenCode subscription, is a new model provider with its own key and kimi-k3.1-pro as its default
+  model. The old OpenCode option is now "OpenCode Console". Add model now suggests the chosen
+  provider's own models, with their prices where the provider gives them: OpenRouter, OpenCode Go,
+  OpenCode Console, SubQ, and OpenAI once its key is saved. After the update, install crabagent
+  again from its plugin page; a custom binary path must point at `crab` 0.5.1 (#766).
+- **Pixel and the bundled skills hand you files as chat attachments.** Pixel sends each mockup or
+  specimen to the chat when it is ready and again after every change, so you open it from the chat
+  instead of looking for a folder. Catch-ups point to the attachment where they used to point to the
+  preview card, which left with pages. Update Pixel, Direct the design and Catch me up from the
+  Market to get the new text (#717).
+
+### Chat
+
+- **A lead's helpers now live in the chat's status line.** The separate helpers row above the
+  message box is gone. When a chat has open helpers, the line under the box says how many there are
+  and what matters most ("3 helpers · 1 waiting for you"). Clicking it opens the same rows and
+  actions: Stop, Merge, Open, the report and pull request links, and Close. They show in a popover
+  on a wide screen and a sheet on a phone. On a phone or in a narrow pane the line shows the count
+  only (#62).
+- **The chat's program picker wraps instead of hiding programs.** With many programs switched on, the
+  last ones were cut off behind a hidden sideways scroll; every option now shows on its own line of
+  the wrapped track, and the arrow keys still move between them (#479).
+- **Drag a tab onto a pane to split there, or a pane's header onto another pane to move or swap
+  it.** Hold a tab and drop it on a pane's left, right, top or bottom edge: the pane splits there
+  and the tab's content fills the new half. Drag a pane by its header: an edge moves it beside the
+  pane you drop on, the middle swaps the two, and the group keeps its name. A lit half (or "Swap")
+  shows what the drop will do. A group cannot go into a group, and a ninth pane is refused, each
+  with its reason; letting go over no pane does nothing. Dragging works on a desktop-width window
+  (#496).
+- **Open a file's change beside the chat.** An edited file in a chat has an "Open beside" button: the
+  chat's change to that file opens to the right of the chat, with line numbers and colour, and has an
+  address of its own that reloads. A private file shows no lines. On a phone it opens as a tab
+  (#496).
+- **Open things from the top bar, the empty pane and the search sheet.** **+** now lists the agents
+  for a new chat and, under **Open a file**, your folders one level at a time with a back arrow: a
+  click on a file opens it in a new tab, and two small buttons split it right or below the pane on
+  screen. An empty pane has **Or browse your files**, which shows the Folders sidebar beside it so a
+  file you pick fills that pane. The new search button in the top bar (and Ctrl/Cmd+K) opens the
+  jump sheet, where Enter opens a chat in a new tab, Ctrl/Cmd+Enter splits right and Shift+Enter
+  splits below; a chat already open says so. A phone opens plain tabs only. An empty pane in
+  another tab is never filled by any of them (#496).
+- **A phone shows a group two panes at a time.** The header of a chat or file now holds the open
+  tabs as a strip that scrolls sideways (a group is one tab, its glyph showing the pair on screen).
+  A group shows an upper and a lower pane, each with its header and its Full height and Close
+  buttons; with more than two panes they go in pairs, a second row of tabs under the header (names
+  for one or two pairs, faces from three). Tap a pair, or swipe sideways across that row or a pane
+  header, for the next or previous; after the last comes the first. An odd pane has the full height,
+  and so does the half whose message box you are typing in. A phone never splits: it only moves the
+  focus and closes panes. A tablet shows the same pairs side by side (#496).
+- **Right-click menus for tabs and panes, and renaming a group in place.** A tab's menu closes it
+  or all the others, splits it right or below, and for a group renames it or ungroups it into one
+  tab per pane. A pane's menu does the same for that pane, and adds Copy when text is selected. Press
+  F2 or double-click a group's tab to rename it where it is: Enter keeps the name, Escape cancels,
+  and an empty name goes back to the automatic one. The browser's own menu stays in the message box,
+  in text fields, and on links, pictures, videos and embedded pages (#496).
+- **Put up to eight chats and files side by side in one tab.** Split right or Split below, in the top
+  bar or in a pane's header, adds an empty pane: pick someone from "Who do you need?" and their chat
+  opens there, or open any chat or file while the empty pane is active. A tab with more than one pane
+  is a group: the strip shows its layout drawn small, its name, how many panes it holds and the state
+  that needs you most. Click a pane to work in it; drag a border to resize; Zoom shows one pane alone
+  until Show all. Closing a pane never stops its agent, and a pane with unsaved text asks first. A
+  split that would leave a pane too small to read is refused with the reason. On a phone a group
+  shows its active pane for now (#629).
+- **Your open tabs follow you to your other devices.** The tabs you keep open in a space are saved on
+  the server for you, and another browser or device shows the same tabs within about 20 seconds. The
+  tabs this browser already had open come along the first time, when no other device has saved tabs
+  yet; otherwise you get the saved ones, and a note says how many of this browser's tabs were not
+  carried over. When two devices change their tabs at the same moment, the later change wins.
+  Offline, the tabs keep working and are saved once the server answers again (#630).
+- **Open a file or an agent in a new tab or beside what you are looking at.** A file's "⋯" menu in
+  Folders (a right click opens it too) and a right click on an agent in the chat list now offer Open
+  in new tab, Split right and Split below. A split puts it next to the pane you are on, or, from
+  Folders with no file open, next to the tab you were on last: a file with its text highlighted as in
+  the file view, an agent as its main chat, which stays open wherever else it is. Not on a phone,
+  which does not split (#631).
+- **A compaction whose size nobody measured says so.** The divider drew the one count it had as if
+  it were the whole story, or no line at all. It now reads "136,307 tokens → size unknown",
+  "Size unknown → 28,400 tokens" or "Size unknown" when a side, or both, were never reported (#632).
+- **A child's note shows where the child is now, not only where it was.** The "From the children"
+  card kept a "Failed" pill after the lead restarted that child and it went back to work. While the
+  child is still open, its row reads the state the chat already polls for (working, queued with its
+  place, or what it waits on); once the child is closed, the recorded state stands. The report under
+  it is unchanged: it is what the lead read (#663).
+- **A run that has not answered yet shows typing dots and a thinking phrase.** While an agent works
+  on your message and nothing has come back, the turn's foot shows three dots and one short phrase
+  ("Working out the first step.", "Reading the request."), picked once per turn and kept for it. The
+  first words, tool row or question replace it with what the run is doing. A screen reader hears the
+  same "Thinking…" as before, once (#712).
+- **Agents can send you files in the chat.** An agent sends up to ten files at once, of up to 50 MB
+  each, from its working folder, its extra folders, its memory or the space's shared folder. Each
+  appears as a row on one card in the chat it works in. Open a row to read the file in Folders, where
+  a page or a PDF gets the same preview as any other file, or use its download icon to save it without leaving the chat. The chat keeps its own copy, so a file
+  stays there after the folder changes, after Discard, and until the chat is deleted. Secret files
+  such as keys, credentials and `.env` are never sent (#717).
+- **Attach any file to a message, up to 50 MB.** The composer's attach button and paste now take
+  files of any type, including ones with no extension, up to four per message and 50 MB each. A
+  picture still shows in the message; any other file shows as a row that opens it in Folders or
+  downloads it. The agent gets the original bytes in its working folder, by path, even when its model
+  cannot read the format itself. The chat keeps its own copy of every file you attach, so it stays
+  after Discard and until the chat is deleted. Behind nginx, raise `client_max_body_size` to `51m`
+  (see the install guide) (#718).
+- **The chat's header shows more of the agent's name on the narrowest phones.** Under 400 px wide
+  the name had room for a letter or two beside the header's buttons. There the agent's picture now
+  steps aside, so at 360 px the name shows several letters before an ellipsis ("Researc…" rather
+  than "Re…"). The line under the header still says what the agent is doing (#730).
+- **Footnote links stay inside their own message.** Two texts on one page with footnotes shared
+  the same link targets, so a footnote link could jump to the other text. Each rendered text now
+  keeps its footnotes and back links to itself (#733).
+- **Several chats with one agent side by side.** Choosing an agent in an empty pane now shows that
+  agent's chats that are not open in the group yet, and a box for a new one: a chat starts only when
+  its first message is sent, and a message that fails to send leaves no empty chat behind. A chat can
+  be open in more than one group (once in each); its address then names the pane, so links, Back and
+  switching tabs land on the right one (#799).
+- **Tabs and panes from the keyboard.** With the caret in the message box: Alt+arrows (or Alt+H/J/K/L)
+  focus the pane that way and Alt+Shift+arrows swap it with its neighbour; Alt+\ splits right and
+  Alt+- below (desktop only); Alt+F zooms a pane (Escape leaves the zoom); Alt+R renames a group;
+  Alt+W closes the active pane, or the tab when it has one; Alt+1 to Alt+9 go to that tab. The keys
+  do nothing with a menu or dialog open, and a phone has none (#808).
+- **Files is now the Workspace's right sidebar, and Folders is off the left strip.** On a wide
+  screen the Workspace (the place formerly called Chats) shows your agents on the left and your files
+  on the right, open until you close it with the Files button in the top bar, and each side can be
+  dragged to the width you like. On a tablet or phone Files slides in from the right edge, from the
+  Files buttons or a swipe, and closes when you pick a file. The `+` menu now ends with "Or browse
+  your files" instead of a folder list, and old `/folders` and `/tabs/<id>/files` links open Files
+  on the Workspace (#823).
+- **Drag an agent or a file from the sidebars onto a pane.** On a wide screen, hold an agent (or one
+  of its chats under it) in the left list, or a file in the Files list on the right, and drop it on
+  the stage: an edge of a pane splits there, an empty pane is filled, the middle of a pane in a
+  group replaces it (asking first if it has unsaved text), and on the empty Workspace it opens as a
+  new tab. The preview names what will happen: "Open here", "Replace" or "Open in new tab". The
+  middle of a single-pane tab does nothing. Files are never reordered, and the agents' list still
+  reorders when you drop inside it. Splitting a pane that holds unsaved text no longer asks "Leave
+  without saving?" (#824).
+
+### Setup and settings
+
+- **Settings uses a big screen, and the AI connection page is now part of Plugins.** Every page
+  of Settings, from Agents and Skills to Plugins, widens with the window like the chat does (up to
+  1100 px), while form fields keep a comfortable width. Plugins lists the harnesses your agents
+  think with (Claude Code, Codex, Cursor, Antigravity, crabagent, pi) first, with Check again,
+  then the other plugins; an old link to the AI connection page opens Plugins. Settings now lists
+  Connections first, and Basics is called System.
+
+### Look
+
+- **Code in chat messages takes new, easier-to-read colours.** Fenced code blocks and the file viewer
+  use a code palette that reads at 5.2:1 or better in light and dark, also on an added or removed
+  line's tint, and a function's name now has its own colour. The diff view can now show line numbers,
+  colour code and hold notes under a line; no screen uses these yet (#465).
+- **The spinning ring around a working agent's picture is gone.** A working agent still shows its
+  working face, with its eyes on the work, and every other sign of what an agent is doing (its badges,
+  the thinking dots and its own expressions) is unchanged (#738).
+
+### Review loop
+
+- **The Review page's streak and matrix are the same on every device, and every decision is kept.**
+  Decisions taken on the Review page are saved in the space's database instead of the browser,
+  with what you pressed and the entry as you saw it, and none is ever removed. A browser that kept
+  its own log before sends it once on its next visit, so no earlier day is lost and none is counted
+  twice.
+  The note you write with a decision (a send back, a request for changes, a GitHub answer) is kept,
+  and so is the option you pick when you answer a question from GitHub (#754).
+
+### Security
+
+- **Runs can reach machines you name, on your own network and on other ports.** List them in
+  `polvo.env` as `POLVO_EGRESS_TRUSTED_HOSTS=10.0.0.5:22,build.example.com:2222` (`[IPv6]:port` for
+  IPv6; one port per entry, no wildcards). Every run may then open a connection to exactly those
+  hosts and ports through the egress proxy, with its network on or off, private and tailnet
+  addresses included when the address itself is listed (a tailnet machine by its `100.x` address).
+  Loopback and link-local stay refused, so an ssh tunnel ending on the server's loopback is not
+  reachable this way, and everything not listed is refused as before. A bad entry is a warning at
+  start and is ignored. Runs are told the list and how to ssh through the proxy. **Settings ›
+  Security** shows the list to the space's owner, read-only. What it gives up: a run tricked by
+  what it reads can reach every listed host on its listed port (#761).
+
+### Fixes
+
+- **The agent editor no longer shows "This view couldn't load" while an agent is deleted.** The
+  instructions field could be focused after its editor was torn down, and the error took down the
+  whole page; focusing a field whose editor is gone now does nothing (#462).
+- **An agent busy in a chat other than its main one no longer looks idle.** The chat list keeps
+  each agent's five chats you last wrote in, and a chat you had not written in lately could fall
+  out of it while its agent worked there, such as a lead's work-loop chat. The agent's row then
+  showed its last message instead of "Working in …", and its face on Home stayed still. A chat
+  that is working, compacting or waiting for your OK is now always in the list (#486).
+- **A compaction's size after is the size after.** When a harness compacted its conversation
+  without saying how big it came out, the divider could show the size from before the compaction as
+  the size after. It now waits for the harness's first report after the compaction (#633).
+- **The instructions and skill editor keeps text after a table or a code block in a list step.**
+  A sentence written in a numbered or bulleted step right after a table or a code block lost its
+  formatting on save: its `code` and emphasis came back with backslashes, and each save added
+  more. It now stays as written (#689).
+- **A copy of a skill keeps its support files.** Make a copy on a skill's page copied its name,
+  description and page only, so a copy whose page named `references/`, `scripts/` or `assets/`
+  files had none of them, and an agent following it looked for a script that was not there. The
+  copy now carries every support file of the original, checked with the same path rules as a new
+  skill (#704).
+- **A file's link in Folders opens again when reloaded or pasted.** Reloading a file such as
+  `page.html` or `report.pdf` in Folders, or opening its address in a new tab, answered "not found"
+  instead of the app. It now opens the file; a missing asset of the app itself still answers "not
+  found" (#719).
+- **Clicks right after dragging a tab or pane are no longer lost.** Dropping a dragged item left a
+  document-wide click guard armed for up to 100 ms, even after leaving the view or dropping onto
+  another pane, which could swallow an immediate click on another control. The guard now applies
+  only to the dragged item and clears on the next task and on unmount (#818).
+
 ## 0.5.4 (2026-12-15)
 
 Less handholding. An agent on a computer now pushes its own branch and opens its own pull request
